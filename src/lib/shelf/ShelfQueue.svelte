@@ -18,6 +18,7 @@
     onCopy = () => {},
     onSaveAs = () => {},
     onDismiss = () => {},
+    onDismissAll,
     onHover = () => {},
     onUnhover = () => {},
     onTickExpired = () => {},
@@ -31,6 +32,7 @@
     onCopy?: (shelfId: string) => void;
     onSaveAs?: (shelfId: string) => void;
     onDismiss?: (shelfId: string) => void;
+    onDismissAll?: () => void;
     onHover?: (shelfId: string) => void;
     onUnhover?: (shelfId: string) => void;
     onTickExpired?: () => void;
@@ -113,10 +115,40 @@
     !!snapshot && (snapshot.cards.length > 0 || snapshot.overflow.length > 0),
   );
   let overflowCount = $derived(snapshot?.overflow.length ?? 0);
+  let totalCount = $derived(allCards.length);
+
+  function dismissAll() {
+    if (onDismissAll) {
+      onDismissAll();
+      return;
+    }
+    for (const card of allCards) onDismiss(card.shelfId);
+  }
 </script>
 
 {#if snapshot && hasCards}
-  <div class="queue" data-testid="shelf-queue">
+  <div
+    class="queue"
+    data-testid="shelf-queue"
+    role="region"
+    aria-label="Recent screenshot stickies"
+  >
+    <div class="dock-header" data-testid="shelf-dock-header">
+      <div class="dock-title">
+        <span class="dock-dot" aria-hidden="true"></span>
+        <span>Stickies</span>
+        <span class="dock-count">{totalCount}</span>
+      </div>
+      <button
+        type="button"
+        class="dock-clear"
+        data-testid="shelf-clear-all"
+        aria-label="Clear all stickies"
+        onclick={dismissAll}
+      >
+        Clear
+      </button>
+    </div>
     {#each snapshot.cards as card (card.shelfId)}
       <ShelfCard
         compact
@@ -142,7 +174,7 @@
           aria-label="Show {overflowCount} older capture{overflowCount === 1 ? '' : 's'}"
           onclick={() => (overflowOpen = !overflowOpen)}
         >
-          +{overflowCount}
+          +{overflowCount} older
         </button>
         {#if overflowOpen}
           <div
@@ -201,13 +233,67 @@
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    gap: 12px;
-    padding: 0;
-    background: transparent;
+    gap: 8px;
+    padding: 7px;
+    background: rgba(18, 20, 26, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 14px;
     color: #fff;
-    font-family: system-ui, sans-serif;
+    font-family: "Segoe UI", system-ui, sans-serif;
     height: 100%;
     box-sizing: border-box;
+    backdrop-filter: blur(12px);
+  }
+  .dock-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 24px;
+    flex-shrink: 0;
+    padding: 0 2px;
+    user-select: none;
+  }
+  .dock-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: rgba(255, 255, 255, 0.88);
+  }
+  .dock-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: #5952dc;
+    box-shadow: 0 0 6px rgba(124, 115, 255, 0.85);
+  }
+  .dock-count {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 5px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.12);
+    color: rgba(255, 255, 255, 0.84);
+    font-variant-numeric: tabular-nums;
+  }
+  .dock-clear {
+    background: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 5px;
+    color: rgba(255, 255, 255, 0.78);
+    font-size: 10px;
+    padding: 2px 6px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .dock-clear:hover,
+  .dock-clear:focus-visible {
+    background: rgba(255, 255, 255, 0.14);
+    color: #fff;
+    outline: 2px solid #4ea1ff;
+    outline-offset: 1px;
   }
   .queue :global(.card) {
     flex-shrink: 0;
@@ -215,66 +301,71 @@
   }
   .overflow {
     position: relative;
+    flex-shrink: 0;
   }
   .overflow-toggle {
     width: 100%;
-    height: 44px;
-    background: rgba(28, 28, 32, 0.92);
+    height: 32px;
+    background: rgba(255, 255, 255, 0.08);
     border: 1px solid rgba(255, 255, 255, 0.16);
     border-radius: 8px;
     color: #fff;
-    font-size: 16px;
+    font-size: 12px;
     font-weight: 600;
     cursor: pointer;
-    font-family: system-ui, sans-serif;
+    font-family: inherit;
   }
   .overflow-toggle:hover,
   .overflow-toggle:focus-visible {
-    background: rgba(28, 28, 32, 0.98);
+    background: rgba(255, 255, 255, 0.16);
     outline: 2px solid #4ea1ff;
   }
   .overflow-panel {
     position: absolute;
     left: 0;
-    bottom: 56px;
+    bottom: 40px;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 8px;
     width: 100%;
-    max-height: calc(100vh - 56px);
+    max-height: calc(100vh - 80px);
     overflow-y: auto;
-    background: rgba(12, 12, 16, 0.96);
-    z-index: 2;
+    padding: 6px;
+    border-radius: 10px;
+    background: rgba(14, 16, 22, 0.96);
+    z-index: 3;
     scrollbar-width: thin;
     box-sizing: border-box;
-    border: 1px solid #596078;
+    border: 1px solid rgba(255, 255, 255, 0.2);
   }
   .status {
     position: absolute;
+    left: 8px;
     right: 8px;
-    top: 8px;
+    bottom: 8px;
     padding: 4px 8px;
-    border-radius: 4px;
+    border-radius: 6px;
     font-size: 11px;
-    font-family: system-ui, sans-serif;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    text-align: center;
     color: #fff;
-    background: rgba(28, 28, 32, 0.92);
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    min-height: 18px;
-    min-width: 12px;
-    opacity: 0.95;
+    background: rgba(18, 20, 28, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    opacity: 0.96;
+    pointer-events: none;
+    z-index: 5;
   }
   .status:empty {
     display: none;
   }
   .status[data-kind="success"] {
-    border-color: rgba(120, 220, 140, 0.6);
+    border-color: rgba(120, 220, 140, 0.7);
   }
   .status[data-kind="error"] {
-    border-color: rgba(255, 122, 122, 0.7);
+    border-color: rgba(255, 122, 122, 0.75);
     color: #ff9c9c;
   }
   .status[data-kind="info"] {
-    border-color: rgba(78, 161, 255, 0.6);
+    border-color: rgba(78, 161, 255, 0.7);
   }
 </style>

@@ -642,6 +642,7 @@ pub fn commit_revision_native<R: Runtime>(
     if let Some(window) = handle.get_webview_window("main") {
         let _ = window.hide();
     }
+    sync_shelf_window(handle, &snapshot_with_position(app));
     Ok(outcome)
 }
 
@@ -818,6 +819,7 @@ pub fn cancel_revision(
         if let Some(window) = handle.get_webview_window("main") {
             let _ = window.hide();
         }
+        sync_shelf_window(&handle, &snapshot_with_position(&app));
     }
     IpcResponse::from_result(result)
 }
@@ -1428,18 +1430,27 @@ pub fn get_shelf_preferences(
 
 /// Replace the persisted shelf preferences. The Rust core sanitizes
 /// the payload, updates the in-memory state immediately, schedules
-/// a debounced disk write, and (when `commit = true`) reapplies the
-/// timer / position to the running shelf. `commit = false` is the
-/// "live preview" path used while the user drags a slider — the
-/// frontend has already positioned the shelf window optimistically
-/// via the placement maths it computes locally, so the Rust core
-/// only needs to mirror the change in memory.
+/// a debounced disk write, and immediately reapplies placement and
+/// timer configuration to the live corner dock. When `commit = true`,
+/// the pending disk write is also flushed synchronously so a process
+/// exit immediately afterwards cannot lose the change.
 #[tauri::command]
 pub fn update_shelf_preferences(
     app: AppState<'_>,
     payload: UpdateShelfPreferencesRequest,
     handle: AppHandle,
 ) -> IpcResponse<pixelgrab_contracts::ShelfPreferencesDto> {
+    IpcResponse::from_result(Ok(update_shelf_preferences_native(&app, payload, &handle)))
+}
+
+/// Apply a shelf preference update directly against the app state and native
+/// shelf window. Extracted so native workflow tests can verify live corner
+/// and timer updates without a full WebView runtime.
+pub fn update_shelf_preferences_native<R: Runtime>(
+    app: &PixelGrabApp,
+    payload: UpdateShelfPreferencesRequest,
+    handle: &AppHandle<R>,
+) -> pixelgrab_contracts::ShelfPreferencesDto {
     let prefs: ShelfPreferences = payload.preferences.into();
     let sanitized = prefs.sanitize();
     let prefs_for_apply = sanitized.clone();
@@ -1447,29 +1458,26 @@ pub fn update_shelf_preferences(
     app.preferences().update(sanitized.clone(), None);
     app.shelf_queue()
         .apply_visible_card_count(prefs_for_apply.visible_card_count);
+    let cfg = pixelgrab_contracts::ShelfTimerConfig {
+        lifetime_ms: prefs_for_apply.lifetime().as_millis() as i64,
+        grace_ms: pixelgrab_contracts::DEFAULT_HOVER_GRACE_MS,
+    };
+    app.shelf_queue().apply_timer_config(cfg);
     if payload.commit {
-        // Apply the new timer config to the queue. Cards already in
-        // the queue keep their original deadlines; only future cards
-        // pick up the new lifetime.
-        let cfg = pixelgrab_contracts::ShelfTimerConfig {
-            lifetime_ms: prefs_for_apply.lifetime().as_millis() as i64,
-            grace_ms: pixelgrab_contracts::DEFAULT_HOVER_GRACE_MS,
-        };
-        app.shelf_queue().apply_timer_config(cfg);
         // Force-flush the preferences so a process that exits
         // immediately after the commit cannot lose the change.
         if let Err(_err) = app.preferences().flush_blocking() {
             log::warn!("update_shelf_preferences: flush_blocking failed");
         }
-        // Re-emit the queue snapshot with the new position so the
-        // shelf window repositions itself immediately.
-        let snapshot = snapshot_with_position(&app);
-        sync_shelf_window(&handle, &snapshot);
-        let _ = handle.emit("pixelgrab://shelf-queue-updated", &snapshot);
     }
+    // Recompute placement and move the live corner dock immediately so
+    // clicking a corner or adjusting margins moves the stickies right away.
+    let snapshot = snapshot_with_position(app);
+    sync_shelf_window(handle, &snapshot);
+    let _ = handle.emit("pixelgrab://shelf-queue-updated", &snapshot);
     let dto: pixelgrab_contracts::ShelfPreferencesDto = sanitized.into();
     let _ = handle.emit("pixelgrab://shelf-preferences-updated", &dto);
-    IpcResponse::from_result(Ok(dto))
+    dto
 }
 
 /// Return the current cache policy. The frontend loads this on
@@ -1551,11 +1559,70 @@ pub fn show_main_window(handle: AppHandle) -> IpcResponse<()> {
 /// that does not originate from a shelf card (`shelf_id = None`) skips
 /// the lock — there is no entry to protect.
 #[tauri::command]
-pub fn start_shelf_drag(
+pub async fn start_shelf_drag(
     app: AppState<'_>,
     payload: StartShelfDragIntent,
-) -> IpcResponse<StartShelfDragResult> {
-    IpcResponse::from_result(start_shelf_drag_native(&app, &payload))
+    handle: AppHandle,
+) -> Result<IpcResponse<StartShelfDragResult>, PlatformError> {
+    let result = start_shelf_drag_async(&app, &payload, &handle).await;
+    Ok(IpcResponse::from_result(result))
+}
+
+/// Async native drag entrypoint used by the Tauri command handler. Decodes the
+/// cached PNG off the UI thread and dispatches the blocking Win32 `DoDragDrop`
+/// loop onto the main STA thread via `run_on_main_thread` so it never runs
+/// re-entrantly inside WebView2's `WebMessageReceived` callback.
+async fn start_shelf_drag_async<R: Runtime>(
+    app: &PixelGrabApp,
+    payload: &StartShelfDragIntent,
+    handle: &AppHandle<R>,
+) -> PlatformResult<StartShelfDragResult> {
+    let _guard = app.cache().acquire_drag_lock(&payload.shelf_id)?;
+    app.shelf_queue().hover(&payload.shelf_id, now_ms());
+    let result = async {
+        let entry = app.cache().entry(&payload.shelf_id).ok_or_else(|| {
+            PlatformError::new(PlatformErrorKind::InvalidPayload, "drag_source_unavailable")
+        })?;
+        let request = tauri::async_runtime::spawn_blocking(move || build_drag_request(&entry))
+            .await
+            .map_err(|_| {
+                PlatformError::new(
+                    PlatformErrorKind::Internal,
+                    "drag request build task failed",
+                )
+            })??;
+        let platform = app.platform();
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        handle
+            .run_on_main_thread(move || {
+                let _ = tx.send(platform.start_drag(&request));
+            })
+            .map_err(|_| {
+                PlatformError::new(
+                    PlatformErrorKind::Internal,
+                    "drag main-thread dispatch failed",
+                )
+            })?;
+        let drag_result = tauri::async_runtime::spawn_blocking(move || rx.recv())
+            .await
+            .map_err(|_| PlatformError::new(PlatformErrorKind::Internal, "drag wait task failed"))?
+            .map_err(|_| {
+                PlatformError::new(
+                    PlatformErrorKind::Internal,
+                    "drag channel closed before completion",
+                )
+            })??;
+        Ok(StartShelfDragResult {
+            should_dismiss: payload.dismiss_on_accepted && drag_result.outcome.dismiss_card(),
+            outcome: drag_result.outcome,
+            diagnostics: drag_result.diagnostics,
+        })
+    }
+    .await;
+    app.shelf_queue().unhover(&payload.shelf_id, now_ms());
+    // A drop target can still be reading after OLE returns. Its source keeps
+    // the Shelf lock; the temporary Drag guard releases on every return path.
+    result
 }
 
 /// Offer a durable screenshot while protecting its file and pausing its timer.

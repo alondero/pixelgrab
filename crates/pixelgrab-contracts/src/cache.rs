@@ -186,16 +186,20 @@ impl ShelfPosition {
         }
     }
 
-    /// Width of a single queue card in WebView logical pixels. Used by
+    /// Width of a single sticky thumbnail in WebView logical pixels. Used by
     /// [`placement_for_overflow`](crate::shelf_preferences::placement_for_overflow)
-    /// to compute the scaled native window bounds.
-    pub const QUEUE_CARD_WIDTH: u32 = 260;
-    /// Height of a single queue card in WebView logical pixels.
-    pub const QUEUE_CARD_HEIGHT: u32 = 220;
-    /// Gap between adjacent queue cards in WebView logical pixels.
-    pub const QUEUE_CARD_GAP: u32 = 12;
-    /// Height of the expandable `+N older` overflow control in WebView logical pixels.
-    pub const QUEUE_OVERFLOW_HEIGHT: u32 = 44;
+    /// to compute the scaled native dock window bounds.
+    pub const QUEUE_CARD_WIDTH: u32 = 188;
+    /// Height of a single sticky thumbnail in WebView logical pixels.
+    pub const QUEUE_CARD_HEIGHT: u32 = 126;
+    /// Gap between adjacent stickies and dock sections in WebView logical pixels.
+    pub const QUEUE_CARD_GAP: u32 = 8;
+    /// Height of the expandable `+N` overflow toggle in WebView logical pixels.
+    pub const QUEUE_OVERFLOW_HEIGHT: u32 = 32;
+    /// Outer inset (padding + border) around the corner dock in WebView logical pixels.
+    pub const QUEUE_DOCK_PADDING: u32 = 8;
+    /// Height of the slim dock header bar in WebView logical pixels.
+    pub const QUEUE_DOCK_HEADER_HEIGHT: u32 = 24;
 }
 
 // ---------------------------------------------------------------------------

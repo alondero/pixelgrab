@@ -31,6 +31,8 @@ pub fn preallocate<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .title("PixelGrab Shelf")
         .decorations(false)
         .transparent(true)
+        .shadow(false)
+        .disable_drag_drop_handler()
         .always_on_top(true)
         .skip_taskbar(true)
         .visible(false)
@@ -52,6 +54,7 @@ pub fn show_card<R: Runtime>(
     };
     window.set_position(tauri::PhysicalPosition::new(position.x, position.y))?;
     window.set_size(tauri::PhysicalSize::new(position.width, position.height))?;
+    let _ = window.set_always_on_top(true);
     window.show()?;
     Ok(())
 }
@@ -75,6 +78,9 @@ pub fn show_queue<R: Runtime>(app: &AppHandle<R>, position: &ShelfPosition) -> t
     };
     window.set_position(tauri::PhysicalPosition::new(position.x, position.y))?;
     window.set_size(tauri::PhysicalSize::new(position.width, position.height))?;
+    // Re-assert topmost after overlay hide or another app taking focus so
+    // the sticky dock stays visible above terminal agent windows.
+    let _ = window.set_always_on_top(true);
     window.show()?;
     Ok(())
 }

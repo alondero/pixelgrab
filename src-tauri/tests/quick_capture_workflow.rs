@@ -9,6 +9,7 @@ mod workflow_tests {
         ipc::commands::{
             cancel_revision_native, capture_native, commit_capture, commit_revision_native,
             open_revision_context, open_revision_native, start_shelf_drag_native,
+            update_shelf_preferences_native,
         },
         PixelGrabApp,
     };
@@ -435,5 +436,44 @@ mod workflow_tests {
         )
         .unwrap();
         assert_eq!(std::fs::read(result.png_path.unwrap()).unwrap(), flat);
+    }
+
+    #[test]
+    fn live_corner_preference_update_repositions_dock_and_updates_timer_without_apply() {
+        let (app, runtime, _root) = fixture();
+        capture_native(
+            &app,
+            RequestCaptureIntent {
+                intent: CaptureIntent::FullScreen,
+            },
+            runtime.handle(),
+        )
+        .unwrap();
+        let prefs = ShelfPreferences {
+            corner: ShelfCorner::TopLeft,
+            margin_px: 10,
+            auto_dismiss_enabled: false,
+            ..ShelfPreferences::default()
+        };
+        update_shelf_preferences_native(
+            &app,
+            UpdateShelfPreferencesRequest {
+                preferences: prefs.into(),
+                commit: false,
+            },
+            runtime.handle(),
+        );
+        assert_eq!(app.preferences().current().corner, ShelfCorner::TopLeft);
+        assert_eq!(app.shelf_queue().config().lifetime_ms, 0);
+        let monitor = app.platform().monitor_layout().unwrap().monitors[0].clone();
+        let mut snap = app.shelf_queue().snapshot(0);
+        pixelgrab_contracts::shelf_preferences::fit_shelf_snapshot(
+            &mut snap,
+            &app.preferences().current(),
+            &monitor,
+        );
+        let pos = snap.position.expect("dock position");
+        assert_eq!(pos.x, monitor.work_area.origin.x + 10);
+        assert_eq!(pos.y, monitor.work_area.origin.y + 10);
     }
 }
