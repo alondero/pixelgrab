@@ -86,6 +86,7 @@ const S_FALSE: HRESULT = 1;
 const DRAGDROP_S_DROP: HRESULT = 0x00040100;
 const DRAGDROP_S_CANCEL: HRESULT = 0x00040101;
 const DRAGDROP_S_USEDEFAULTCURSORS: HRESULT = 0x00040102;
+const DATA_S_SAMEFORMATETC: HRESULT = 0x00040130;
 const E_NOINTERFACE: HRESULT = 0x80004002_u32 as i32;
 const E_NOTIMPL: HRESULT = 0x80004001_u32 as i32;
 const E_OUTOFMEMORY: HRESULT = 0x8007000E_u32 as i32;
@@ -95,12 +96,14 @@ const E_UNEXPECTED: HRESULT = 0x8000FFFF_u32 as i32;
 const E_FAIL: HRESULT = 0x80004005_u32 as i32;
 const OLE_E_ADVISENOTSUPPORTED: HRESULT = 0x80040003_u32 as i32;
 const OLE_E_NOTRUNNING: HRESULT = 0x80040005_u32 as i32;
+const DV_E_FORMATETC: HRESULT = 0x80040064_u32 as i32;
 const DVASPECT_CONTENT: DWORD = 1;
 
 /// `DROPEFFECT` bits.
 const DROPEFFECT_NONE: u32 = 0;
 const DROPEFFECT_COPY: u32 = 1;
 const DROPEFFECT_MOVE: u32 = 2;
+const DROPEFFECT_LINK: u32 = 4;
 
 /// COM IIDs that we care about.
 const IID_IUNKNOWN: [u8; 16] = [
@@ -340,10 +343,24 @@ impl OleState {
             DragFormat::RegisteredPng => self.registered_png_bytes.clone(),
             DragFormat::DibV5 => encode_dib_v5(&self.bgra_pixels, self.width, self.height),
             DragFormat::UnicodeText => {
-                let path = self.png_path.to_string_lossy().to_string();
+                let path = clean_windows_path(&self.png_path);
                 encode_unicode_text(&path)
             }
         }
+    }
+}
+
+/// Normalize a Windows path for external drop targets (terminals, PTY shells,
+/// Electron/WebView apps) by removing any verbatim `\\?\` prefix that breaks
+/// path parsing in shells and agents.
+fn clean_windows_path(path: &PathBuf) -> String {
+    let raw = path.to_string_lossy();
+    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+        stripped.to_string()
+    } else {
+        raw.into_owned()
     }
 }
 
@@ -352,7 +369,7 @@ impl OleState {
 /// paths. We only ship one PNG at a time, so there is exactly one
 /// entry plus the trailing null.
 fn encode_hdrop(path: &PathBuf) -> Vec<u8> {
-    let path_str = path.to_string_lossy().to_string();
+    let path_str = clean_windows_path(path);
     let path_w: Vec<u16> = path_str.encode_utf16().chain(std::iter::once(0)).collect();
     let path_bytes: Vec<u8> = path_w.iter().flat_map(|w| w.to_le_bytes()).collect();
     let mut header = [0u8; 20];
@@ -545,7 +562,7 @@ unsafe extern "system" fn data_object_get_data(
     let obj = unsafe { &*this.cast::<PixelGrabDataObject>() };
     let target = match supported_format(fmt) {
         Some(target) => target,
-        None => return OLE_E_ADVISENOTSUPPORTED,
+        None => return DV_E_FORMATETC,
     };
     let bytes = obj.state.encode(target);
     {
@@ -575,16 +592,25 @@ unsafe extern "system" fn data_object_query_get_data(
     if supported_format(fmt).is_some() {
         S_OK
     } else {
-        OLE_E_ADVISENOTSUPPORTED
+        DV_E_FORMATETC
     }
 }
 
 unsafe extern "system" fn data_object_get_canonical_format_etc(
     _this: *mut c_void,
-    _pformat: *const FORMATETC,
-    _pformatout: *mut FORMATETC,
+    pformat: *const FORMATETC,
+    pformatout: *mut FORMATETC,
 ) -> HRESULT {
-    E_NOTIMPL
+    if pformat.is_null() || pformatout.is_null() {
+        return E_INVALIDARG;
+    }
+    // SAFETY: both pointers were checked non-null; copy the input FORMATETC
+    // and clear `ptd` per the COM `IDataObject::GetCanonicalFormatEtc` contract.
+    unsafe {
+        *pformatout = *pformat;
+        (*pformatout).ptd = std::ptr::null_mut();
+    }
+    DATA_S_SAMEFORMATETC
 }
 
 unsafe extern "system" fn data_object_set_data(
@@ -861,9 +887,11 @@ fn offered_formats() -> [FORMATETC; 4] {
 
 /// Resolve a target request against the formats this data object can
 /// actually render. Targets may OR several TYMED values together; a request
-/// is compatible when it includes the HGLOBAL transport we return.
+/// is compatible when it includes the HGLOBAL transport we return. Accepts
+/// both `lindex == -1` (MSDN canonical) and `lindex == 0` (used by some
+/// terminal/shell drop targets).
 fn supported_format(format: &FORMATETC) -> Option<DragFormat> {
-    if format.dwAspect != DVASPECT_CONTENT || format.lindex != -1 {
+    if format.dwAspect != DVASPECT_CONTENT || !matches!(format.lindex, -1 | 0) {
         return None;
     }
     if format.tymed & TYMED_HGLOBAL == 0 {
@@ -1030,11 +1058,14 @@ pub fn run_drag(request: &DragRequest) -> PlatformResult<DragResult> {
     let mut effect: DWORD = DROPEFFECT_NONE;
     // SAFETY: both COM objects own live vtables and backing state for the
     // duration of this synchronous call; `effect` is a writable DWORD.
+    // Offer COPY | LINK so terminal/PTY/IDE targets that insert file-path
+    // references via DROPEFFECT_LINK accept alongside copy targets, without
+    // ever permitting MOVE to remove our cached PNG.
     let hr = unsafe {
         DoDragDrop(
             data_object_ptr,
             drop_source_ptr,
-            DROPEFFECT_COPY,
+            DROPEFFECT_COPY | DROPEFFECT_LINK,
             &mut effect,
         )
     };
@@ -1075,7 +1106,7 @@ fn target_effect_for(
     effect: DWORD,
     outcome: pixelgrab_contracts::drag::DragOutcome,
 ) -> DragTargetEffect {
-    if effect & DROPEFFECT_COPY != 0 {
+    if effect & (DROPEFFECT_COPY | DROPEFFECT_LINK) != 0 {
         return DragTargetEffect::Copy;
     }
     if effect & DROPEFFECT_MOVE != 0 {
@@ -1149,6 +1180,55 @@ mod tests {
             translate_drop_result(DRAGDROP_S_DROP, DROPEFFECT_COPY),
             DragOutcome::Accepted
         );
+        assert_eq!(
+            translate_drop_result(DRAGDROP_S_DROP, DROPEFFECT_LINK),
+            DragOutcome::Accepted
+        );
+    }
+
+    #[test]
+    fn clean_windows_path_strips_verbatim_prefixes() {
+        assert_eq!(
+            clean_windows_path(&PathBuf::from(r"\\?\C:\Users\dev\capture.png")),
+            r"C:\Users\dev\capture.png"
+        );
+        assert_eq!(
+            clean_windows_path(&PathBuf::from(r"\\?\UNC\server\share\capture.png")),
+            r"\\server\share\capture.png"
+        );
+        assert_eq!(
+            clean_windows_path(&PathBuf::from(r"C:\Users\dev\capture.png")),
+            r"C:\Users\dev\capture.png"
+        );
+    }
+
+    #[test]
+    fn supported_format_accepts_lindex_minus_one_and_zero() {
+        let mut hdrop = offered_formats()[0];
+        hdrop.lindex = -1;
+        assert_eq!(supported_format(&hdrop), Some(DragFormat::Hdrop));
+        hdrop.lindex = 0;
+        assert_eq!(supported_format(&hdrop), Some(DragFormat::Hdrop));
+        hdrop.lindex = 1;
+        assert_eq!(supported_format(&hdrop), None);
+    }
+
+    #[test]
+    fn canonical_format_etc_returns_same_format_with_null_ptd() {
+        let input = offered_formats()[0];
+        let mut out = FORMATETC {
+            cfFormat: 0,
+            ptd: 0x1 as *mut c_void,
+            dwAspect: 0,
+            lindex: 0,
+            tymed: 0,
+        };
+        // SAFETY: both pointers refer to live stack values for this call.
+        let hr =
+            unsafe { data_object_get_canonical_format_etc(std::ptr::null_mut(), &input, &mut out) };
+        assert_eq!(hr, DATA_S_SAMEFORMATETC);
+        assert_eq!(out.cfFormat, input.cfFormat);
+        assert!(out.ptd.is_null());
     }
 
     #[test]
@@ -1289,6 +1369,10 @@ mod tests {
         assert_eq!(
             target_effect_for(DROPEFFECT_MOVE, DragOutcome::Accepted),
             DragTargetEffect::Move
+        );
+        assert_eq!(
+            target_effect_for(DROPEFFECT_LINK, DragOutcome::Accepted),
+            DragTargetEffect::Copy
         );
     }
 

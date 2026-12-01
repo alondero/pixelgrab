@@ -42,6 +42,10 @@ fn overlay_static_window_declares_the_overlay_entrypoint() {
 fn shelf_static_window_declares_the_shelf_entrypoint() {
     let shelf = window_config("shelf").expect("shelf window is declared");
     assert_eq!(shelf["url"].as_str(), Some("shelf.html"));
+    assert_eq!(shelf["transparent"].as_bool(), Some(true));
+    assert_eq!(shelf["shadow"].as_bool(), Some(false));
+    assert_eq!(shelf["alwaysOnTop"].as_bool(), Some(true));
+    assert_eq!(shelf["dragDropEnabled"].as_bool(), Some(false));
 }
 
 #[test]

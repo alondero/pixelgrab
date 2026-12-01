@@ -110,6 +110,17 @@ export function createShelfController(onEdit?: (context: RevisionContext) => voi
       if (response.status === "ok") remove(shelfId);
       else feedback.flash(`Dismiss failed: ${response.error.message}`, "error");
     },
+    onDismissAll: async () => {
+      const ids = snapshot ? snapshot.cards.concat(snapshot.overflow).map((c) => c.shelfId) : [];
+      if (ids.length === 0) return;
+      let failed = 0;
+      for (const shelfId of ids) {
+        const response = await dismissCacheEntry({ shelfId });
+        if (response.status === "ok") remove(shelfId);
+        else failed += 1;
+      }
+      if (failed > 0) feedback.flash("Could not dismiss every sticky. Try again.", "error");
+    },
     onHover: (shelfId: string) => {
       void hoverShelfCard({ shelfId }).catch(() => {});
     },
@@ -198,6 +209,13 @@ export function createShelfController(onEdit?: (context: RevisionContext) => voi
       onCopy: handleAction("Could not copy the screenshot. Try again.", actions.onCopy),
       onSaveAs: handleAction("Could not save the screenshot. Try again.", actions.onSaveAs),
       onDismiss: handleAction("Could not dismiss the screenshot. Try again.", actions.onDismiss),
+      onDismissAll: async () => {
+        try {
+          await actions.onDismissAll();
+        } catch {
+          feedback.flash("Could not dismiss the screenshots. Try again.", "error");
+        }
+      },
       onPin: handleAction("Could not pin the screenshot. Try again.", actions.onPin),
       onEdit: handleAction("Could not open the screenshot. Try again.", actions.onEdit),
       onDrag: handleAction("Could not share the screenshot. Try Copy instead.", actions.onDrag),

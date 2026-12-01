@@ -75,32 +75,35 @@
     void store.commitPreferences();
   }
 
-  // Issue #63: live placement preview. The mini monitor is drawn at a
-  // fixed 320x180 stage; the shelf rectangle mirrors the backend's
-  // `placement_for` semantics (anchor corner, margin inset from the
-  // work-area edges, width proportional to the visible-card count).
+  // Live placement preview mirroring the vertical corner sticky dock geometry
+  // (`placement_for_overflow`: 204px logical dock width, 126px per sticky,
+  // 8px gaps, 24px dock header + 16px outer padding on a 1920x1040 work area).
   const PREVIEW_W = 320;
   const PREVIEW_H = 180;
-  // Real card height ≈ 150px on a ≈1040px-tall work area; keep that
-  // proportion in the preview.
-  const SHELF_H = Math.round((150 / 1040) * PREVIEW_H);
-  const SHELF_CARD_W = 56;
+  const TASKBAR_H = 12;
+  const WORK_H = PREVIEW_H - TASKBAR_H;
+  const DOCK_W = Math.round((204 / 1920) * PREVIEW_W);
   let shelfRect = $derived.by(() => {
-    const scale = PREVIEW_W / 1920;
-    const margin = prefs.marginPx * scale;
-    const width = Math.min(
-      PREVIEW_W - margin * 2,
-      prefs.visibleCardCount * (SHELF_CARD_W * scale * 2) + 8,
-    );
+    const scaleX = PREVIEW_W / 1920;
+    const scaleY = WORK_H / 1040;
+    const marginX = prefs.marginPx * scaleX;
+    const marginY = prefs.marginPx * scaleY;
+    const logicalDockH = 40 + prefs.visibleCardCount * 126 + (prefs.visibleCardCount - 1) * 8;
+    const height = Math.min(WORK_H - marginY * 2, Math.max(24, Math.round(logicalDockH * scaleY)));
     switch (prefs.corner) {
       case "top_left":
-        return { x: margin, y: margin, w: width };
+        return { x: marginX, y: marginY, w: DOCK_W, h: height };
       case "top_right":
-        return { x: PREVIEW_W - margin - width, y: margin, w: width };
+        return { x: PREVIEW_W - marginX - DOCK_W, y: marginY, w: DOCK_W, h: height };
       case "bottom_left":
-        return { x: margin, y: PREVIEW_H - margin - SHELF_H, w: width };
+        return { x: marginX, y: WORK_H - marginY - height, w: DOCK_W, h: height };
       default:
-        return { x: PREVIEW_W - margin - width, y: PREVIEW_H - margin - SHELF_H, w: width };
+        return {
+          x: PREVIEW_W - marginX - DOCK_W,
+          y: WORK_H - marginY - height,
+          w: DOCK_W,
+          h: height,
+        };
     }
   });
 </script>
@@ -175,7 +178,8 @@
         x={shelfRect.x}
         y={shelfRect.y}
         width={shelfRect.w}
-        height={SHELF_H}
+        height={shelfRect.h}
+        rx="4"
         fill="#4ea1ff"
         opacity="0.85"
       ></rect>

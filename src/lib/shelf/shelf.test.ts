@@ -342,4 +342,17 @@ describe("ShelfQueue", () => {
     expect(onPin).toHaveBeenCalledWith("b");
     expect(onEdit.mock.calls[0][0].shelfId).toBe("a");
   });
+
+  it("renders the sticky dock header with total count and clears all stickies", () => {
+    const onDismissAll = vi.fn();
+    const { getByTestId } = render(ShelfQueue, {
+      snapshot: makeSnapshot([makeCard("a"), makeCard("b")], [makeCard("c")]),
+      onDismissAll,
+    });
+    const header = getByTestId("shelf-dock-header");
+    expect(header.textContent).toContain("Stickies");
+    expect(header.textContent).toContain("3");
+    (getByTestId("shelf-clear-all") as HTMLButtonElement).click();
+    expect(onDismissAll).toHaveBeenCalledTimes(1);
+  });
 });

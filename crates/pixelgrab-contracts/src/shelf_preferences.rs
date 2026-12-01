@@ -225,6 +225,8 @@ pub fn placement_for_overflow(
     let card_width = ShelfPosition::QUEUE_CARD_WIDTH;
     let card_height = ShelfPosition::QUEUE_CARD_HEIGHT;
     let gap = ShelfPosition::QUEUE_CARD_GAP;
+    let padding = ShelfPosition::QUEUE_DOCK_PADDING;
+    let header_height = ShelfPosition::QUEUE_DOCK_HEADER_HEIGHT;
     let overflow_height = if has_overflow {
         gap + ShelfPosition::QUEUE_OVERFLOW_HEIGHT
     } else {
@@ -235,11 +237,15 @@ pub fn placement_for_overflow(
     } else {
         1.0
     };
-    let width = (f64::from(card_width) * scale).ceil() as u32;
-    let height = (f64::from(
-        card_height * (count as u32) + gap * ((count as u32).saturating_sub(1)) + overflow_height,
-    ) * scale)
-        .ceil() as u32;
+    let logical_width = card_width + padding * 2;
+    let logical_height = padding * 2
+        + header_height
+        + gap
+        + card_height * (count as u32)
+        + gap * ((count as u32).saturating_sub(1))
+        + overflow_height;
+    let width = (f64::from(logical_width) * scale).ceil() as u32;
+    let height = (f64::from(logical_height) * scale).ceil() as u32;
     let margin = i64::from(preferences.margin_px);
     let work = monitor.work_area;
     let work_left = i64::from(work.origin.x);
@@ -340,7 +346,12 @@ mod tests {
             }
             fit_shelf_snapshot(&mut snapshot, &ShelfPreferences::default(), &monitor);
             let pos = snapshot.position.unwrap();
-            assert_eq!(pos.width, (260.0 * f64::from(scale)).ceil() as u32);
+            let expected_dock_width =
+                ShelfPosition::QUEUE_CARD_WIDTH + ShelfPosition::QUEUE_DOCK_PADDING * 2;
+            assert_eq!(
+                pos.width,
+                (f64::from(expected_dock_width) * f64::from(scale)).ceil() as u32
+            );
             assert!(pos.y >= monitor.work_area.origin.y);
             assert!(
                 i64::from(pos.y) + i64::from(pos.height)
@@ -507,11 +518,18 @@ mod tests {
         };
         let monitor = sample_monitor();
         let pos = placement_for(&p, &monitor, 4);
-        // Height should match two cards + one gap, regardless of how many
+        let chrome_height = ShelfPosition::QUEUE_DOCK_PADDING * 2
+            + ShelfPosition::QUEUE_DOCK_HEADER_HEIGHT
+            + ShelfPosition::QUEUE_CARD_GAP;
+        // Height should match dock chrome + two stickies + one gap, regardless of how many
         // cards the queue actually has right now.
-        let expected_height = ShelfPosition::QUEUE_CARD_HEIGHT * 2 + ShelfPosition::QUEUE_CARD_GAP;
+        let expected_height =
+            chrome_height + ShelfPosition::QUEUE_CARD_HEIGHT * 2 + ShelfPosition::QUEUE_CARD_GAP;
         assert_eq!(pos.height, expected_height);
-        assert_eq!(pos.width, ShelfPosition::QUEUE_CARD_WIDTH);
+        assert_eq!(
+            pos.width,
+            ShelfPosition::QUEUE_CARD_WIDTH + ShelfPosition::QUEUE_DOCK_PADDING * 2
+        );
     }
 
     #[test]
@@ -519,7 +537,10 @@ mod tests {
         let p = ShelfPreferences::default(); // visible_card_count = 4
         let monitor = sample_monitor();
         let pos = placement_for(&p, &monitor, 1);
-        assert_eq!(pos.height, ShelfPosition::QUEUE_CARD_HEIGHT);
+        let chrome_height = ShelfPosition::QUEUE_DOCK_PADDING * 2
+            + ShelfPosition::QUEUE_DOCK_HEADER_HEIGHT
+            + ShelfPosition::QUEUE_CARD_GAP;
+        assert_eq!(pos.height, chrome_height + ShelfPosition::QUEUE_CARD_HEIGHT);
     }
 
     #[test]
@@ -527,10 +548,16 @@ mod tests {
         let p = ShelfPreferences::default();
         let monitor = sample_monitor();
         let pos = placement_for_overflow(&p, &monitor, 4, true);
+        let chrome_height = ShelfPosition::QUEUE_DOCK_PADDING * 2
+            + ShelfPosition::QUEUE_DOCK_HEADER_HEIGHT
+            + ShelfPosition::QUEUE_CARD_GAP;
         let cards_height = ShelfPosition::QUEUE_CARD_HEIGHT * 4 + ShelfPosition::QUEUE_CARD_GAP * 3;
         assert_eq!(
             pos.height,
-            cards_height + ShelfPosition::QUEUE_CARD_GAP + ShelfPosition::QUEUE_OVERFLOW_HEIGHT
+            chrome_height
+                + cards_height
+                + ShelfPosition::QUEUE_CARD_GAP
+                + ShelfPosition::QUEUE_OVERFLOW_HEIGHT
         );
     }
 

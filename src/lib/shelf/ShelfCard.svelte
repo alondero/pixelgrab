@@ -40,7 +40,7 @@
     onDrag?: (card: ShelfQueueCard) => void;
   } = $props();
 
-  const DRAG_THRESHOLD_PX = 8;
+  const DRAG_THRESHOLD_PX = 6;
 
   // Native drag gesture state. One gesture = one pointerdown → up
   // sequence; only a movement past the threshold fires the callback.
@@ -184,7 +184,7 @@
     </div>
     <div class="meta">
       <div class="title" data-testid="shelf-title">{titleText}</div>
-      <div class="drag-hint">Drag to share</div>
+      <div class="drag-hint">Drag to drop</div>
       <div class="row">
         <span class="dimensions">{card.bounds.size.width} × {card.bounds.size.height}</span>
         <span class="size" data-testid="shelf-size">
@@ -258,7 +258,7 @@
     width: 260px;
     height: 220px;
     background: rgba(28, 28, 32, 0.92);
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.14);
     border-radius: 12px;
     display: grid;
     grid-template-columns: 1fr;
@@ -269,10 +269,30 @@
     gap: 6px;
     padding: 6px 8px;
     color: #fff;
-    font-family: system-ui, sans-serif;
+    font-family: "Segoe UI", system-ui, sans-serif;
     box-sizing: border-box;
     overflow: hidden;
-    transition: opacity 200ms ease;
+    transition:
+      opacity 180ms ease,
+      border-color 140ms ease,
+      box-shadow 140ms ease;
+  }
+  .card.compact {
+    position: relative;
+    width: 188px;
+    height: 126px;
+    padding: 0;
+    gap: 0;
+    border-radius: 9px;
+    grid-template-rows: 1fr;
+    grid-template-areas: "surface";
+    background: #12151e;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+  }
+  .card.compact:hover,
+  .card.compact:focus-within {
+    border-color: rgba(124, 155, 255, 0.72);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
   }
   .drag-surface {
     grid-area: surface;
@@ -297,27 +317,96 @@
   }
   .compact .drag-surface {
     position: relative;
+    width: 100%;
+    height: 100%;
     grid-template-rows: minmax(0, 1fr);
     grid-template-areas: "thumbnail";
+    gap: 0;
   }
   .compact .meta {
     position: absolute;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    padding: 6px 8px;
-    border-radius: 0 0 4px 4px;
-    background: rgba(15, 18, 25, 0.88);
+    top: 5px;
+    left: 5px;
+    right: 28px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    pointer-events: none;
+  }
+  .compact .drag-hint {
+    margin-top: 0;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: rgba(14, 16, 22, 0.82);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    font-size: 10px;
+    font-weight: 500;
     opacity: 0;
     transition: opacity 120ms ease;
   }
-  .compact:hover .meta,
-  .compact:focus-within .meta {
+  .compact:hover .drag-hint,
+  .compact:focus-within .drag-hint {
     opacity: 1;
   }
+  .compact .row {
+    margin-top: 0;
+    margin-left: auto;
+  }
   .compact .title,
-  .compact .size {
+  .compact .size,
+  .compact .dimensions {
     display: none;
+  }
+  .compact .countdown {
+    padding: 2px 5px;
+    border-radius: 999px;
+    background: rgba(14, 16, 22, 0.82);
+    opacity: 0.95;
+  }
+  .compact .actions {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 3px;
+    padding: 5px;
+    background: linear-gradient(
+      to top,
+      rgba(12, 14, 20, 0.92) 0%,
+      rgba(12, 14, 20, 0.55) 38%,
+      transparent 65%
+    );
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms ease;
+  }
+  .compact:hover .actions,
+  .compact:focus-within .actions {
+    opacity: 1;
+  }
+  .compact .actions button {
+    pointer-events: auto;
+  }
+  .compact .action {
+    flex: 1 1 0;
+    font-size: 10px;
+    padding: 3px 4px;
+    background: rgba(24, 27, 36, 0.92);
+    border-color: rgba(255, 255, 255, 0.24);
+  }
+  .compact .dismiss {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    width: 20px;
+    height: 20px;
+    border-radius: 999px;
+    background: rgba(14, 16, 22, 0.86);
+    border-color: rgba(255, 255, 255, 0.28);
+    font-size: 13px;
+    display: grid;
+    place-items: center;
   }
   .card.paused {
     border-color: rgba(78, 161, 255, 0.6);
@@ -337,6 +426,9 @@
     background: #151821;
     border-radius: 4px;
     overflow: hidden;
+  }
+  .compact .thumbnail {
+    border-radius: 0;
   }
   .thumbnail img {
     width: 100%;
@@ -397,7 +489,7 @@
     color: #fff;
     border-radius: 4px;
     cursor: pointer;
-    font-family: system-ui, sans-serif;
+    font-family: "Segoe UI", system-ui, sans-serif;
   }
   .action {
     font-size: 11px;
@@ -413,7 +505,7 @@
   .action:focus-visible,
   .dismiss:hover,
   .dismiss:focus-visible {
-    background: rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.16);
     outline: 2px solid #4ea1ff;
   }
 </style>
