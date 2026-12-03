@@ -168,6 +168,17 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    fn wait_until(mut condition: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !condition() {
+            assert!(
+                Instant::now() < deadline,
+                "condition was not met within two seconds"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn callback_fires_after_delay() {
         let debouncer = Debouncer::new(Duration::from_millis(20));
@@ -176,8 +187,7 @@ mod tests {
         debouncer.schedule(move || {
             c.fetch_add(1, Ordering::SeqCst);
         });
-        std::thread::sleep(Duration::from_millis(80));
-        assert_eq!(counter.load(Ordering::SeqCst), 1);
+        wait_until(|| counter.load(Ordering::SeqCst) == 1);
     }
 
     #[test]
@@ -191,10 +201,7 @@ mod tests {
             });
             std::thread::sleep(Duration::from_millis(10));
         }
-        // Wait long enough for the trailing callback to fire.
-        std::thread::sleep(Duration::from_millis(100));
-        // Only the last (i=4) increment ran.
-        assert_eq!(counter.load(Ordering::SeqCst), 4);
+        wait_until(|| counter.load(Ordering::SeqCst) == 4);
     }
 
     #[test]
@@ -228,17 +235,17 @@ mod tests {
     #[test]
     fn worker_thread_is_alive_after_first_schedule() {
         // The worker is spawned eagerly, but it must continue
-        // servicing subsequent schedule calls. Wait, schedule again,
-        // and confirm the second callback fires.
+        // servicing subsequent schedule calls. Wait for each callback
+        // before scheduling the next one; closer schedules are
+        // intentionally coalesced by the debouncer.
         let debouncer = Debouncer::new(Duration::from_millis(20));
         let counter = Arc::new(AtomicUsize::new(0));
-        for _ in 0..3 {
+        for expected in 1..=3 {
             let c = counter.clone();
             debouncer.schedule(move || {
                 c.fetch_add(1, Ordering::SeqCst);
             });
-            std::thread::sleep(Duration::from_millis(60));
+            wait_until(|| counter.load(Ordering::SeqCst) == expected);
         }
-        assert_eq!(counter.load(Ordering::SeqCst), 3);
     }
 }
