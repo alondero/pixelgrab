@@ -1118,7 +1118,11 @@
         event.preventDefault();
         onCommit?.("clipboard");
       }
-    } else if (event.key === "Enter" && lastSelection) {
+    } else if (
+      event.key === "Enter" &&
+      lastSelection &&
+      !(event.target instanceof HTMLButtonElement)
+    ) {
       event.preventDefault();
       onCommit?.("shelf");
     }
@@ -1596,26 +1600,35 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    background: #202431;
-    color: white;
+    background: #12141a;
+    color: #e6e9f2;
     padding: 24px;
     text-align: center;
   }
   .image-status button {
     font: inherit;
-    padding: 10px 16px;
-    border-radius: 6px;
-    border: 1px solid #8fc5ff;
+    padding: 8px 14px;
+    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(255, 255, 255, 0.08);
+    color: #ffffff;
     cursor: pointer;
   }
   .image-status button:focus-visible {
-    outline: 3px solid #8fc5ff;
-    outline-offset: 3px;
+    outline: 2px solid #7fb3ff;
+    outline-offset: 2px;
   }
   .stage-container {
     position: relative;
     width: 100%;
     height: 100%;
+    cursor: crosshair;
+  }
+  .stage-container[data-has-selection="true"][data-active-tool="select"] {
+    cursor: default;
+  }
+  .stage-container[data-has-selection="true"][data-active-tool="text"] {
+    cursor: text;
   }
   .text-editor {
     position: absolute;

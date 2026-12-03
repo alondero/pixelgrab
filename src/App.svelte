@@ -64,53 +64,60 @@
   });
 </script>
 
-<main class="app">
-  <header class="topbar">
-    <div class="brand">
-      <span class="logo" aria-hidden="true">P</span>
-      <h1>PixelGrab</h1>
-    </div>
-    <button
-      type="button"
-      class="quiet"
-      onclick={() => (settingsOpen = !settingsOpen)}
-      data-testid="open-settings"
-      aria-expanded={settingsOpen}
-      disabled={revisionScene !== null}
-    >
-      {settingsOpen ? "Back to screenshots" : "Settings"}
-    </button>
-  </header>
-  {#if pendingError}<p class="error" role="alert">{pendingError}</p>{/if}
-  {#if settingsOpen}
-    <SettingsPanel store={preferences} />
-    <HotkeyPanel store={hotkeys} />
-  {:else if revisionScene}
-    {#key revisionScene.shelfId}
-      <RevisionEditor scene={revisionScene} onClosed={() => (revisionScene = null)} />
-    {/key}
-  {:else}
-    <section class="capture-bar" aria-label="Take a screenshot">
-      <div>
-        <h2>Capture. Drag. Keep working.</h2>
-        <p>Select an area and release to see your screenshot.</p>
-      </div>
-      <div class="capture-actions">
-        <button type="button" class="primary" onclick={() => capture("region")} disabled={capturing}
-          >Capture area</button
-        >
-        <button type="button" onclick={() => capture("full_screen")} disabled={capturing}
-          >Full screen</button
-        >
-      </div>
-    </section>
-    <RecentCaptures onEdit={(context) => (revisionScene = context)} />
-    <p class="tip">
-      Need to annotate first? Hold Ctrl when releasing your selection, or choose Edit before
-      sharing.
-    </p>
+{#if revisionScene}
+  {#key revisionScene.shelfId}
+    <RevisionEditor scene={revisionScene} onClosed={() => (revisionScene = null)} />
+  {/key}
+  {#if pendingError}
+    <p class="floating-error" role="alert">{pendingError}</p>
   {/if}
-</main>
+{:else}
+  <main class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo" aria-hidden="true">P</span>
+        <h1>PixelGrab</h1>
+      </div>
+      <button
+        type="button"
+        class="quiet"
+        onclick={() => (settingsOpen = !settingsOpen)}
+        data-testid="open-settings"
+        aria-expanded={settingsOpen}
+      >
+        {settingsOpen ? "Back to screenshots" : "Settings"}
+      </button>
+    </header>
+    {#if pendingError}<p class="error" role="alert">{pendingError}</p>{/if}
+    {#if settingsOpen}
+      <SettingsPanel store={preferences} />
+      <HotkeyPanel store={hotkeys} />
+    {:else}
+      <section class="capture-bar" aria-label="Take a screenshot">
+        <div>
+          <h2>Capture. Drag. Keep working.</h2>
+          <p>Select an area and release to see your screenshot.</p>
+        </div>
+        <div class="capture-actions">
+          <button
+            type="button"
+            class="primary"
+            onclick={() => capture("region")}
+            disabled={capturing}>Capture area</button
+          >
+          <button type="button" onclick={() => capture("full_screen")} disabled={capturing}
+            >Full screen</button
+          >
+        </div>
+      </section>
+      <RecentCaptures onEdit={(context) => (revisionScene = context)} />
+      <p class="tip">
+        Need to annotate first? Hold Ctrl when releasing your selection, or choose Edit before
+        sharing.
+      </p>
+    {/if}
+  </main>
+{/if}
 
 <style>
   :global(body) {
@@ -218,6 +225,22 @@
     border-radius: 8px;
     color: #a51b36;
     background: #fff1f3;
+  }
+  .floating-error {
+    position: fixed;
+    left: 50%;
+    top: 56px;
+    transform: translateX(-50%);
+    z-index: 60;
+    margin: 0;
+    padding: 8px 14px;
+    border: 1px solid rgba(255, 108, 126, 0.45);
+    border-radius: 999px;
+    color: #ffd3d9;
+    background: rgba(88, 22, 32, 0.94);
+    backdrop-filter: blur(12px);
+    font-size: 0.82rem;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   }
   @media (max-width: 420px) {
     .app {

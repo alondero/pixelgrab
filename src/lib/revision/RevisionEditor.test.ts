@@ -97,11 +97,16 @@ describe("RevisionEditor", () => {
     expect(commitRevision).not.toHaveBeenCalled();
     expect(onClosed).not.toHaveBeenCalled();
   });
-  it("renders the reopened scene with the restored title and badge count", () => {
+  it("renders the reopened scene with toolbar and restores details in the popover", async () => {
     render(RevisionEditor, { scene: makeContext() });
+    expect(screen.getByRole("toolbar")).toBeInTheDocument();
+    expect(screen.queryByTestId("revision-title")).not.toBeInTheDocument();
+    await fireEvent.click(screen.getByTestId("revision-details-toggle"));
     const title = screen.getByTestId("revision-title") as HTMLInputElement;
     expect(title.value).toBe("Old title");
-    expect(screen.getByRole("toolbar")).toBeInTheDocument();
+    await fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("revision-title")).not.toBeInTheDocument();
+    expect(cancelRevision).not.toHaveBeenCalled();
   });
 
   it("commits the revised scene with the edited metadata", async () => {
@@ -112,6 +117,7 @@ describe("RevisionEditor", () => {
       onCommitted,
       onClosed,
     });
+    await fireEvent.click(screen.getByTestId("revision-details-toggle"));
     const title = screen.getByTestId("revision-title") as HTMLInputElement;
     title.value = "New title";
     title.dispatchEvent(new Event("input", { bubbles: true }));
@@ -122,6 +128,17 @@ describe("RevisionEditor", () => {
     expect(intent.metadata.title).toBe("New title");
     await waitFor(() => expect(onCommitted).toHaveBeenCalledWith("new-shelf"));
     expect(onClosed).toHaveBeenCalled();
+  });
+
+  it("every button in the editor exposes visible text or an aria-label", async () => {
+    const { container } = render(RevisionEditor, { scene: makeContext() });
+    const buttons = container.querySelectorAll("button");
+    expect(buttons.length).toBeGreaterThan(0);
+    for (const button of buttons) {
+      const text = (button.textContent ?? "").trim();
+      const ariaLabel = button.getAttribute("aria-label")?.trim() ?? "";
+      expect(text.length + ariaLabel.length).toBeGreaterThan(0);
+    }
   });
 
   it("cancels without mutating anything and notifies the parent", async () => {

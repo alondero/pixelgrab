@@ -141,9 +141,13 @@ describe("App", () => {
       },
     });
     expect(await screen.findByTestId("revision-editor")).toBeTruthy();
+    expect(screen.queryByTestId("open-settings")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("revision-details-toggle"));
     expect(screen.getByTestId("revision-title")).toHaveValue("Reopened");
-    expect(screen.getByTestId("open-settings")).toBeDisabled();
+    eventHandlers.get("pixelgrab://secondary-launch")!({ payload: { kind: "open_settings" } });
+    expect(screen.getByTestId("revision-editor")).toBeInTheDocument();
     eventHandlers.get("pixelgrab://revision-closed")!({ payload: null });
     expect(await screen.findByRole("region", { name: "Recent screenshots" })).toBeInTheDocument();
+    expect(screen.getByTestId("open-settings")).toBeEnabled();
   });
 });
