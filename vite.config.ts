@@ -2,6 +2,14 @@ import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { resolve } from "node:path";
 
+function configuredPort(name: string, fallback: number) {
+  const value = Number(process.env[name]);
+  return Number.isInteger(value) && value > 0 && value < 65536 ? value : fallback;
+}
+
+const devPort = configuredPort("PIXELGRAB_DEV_PORT", 1420);
+const hmrPort = configuredPort("PIXELGRAB_DEV_HMR_PORT", devPort + 1);
+
 // https://vitejs.dev/config/
 export default defineConfig(async () => ({
   plugins: [svelte()],
@@ -9,13 +17,13 @@ export default defineConfig(async () => ({
   // Vite options tailored for Tauri development
   clearScreen: false,
   server: {
-    port: 1420,
+    port: devPort,
     strictPort: true,
     host: false,
     hmr: {
       protocol: "ws",
       host: "localhost",
-      port: 1421,
+      port: hmrPort,
     },
     watch: {
       ignored: ["**/src-tauri/**", "**/target/**"],
