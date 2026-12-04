@@ -21,6 +21,7 @@ pub mod hotkey;
 pub mod ipc;
 pub mod monitor;
 pub mod pin;
+pub mod recording;
 pub mod revision;
 pub mod session;
 pub mod shelf_preferences;
@@ -70,6 +71,11 @@ pub use pin::{
     clamp_opacity, clamp_zoom, cursor_centered_zoom, limits as pin_limits, reanchor, scaled,
     OpenPinRequest, PinAction, PinActionOutcome, PinCommand, PinId, PinLifecycle, PinLockProvider,
     PinSource, PinTransform, PinViewModel,
+};
+pub use recording::{
+    normalize_video_region, MediaKind, RecordingRequest, RecordingResult, RecordingState,
+    RecordingStatus, RecordingTimeline, StartRecordingRequest, HNS_PER_SECOND,
+    MAX_RECORDING_DURATION_MS, MIN_FREE_DISK_BYTES, VIDEO_FRAME_RATE, VIDEO_MIN_DIMENSION,
 };
 pub use revision::{
     AnnotationTool, RevisionContext, RevisionLoaderStatus, RevisionMetadata,

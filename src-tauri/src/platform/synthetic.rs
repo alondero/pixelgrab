@@ -17,14 +17,15 @@ use pixelgrab_contracts::{
     coordinate::{PhysicalBounds, PhysicalSize},
     drag::{DragRequest, DragResult},
     monitor::{MonitorDescriptor, MonitorLayout},
-    PlatformError, PlatformErrorKind, PlatformResult,
+    PlatformError, PlatformErrorKind, PlatformResult, RecordingRequest, VIDEO_MIN_DIMENSION,
 };
 use pixelgrab_test_support::capture::FramePattern;
 use pixelgrab_test_support::layout::SyntheticMonitorLayout;
 use uuid::Uuid;
 
-use super::contract::PixelGrabPlatform;
+use super::contract::{PixelGrabPlatform, RecordingSession};
 use super::drag_synthetic::SyntheticDragSource;
+use super::recording_synthetic::SyntheticRecordingSession;
 
 /// The synthetic platform. Holds the test layout, the synthetic capture, and
 /// a path to the isolated filesystem root under which PNGs are written.
@@ -252,6 +253,48 @@ impl PixelGrabPlatform for SyntheticPlatform {
             capture_id,
             captured_at_ms,
         })
+    }
+
+    fn start_recording(
+        &self,
+        request: &RecordingRequest,
+    ) -> PlatformResult<Box<dyn RecordingSession>> {
+        let size = request.region.size;
+        if size.width < VIDEO_MIN_DIMENSION
+            || size.height < VIDEO_MIN_DIMENSION
+            || size.width % 2 != 0
+            || size.height % 2 != 0
+        {
+            return Err(PlatformError::new(
+                PlatformErrorKind::InvalidPayload,
+                "video region must have even dimensions of at least 64x64",
+            ));
+        }
+        if request.frame_rate == 0 {
+            return Err(PlatformError::new(
+                PlatformErrorKind::InvalidPayload,
+                "video frame rate must be nonzero",
+            ));
+        }
+        let layout = self.inner.layout.lock();
+        let monitor = layout
+            .monitors
+            .iter()
+            .find(|monitor| monitor.id == request.monitor_id)
+            .ok_or_else(|| {
+                PlatformError::new(
+                    PlatformErrorKind::MonitorQueryFailed,
+                    format!("monitor id not found: {}", request.monitor_id),
+                )
+            })?;
+        if request.region.intersect(&monitor.bounds) != request.region {
+            return Err(PlatformError::new(
+                PlatformErrorKind::InvalidPayload,
+                "video region must stay on one monitor",
+            ));
+        }
+        drop(layout);
+        Ok(Box::new(SyntheticRecordingSession::start(request.clone())?))
     }
 
     fn write_png(

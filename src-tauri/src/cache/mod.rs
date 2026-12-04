@@ -17,5 +17,7 @@ pub mod sweeper;
 pub use atomic::{write_atomic, AtomicWriteOutcome};
 pub use locks::{ActiveLockSet, CacheResult, CleanupOutcome, DismissOutcome, LockGuard};
 pub use policy::{CachePolicyStore, BACKUP_FILENAME, PERSIST_DEBOUNCE, PRIMARY_FILENAME};
-pub use store::{Cache, CacheCommitRequest, CacheError, CommitResult, CommitStage};
+pub use store::{
+    Cache, CacheCommitRequest, CacheError, CacheVideoCommitRequest, CommitResult, CommitStage,
+};
 pub use sweeper::{CacheSweeper, SweepWorker};

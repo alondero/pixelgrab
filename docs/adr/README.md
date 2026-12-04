@@ -47,3 +47,4 @@ What other options were considered? Why were they rejected?
 - [ADR-0010](0010-overlay-reveal-seam.md) — Single backend seam for the overlay reveal contract
 - [ADR-0011](0011-v1-native-workflow-hardening.md) — v1 native workflow hardening (issue #63)
 - [ADR-0012](0012-quick-capture-and-editable-sources.md) — Quick capture, reusable previews, and editable source assets
+- [ADR-0013](0013-video-region-recording.md) — Video region recording

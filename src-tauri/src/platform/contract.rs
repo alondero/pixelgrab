@@ -8,7 +8,7 @@ use pixelgrab_contracts::{
     coordinate::{PhysicalBounds, PhysicalSize},
     drag::{DragRequest, DragResult},
     monitor::MonitorLayout,
-    PlatformResult,
+    PlatformResult, RecordingRequest, RecordingResult, RecordingState,
 };
 use std::path::Path;
 
@@ -75,6 +75,20 @@ impl From<CaptureError> for pixelgrab_contracts::PlatformError {
     }
 }
 
+/// One active platform video-recording session. Dropping a session without
+/// calling `stop` is cancellation: implementations must release capture and
+/// encoder resources and must not publish a partial MP4.
+pub trait RecordingSession: std::fmt::Debug + Send {
+    /// Suspend frame writing. Repeated calls are idempotent.
+    fn pause(&self) -> PlatformResult<()>;
+    /// Resume frame writing after a pause. Repeated calls are idempotent.
+    fn resume(&self) -> PlatformResult<()>;
+    /// Finalize the recording and consume the session.
+    fn stop(self: Box<Self>) -> PlatformResult<RecordingResult>;
+    /// Current lifecycle state.
+    fn state(&self) -> RecordingState;
+}
+
 /// The platform contract.
 ///
 /// All methods are synchronously callable; the orchestrator is responsible for
@@ -111,6 +125,19 @@ pub trait PixelGrabPlatform: std::fmt::Debug + Send + Sync + std::any::Any {
 
     /// Run a capture pipeline and return a `CaptureResolution`.
     fn capture(&self, request: &CaptureRequest) -> PlatformResult<CaptureResolution>;
+
+    /// Start one region video recording. Platforms opt in explicitly;
+    /// Windows implements the native recorder and the synthetic adapter
+    /// provides deterministic CI.
+    fn start_recording(
+        &self,
+        _request: &RecordingRequest,
+    ) -> PlatformResult<Box<dyn RecordingSession>> {
+        Err(pixelgrab_contracts::PlatformError::new(
+            pixelgrab_contracts::PlatformErrorKind::Unsupported,
+            "platform does not expose video recording",
+        ))
+    }
 
     /// Tell the platform where the cache lives so each capture's freeze
     /// frame is written as a local file under `<root>/frames` (issue #63)
