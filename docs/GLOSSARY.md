@@ -17,6 +17,24 @@ add them here.
 - **Synthetic capture** — a deterministic test framebuffer with no real
   desktop content. The only capture path allowed in CI.
 
+## Recording
+
+- **Recording** — a time-bounded video capture of a single-monitor
+  rectangular region encoded as a silent MP4 (H.264) asset. Distinct
+  from a still **Capture** / **Frozen frame**.
+- **Recording session** — the stateful lifecycle of an active video
+  recording from ready-to-record through live recording, optional
+  pause/resume, finalization (or cancellation), and cleanup.
+- **Ready-to-record** — the Video-mode overlay state in which a
+  single-monitor, even-dimension region is selected and adjustable
+  before recording begins.
+- **Region border** — the capture-excluded, click-through frame drawn
+  outside the recorded bounds during a live recording, conveying
+  recording versus paused state beyond color alone.
+- **Recording bar** — the capture-excluded, non-focus-stealing floating
+  control bar displayed during a live recording with status indicator,
+  elapsed timer, Pause/Resume, Stop, and Cancel controls.
+
 ## Coordinate systems
 
 - **Client coordinates** — coordinates relative to the WebView's CSS
@@ -82,8 +100,11 @@ add them here.
 - **Shelf queue** — the ordered list of shelf cards managed by the
   Rust `ShelfQueueEngine`. Newest-first; cards beyond `MAX_VISIBLE_CARDS`
   live in the overflow group until the queue shrinks.
-- **Shelf card** — a single capture on the shelf. Exposes copy, save-as,
-  hover-pause, and dismiss actions. Rendered by `ShelfCard.svelte`.
+- **Shelf card** — a single still capture or video recording on the
+  shelf. Exposes copy, save-as, hover-pause, drag, and dismiss actions;
+  still cards additionally support reopen and pin, while video cards
+  show a first-frame thumbnail with a duration badge and open in the
+  default media player. Rendered by `ShelfCard.svelte`.
 - **Shelf placement** — `pixelgrab_contracts::shelf_preferences::fit_shelf_snapshot`
   fits the visible cards and overflow group to the selected monitor's work
   area. It uses `placement_for_overflow` to convert card, gap, and overflow
@@ -115,9 +136,11 @@ add them here.
 ## Delivery
 
 - **OLE drag** — the native drag-and-drop protocol used to send a
-  capture to other applications. Offers `CF_HDROP`, a registered PNG
-  format, `CF_DIBV5`, and `CF_UNICODETEXT` from a single stable
-  capture. See `docs/adr/0006-external-drag.md`.
+  capture or recording to other applications. Still captures offer
+  `CF_HDROP`, a registered PNG format, `CF_DIBV5`, and
+  `CF_UNICODETEXT`; video recordings offer `CF_HDROP` and
+  `CF_UNICODETEXT` only (omitting bitmap/PNG formats so targets receive
+  the `.mp4` file). See `docs/adr/0006-external-drag.md`.
 - **Drop-target** — the application receiving a drag. Chromium
   browsers, Electron apps, Windows Explorer, and IDEs are the primary
   targets.
@@ -128,11 +151,11 @@ add them here.
   full synchronous OLE drag. The cache must not prune an entry while
   the lock is held.
 - **CF_HDROP** — the Windows clipboard format that exposes a file
-  group descriptor. The borrow is the absolute PNG path.
+  group descriptor. The payload is the absolute PNG or MP4 path.
 - **CF_DIBV5** — the legacy bitmap clipboard format with a V5
-  header. Pixel data is top-down BGRA.
+  header. Pixel data is top-down BGRA. Offered for still captures only.
 - **CF_UNICODETEXT** — the Windows clipboard format for a UTF-16
-  wide string. The drag returns the absolute PNG path.
+  wide string. The drag returns the absolute PNG or MP4 path.
 - **Registered PNG** — the `image/png` clipboard format registered
   via `RegisterClipboardFormatW`. Chrome and Edge accept this in
   preference to the bitmap.
@@ -148,22 +171,27 @@ add them here.
 
 ## Cache
 
-- **Cache entry** — a single capture stored in the local cache. Has a
-  PNG, an optional bitmap staging asset, optional metadata, a byte
-  size, a creation time, and a last-access time. Each entry is a
-  directory under `<cache_root>/<capture_id>/` containing
-  `capture.png`, optional `bitmap.png`, `metadata.json`, and a final
+- **Cache entry** — a single still capture or video recording stored in
+  the local cache, discriminated by media kind (`image` or `video`).
+  Each entry is a directory under `<cache_root>/<capture_id>/`
+  containing its primary media asset (`capture.png` for stills, or
+  `capture.mp4` plus first-frame `thumb.png` for videos), optional
+  staging/source/revision files, `metadata.json`, and a final
   `manifest.json` (the publish sentinel).
 - **Active lock** — a guard that prevents a cache entry from being
-  pruned while it is visible in the shelf or a pin window. Owners are
-  typed as `LockOwner::{Shelf, Editor, Drag, Pin}`. The cache always
+  pruned while it is visible in the shelf, open in an editor or pin
+  window, being dragged, or actively recording. Owners are typed as
+  `LockOwner::{Shelf, Editor, Drag, Pin, Recording}`. The cache always
   holds a `Shelf` lock for the lifetime of the card.
-- **Two-phase commit** — the cache writes assets first (PNG, bitmap,
-  metadata), then writes the manifest. The manifest is the publish
-  sentinel; the shelf only ever sees entries with a manifest.
+- **Two-phase commit** — the cache writes assets first (`capture.png` or
+  `capture.mp4` + `thumb.png`, optional staging/source files, and
+  `metadata.json`), then writes `manifest.json`. The manifest is the
+  publish sentinel; the shelf only ever sees entries with a manifest.
 - **LRU** — least-recently-used; the cache eviction order.
 - **Recovery scan** — the startup pass that reaps any partial entry
-  (assets present, manifest absent). Runs on every process start.
+  (assets present, manifest absent) as well as orphaned in-progress
+  recording staging directories under `<cache_root>/recordings/`. Runs
+  on every process start.
 
 ## Lifecycle
 
@@ -171,9 +199,17 @@ add them here.
 - **Capturing** — native capture is running against all monitor
   framebuffers.
 - **Ready** — frame captured, overlay is about to be shown.
-- **Selecting** — user is selecting a region and/or editing annotations.
-- **Committing** — commit/cancel cleanup is in progress.
-- **Cleanup** — overlay being hidden, locks released.
+- **Selecting** — user is selecting a region, adjusting a
+  ready-to-record region, and/or editing annotations.
+- **Recording** — live video capture and encoding are actively running
+  for the selected region.
+- **Paused** — live recording is temporarily suspended; incoming frames
+  are dropped and elapsed duration is frozen until resumed or stopped.
+- **Finalizing** — recording has stopped; the encoder is flushing and
+  writing the MP4 container index (`moov` atom) and committing the cache
+  entry.
+- **Committing** — still-capture commit/cancel cleanup is in progress.
+- **Cleanup** — overlay or recording HUD being hidden, locks released.
 
 ## Quality
 
