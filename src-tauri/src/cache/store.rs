@@ -1228,19 +1228,27 @@ impl Cache {
             .map(|e| e.size_bytes)
     }
 
-    /// Read the on-disk size of an entry's PNG file. The sweeper
-    /// uses this so `bytes_reclaimed` reflects the actual disk
+    /// Read the on-disk size of an entry's primary media assets. The
+    /// sweeper uses this so `bytes_reclaimed` reflects the actual disk
     /// outcome at the moment of eviction, not the cached `size_bytes`
-    /// which can drift from disk if a write was interrupted.
+    /// which can drift from disk if a write was interrupted. For video
+    /// entries this includes both the first-frame thumbnail (`png_path`)
+    /// and the MP4 (`media_path`); omitting the MP4 would underreport
+    /// nearly all reclaimed bytes.
     pub fn entry_on_disk_size(&self, shelf_id: &str) -> Option<u64> {
         let inner = self.inner.lock();
         let entry = inner.entries.get(shelf_id)?;
-        let path = std::path::PathBuf::from(&entry.png_path);
-        let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        if size == 0 {
+        let png_size = fs::metadata(&entry.png_path).map(|m| m.len()).unwrap_or(0);
+        let media_size = entry
+            .media_path
+            .as_ref()
+            .and_then(|path| fs::metadata(path).ok().map(|m| m.len()))
+            .unwrap_or(0);
+        let total = png_size.saturating_add(media_size);
+        if total == 0 {
             return None;
         }
-        Some(size)
+        Some(total)
     }
 
     /// True when the entry is protected from the periodic sweeper
@@ -1357,7 +1365,10 @@ impl Cache {
             // reaped on its own age policy (`reap_frame_assets`).
             // Skipping it here stops the debris pass from deleting
             // live capture frames.
-            if path.file_name().and_then(|s| s.to_str()) == Some("frames") {
+            if matches!(
+                path.file_name().and_then(|s| s.to_str()),
+                Some("frames" | "recordings")
+            ) {
                 continue;
             }
             match remove_dir_with_size(&path) {
@@ -1590,13 +1601,18 @@ fn encode_png(rgba: &[u8], size: PhysicalSize) -> PlatformResult<Vec<u8>> {
     Ok(buf)
 }
 
-/// Remove zero-byte `capture.png` or `metadata.json` files inside an
-/// entry directory. Stale `*.tmp` siblings are also reaped. Returns
+/// Remove zero-byte media or metadata files inside an entry directory.
+/// Stale `*.tmp` siblings are also reaped. Returns
 /// the number of bytes reclaimed. Failures are silently swallowed so
 /// a single permission error does not strand the rest of the sweep.
 fn reap_zero_byte_assets(entry_dir: &Path) -> u32 {
     let mut removed = 0u32;
-    for name in [file_names::CAPTURE_PNG, file_names::METADATA_JSON] {
+    for name in [
+        file_names::CAPTURE_PNG,
+        file_names::CAPTURE_MP4,
+        file_names::THUMB_PNG,
+        file_names::METADATA_JSON,
+    ] {
         let path = entry_dir.join(name);
         let meta = match fs::metadata(&path) {
             Ok(m) => m,
@@ -1626,6 +1642,8 @@ fn reap_zero_byte_assets(entry_dir: &Path) -> u32 {
 /// directory was removed, 0 otherwise.
 fn reap_empty_assets(entry_dir: &Path) -> u32 {
     let has_assets = entry_dir.join(file_names::CAPTURE_PNG).exists()
+        || entry_dir.join(file_names::CAPTURE_MP4).exists()
+        || entry_dir.join(file_names::THUMB_PNG).exists()
         || entry_dir.join(file_names::METADATA_JSON).exists();
     if has_assets {
         return 0;

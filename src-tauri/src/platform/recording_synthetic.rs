@@ -79,7 +79,6 @@ impl RecordingSession for SyntheticRecordingSession {
 
     fn stop(self: Box<Self>) -> PlatformResult<RecordingResult> {
         *self.state.lock() = RecordingState::Stopped;
-        *self.finished.lock() = true;
 
         let mut mp4 = Vec::new();
         mp4.extend_from_slice(&[0, 0, 0, 0x18]);
@@ -105,6 +104,7 @@ impl RecordingSession for SyntheticRecordingSession {
                 format!("write recording thumbnail: {err}"),
             )
         })?;
+        *self.finished.lock() = true;
 
         Ok(RecordingResult {
             output_path: self.request.output_path.clone(),
@@ -128,7 +128,7 @@ impl Drop for SyntheticRecordingSession {
         let _ = std::fs::remove_file(&self.request.output_path);
         if let Some(parent) = self.request.output_path.parent() {
             let _ = std::fs::remove_file(parent.join("thumb.png"));
-            let _ = std::fs::remove_dir(parent);
+            let _ = std::fs::remove_dir_all(parent);
         }
     }
 }

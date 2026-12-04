@@ -24,6 +24,7 @@ struct ActiveRecording {
     session: Option<Box<dyn RecordingSession>>,
     region: PhysicalBounds,
     monitor_id: String,
+    staging_dir: std::path::PathBuf,
 }
 
 /// Coordinates one active video recording. Clone handles share the same
@@ -46,13 +47,17 @@ impl RecordingOrchestrator {
     }
 
     /// Normalize `candidate` against the selected monitor and start a
-    /// recording. Only one recording may be active at a time.
+    /// recording. Only one recording may be active at a time. The active-slot
+    /// lock is held across platform startup so concurrent callers cannot both
+    /// acquire native recording resources; the loser waits and then observes
+    /// the occupied slot before touching the platform.
     pub fn start(
         &self,
         candidate: PhysicalBounds,
         monitor_id: &str,
     ) -> PlatformResult<RecordingStatus> {
-        if self.active.lock().is_some() {
+        let mut active_slot = self.active.lock();
+        if active_slot.is_some() {
             return Err(PlatformError::new(
                 PlatformErrorKind::InvalidPayload,
                 "a recording is already active",
@@ -79,10 +84,8 @@ impl RecordingOrchestrator {
             PlatformError::new(PlatformErrorKind::Io, "cache root is not configured")
         })?;
         let recording_id = Uuid::new_v4().to_string();
-        let output_path = root
-            .join("recordings")
-            .join(&recording_id)
-            .join("capture.mp4");
+        let staging_dir = root.join("recordings").join(&recording_id);
+        let output_path = staging_dir.join("capture.mp4");
         let request = RecordingRequest {
             monitor_id: monitor_id.to_string(),
             region,
@@ -96,8 +99,9 @@ impl RecordingOrchestrator {
             session: Some(session),
             region,
             monitor_id: monitor_id.to_string(),
+            staging_dir,
         };
-        *self.active.lock() = Some(active);
+        *active_slot = Some(active);
         Ok(RecordingStatus {
             recording_id,
             state: RecordingState::Recording,
@@ -144,25 +148,37 @@ impl RecordingOrchestrator {
     /// Stop and finalize the active recording, commit it to the cache, and
     /// remove the recording staging directory. Failure after resource
     /// acquisition still releases the active session so the next operation can
-    /// start; the platform session's drop path owns native cleanup.
+    /// start; staging cleanup runs for finalization and cache-commit failures
+    /// as well as for success.
     pub fn stop(&self) -> PlatformResult<CacheEntry> {
         let mut active_slot = self.active.lock();
         let Some(mut active) = active_slot.take() else {
             return Err(no_active_recording());
         };
+        let staging_dir = active.staging_dir.clone();
         let session = active.session.take().ok_or_else(|| {
             PlatformError::new(
                 PlatformErrorKind::InvalidPayload,
                 "recording session missing",
             )
         })?;
-        let result = session.stop()?;
-        let thumbnail_path = result.thumbnail_path.clone().ok_or_else(|| {
-            PlatformError::new(
-                PlatformErrorKind::InvalidPayload,
-                "recording finalized without a first-frame thumbnail",
-            )
-        })?;
+        let result = match session.stop() {
+            Ok(result) => result,
+            Err(err) => {
+                let _ = std::fs::remove_dir_all(&staging_dir);
+                return Err(err);
+            }
+        };
+        let thumbnail_path = match result.thumbnail_path.clone() {
+            Some(path) => path,
+            None => {
+                let _ = std::fs::remove_dir_all(&staging_dir);
+                return Err(PlatformError::new(
+                    PlatformErrorKind::InvalidPayload,
+                    "recording finalized without a first-frame thumbnail",
+                ));
+            }
+        };
         let commit = self.cache.commit_video(CacheVideoCommitRequest {
             bounds: active.region,
             size: result.size,
@@ -172,9 +188,7 @@ impl RecordingOrchestrator {
             metadata: Default::default(),
             monitor_id: active.monitor_id.clone(),
         });
-        if let Some(parent) = result.output_path.parent() {
-            let _ = std::fs::remove_dir_all(parent);
-        }
+        let _ = std::fs::remove_dir_all(&staging_dir);
         Ok(commit?.entry)
     }
 }

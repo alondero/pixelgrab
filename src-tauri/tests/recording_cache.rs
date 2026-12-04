@@ -163,3 +163,77 @@ fn startup_reaps_orphaned_recording_staging_directories() {
     assert!(!orphan.exists(), "orphaned recording staging is removed");
     fs::remove_dir_all(&root).ok();
 }
+
+#[test]
+fn debris_sweep_preserves_active_recording_staging() {
+    let root = temp_root("recording-debris-preserve");
+    let active = root.join("recordings").join("active-session");
+    fs::create_dir_all(&active).expect("mkdir");
+    fs::write(active.join("capture.mp4"), b"active").expect("active mp4");
+
+    let cache = Cache::new();
+    cache.set_cache_root(Some(root.clone())).expect("root");
+    let outcome = cache.recover_debris().expect("debris sweep");
+    assert!(
+        active.join("capture.mp4").exists(),
+        "periodic debris recovery must not delete an active recording staging tree"
+    );
+    assert_eq!(outcome.unindexed_dirs_removed, 0);
+    fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn video_entry_on_disk_size_and_clear_reclaimed_bytes_include_mp4() {
+    let root = temp_root("video-size-accounting");
+    let staging = root.join("recordings").join("session-size");
+    fs::create_dir_all(&staging).expect("mkdir");
+    let mp4_bytes = b"\x00\x00\x00\x18ftypisom-video-size";
+    let thumb_bytes = b"thumb-bytes";
+    fs::write(staging.join("capture.mp4"), mp4_bytes).expect("mp4");
+    fs::write(staging.join("thumb.png"), thumb_bytes).expect("thumb");
+
+    let cache = Cache::new();
+    cache.set_cache_root(Some(root.clone())).expect("root");
+    let result = cache
+        .commit_video(CacheVideoCommitRequest {
+            bounds: PhysicalBounds::from_xywh(0, 0, 320, 180),
+            size: PhysicalSize::new(320, 180),
+            mp4_path: staging.join("capture.mp4"),
+            thumbnail_path: staging.join("thumb.png"),
+            duration_ms: 1_000,
+            metadata: CacheEntryMetadata::default(),
+            monitor_id: "monitor-0".into(),
+        })
+        .expect("commit video");
+    let expected = (mp4_bytes.len() + thumb_bytes.len()) as u64;
+    assert_eq!(
+        cache.entry_on_disk_size(&result.entry.shelf_id),
+        Some(expected),
+        "video eviction accounting must include both thumbnail and MP4 bytes"
+    );
+    let outcome = cache.clear_unlocked_entries();
+    assert_eq!(outcome.bytes_reclaimed, expected);
+    fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn synthetic_stop_failure_cleans_partial_finalization_files() {
+    let root = temp_root("synthetic-stop-failure");
+    fs::create_dir_all(&root).expect("mkdir");
+    let platform = SyntheticPlatform::new();
+    let request = recording_request(&root);
+    let staging = request.output_path.parent().expect("parent").to_path_buf();
+    let session = platform.start_recording(&request).expect("start");
+    fs::create_dir(staging.join("thumb.png")).expect("make thumbnail path unusable");
+
+    assert!(session.stop().is_err());
+    assert!(
+        !request.output_path.exists(),
+        "a failed finalize must not strand the partial MP4"
+    );
+    assert!(
+        !staging.exists(),
+        "the empty staging directory is removed after failed finalization"
+    );
+    fs::remove_dir_all(&root).ok();
+}
