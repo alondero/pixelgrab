@@ -141,6 +141,47 @@ describe("RevisionEditor", () => {
     }
   });
 
+  it("updates stage dimensions and zoom readout across zoom, 100%, Fit, and Ctrl+wheel", async () => {
+    const context = makeContext();
+    context.revision.size = { width: 1600, height: 1200 };
+    context.revision.crop.size = { width: 1600, height: 1200 };
+    const { container } = render(RevisionEditor, { scene: context });
+
+    const fitButton = screen.getByRole("button", { name: "Fit" });
+    const actualButton = screen.getByRole("button", { name: "Actual size 100%" });
+    const zoomInButton = screen.getByRole("button", { name: "Zoom in" });
+    const zoomOutButton = screen.getByRole("button", { name: "Zoom out" });
+    const stageFrame = container.querySelector(".stage-frame") as HTMLElement;
+
+    expect(fitButton).toHaveAttribute("aria-pressed", "true");
+    const fitWidth = parseInt(stageFrame.style.width, 10);
+    expect(fitWidth).toBeLessThan(1600);
+
+    await fireEvent.click(actualButton);
+    expect(actualButton).toHaveAttribute("aria-pressed", "true");
+    expect(actualButton).toHaveTextContent("100%");
+    expect(stageFrame.style.width).toBe("1600px");
+    expect(stageFrame.style.height).toBe("1200px");
+
+    await fireEvent.click(zoomInButton);
+    expect(actualButton).toHaveTextContent("125%");
+    expect(stageFrame.style.width).toBe("2000px");
+    expect(stageFrame.style.height).toBe("1500px");
+
+    await fireEvent.click(zoomOutButton);
+    expect(actualButton).toHaveTextContent("100%");
+    expect(stageFrame.style.width).toBe("1600px");
+
+    const workspace = container.querySelector(".workspace") as HTMLElement;
+    await fireEvent.wheel(workspace, { ctrlKey: true, deltaY: -100 });
+    expect(actualButton).toHaveTextContent("115%");
+    expect(stageFrame.style.width).toBe("1840px");
+
+    await fireEvent.click(fitButton);
+    expect(fitButton).toHaveAttribute("aria-pressed", "true");
+    expect(parseInt(stageFrame.style.width, 10)).toBe(fitWidth);
+  });
+
   it("cancels without mutating anything and notifies the parent", async () => {
     const onClosed = vi.fn();
     render(RevisionEditor, { scene: makeContext(), onClosed });

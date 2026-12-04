@@ -62,6 +62,7 @@
   let container: HTMLDivElement;
   let imageState = $state<"loading" | "ready" | "error">("loading");
   let stage: Konva.Stage | null = null;
+  let imageLayer: Konva.Layer | null = null;
   let imageNode: Konva.Image | null = null;
   // Crop selection (tracer-02).
   let dimMaskTop: Konva.Rect | null = null;
@@ -1172,7 +1173,7 @@
       height: stageHeight,
     });
 
-    const imageLayer = new Konva.Layer();
+    imageLayer = new Konva.Layer();
     const overlayLayer = new Konva.Layer();
     annotationLayer = new Konva.Layer({ listening: true });
     annotationSelectionLayer = new Konva.Layer({ listening: true });
@@ -1188,11 +1189,11 @@
         image: img,
         x: 0,
         y: 0,
-        width: stage!.width(),
-        height: stage!.height(),
+        width: stageWidth,
+        height: stageHeight,
       });
-      imageLayer.add(imageNode);
-      imageLayer.draw();
+      imageLayer?.add(imageNode);
+      imageLayer?.draw();
     };
     img.onerror = () => {
       imageState = "error";
@@ -1517,8 +1518,9 @@
     const width = stageWidth;
     const height = stageHeight;
     if (stage) {
-      stage.size({ width, height });
       imageNode?.size({ width, height });
+      stage.size({ width, height });
+      imageLayer?.batchDraw();
       const crop = cropCssRect();
       if (crop) redrawCropOverlay(crop);
     }

@@ -42,8 +42,8 @@
     Math.min(1, availableWidth / bounds.size.width, availableHeight / bounds.size.height),
   );
   const scale = $derived(zoom ?? fitScale);
-  const stageWidth = $derived(Math.max(1, Math.floor(bounds.size.width * scale)));
-  const stageHeight = $derived(Math.max(1, Math.floor(bounds.size.height * scale)));
+  const stageWidth = $derived(Math.max(1, Math.floor(bounds.size.width * scale + 1e-9)));
+  const stageHeight = $derived(Math.max(1, Math.floor(bounds.size.height * scale + 1e-9)));
   const hasMetadata = $derived(
     title.trim().length > 0 || note.trim().length > 0 || tagsText.trim().length > 0,
   );

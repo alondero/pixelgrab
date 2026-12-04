@@ -6,6 +6,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const stageSize = vi.hoisted(() => vi.fn());
+const callOrder = vi.hoisted(() => [] as string[]);
+const drawnImageSizes = vi.hoisted(() => [] as Array<{ width: number; height: number }>);
 const pointer = vi.hoisted(() => ({ x: 0, y: 0 }));
 const fakeImage = vi.hoisted(() => ({ current: null as unknown }));
 const stageEvents = vi.hoisted(
@@ -21,7 +23,16 @@ const stageEvents = vi.hoisted(
 
 vi.mock("konva", () => {
   class FakeStage {
-    add() {}
+    layers: FakeLayer[] = [];
+    currentWidth = 100;
+    currentHeight = 100;
+    constructor(config?: { width?: number; height?: number }) {
+      this.currentWidth = config?.width ?? 100;
+      this.currentHeight = config?.height ?? 100;
+    }
+    add(layer: FakeLayer) {
+      this.layers.push(layer);
+    }
     on(
       name: string,
       handler: (event: {
@@ -33,37 +44,65 @@ vi.mock("konva", () => {
     }
     destroy() {}
     width() {
-      return 100;
+      return this.currentWidth;
     }
     height() {
-      return 100;
+      return this.currentHeight;
     }
     size(value: { width: number; height: number }) {
+      this.currentWidth = value.width;
+      this.currentHeight = value.height;
+      callOrder.push("stage.size");
       stageSize(value);
+      // Mirror Konva's Stage.prototype._resizeDOM, which synchronously draws
+      // every layer when the stage resizes.
+      for (const layer of this.layers) {
+        layer.draw();
+      }
     }
     getPointerPosition() {
       return { ...pointer };
     }
   }
   class FakeLayer {
-    add() {}
-    draw() {}
+    children: unknown[] = [];
+    add(child: unknown) {
+      this.children.push(child);
+    }
+    draw() {
+      for (const child of this.children) {
+        if (child instanceof FakeImage) {
+          drawnImageSizes.push({ ...child.currentSize });
+        }
+      }
+    }
+    batchDraw() {
+      this.draw();
+    }
     destroy() {}
-    destroyChildren() {}
+    destroyChildren() {
+      this.children = [];
+    }
     position(_v?: { x: number; y: number }) {}
     scale(_v?: { x: number; y: number }) {}
   }
   class FakeImage {
-    constructor() {
+    currentSize: { width: number; height: number };
+    constructor(config?: { width?: number; height?: number }) {
+      this.currentSize = { width: config?.width ?? 0, height: config?.height ?? 0 };
       fakeImage.current = this;
     }
     _set = vi.fn();
     on() {}
     width() {
-      return 0;
+      return this.currentSize.width;
     }
     height() {
-      return 0;
+      return this.currentSize.height;
+    }
+    size(value: { width: number; height: number }) {
+      callOrder.push("image.size");
+      this.currentSize = { ...value };
     }
   }
   class FakeRect {
@@ -123,6 +162,9 @@ import { annotationStore } from "$lib/annotation/store.svelte";
 describe("KonvaStage", () => {
   beforeEach(() => {
     stageEvents.clear();
+    callOrder.length = 0;
+    drawnImageSizes.length = 0;
+    fakeImage.current = null;
     annotationStore.reset();
   });
   it("offers a way out when the frozen image cannot load", async () => {
@@ -176,6 +218,43 @@ describe("KonvaStage", () => {
     const { rerender } = render(KonvaStage, { props });
     await rerender({ ...props, stageWidth: 1600, stageHeight: 900 });
     expect(stageSize).toHaveBeenLastCalledWith({ width: 1600, height: 900 });
+  });
+
+  it("resizes imageNode before stage.size redraws the image layer on zoom or resize", async () => {
+    const images: { onload?: () => void; onerror?: () => void; src?: string }[] = [];
+    vi.stubGlobal(
+      "Image",
+      class {
+        constructor() {
+          images.push(this);
+        }
+      },
+    );
+    try {
+      const props = {
+        assetUrl: "data:image/png;base64,AAAA",
+        bounds: { origin: { x: 0, y: 0 }, size: { width: 1600, height: 1200 } },
+        stageWidth: 800,
+        stageHeight: 600,
+        fixedSelection: true,
+        onSelectionChange: () => {},
+      };
+      const { rerender } = render(KonvaStage, { props });
+      images[0].onload?.();
+      expect(drawnImageSizes.at(-1)).toEqual({ width: 800, height: 600 });
+
+      callOrder.length = 0;
+      drawnImageSizes.length = 0;
+
+      await rerender({ ...props, stageWidth: 1200, stageHeight: 900 });
+
+      expect(callOrder.indexOf("image.size")).toBeGreaterThanOrEqual(0);
+      expect(callOrder.indexOf("stage.size")).toBeGreaterThanOrEqual(0);
+      expect(callOrder.indexOf("image.size")).toBeLessThan(callOrder.indexOf("stage.size"));
+      expect(drawnImageSizes.at(-1)).toEqual({ width: 1200, height: 900 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it.each([false, true])(
