@@ -297,32 +297,46 @@
     z-index: 20;
     top: 0.75rem;
     left: 0.75rem;
-    padding: 0.35rem 0.6rem;
+    padding: 5px 10px;
     display: flex;
-    gap: 0.75rem;
+    gap: 10px;
     align-items: center;
     border-radius: 999px;
-    background: rgba(20, 20, 28, 0.78);
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+    background: rgba(24, 26, 33, 0.88);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
     pointer-events: auto;
   }
   .header button {
-    color: white;
-    background: #34364a;
-    border: 1px solid #8b90a7;
-    border-radius: 5px;
-    padding: 0.35rem 0.6rem;
+    color: #eceff7;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-size: 0.78rem;
+    font-weight: 500;
     cursor: pointer;
+    transition:
+      background-color 110ms ease,
+      border-color 110ms ease;
+  }
+  .header button:hover {
+    background: rgba(255, 255, 255, 0.14);
   }
   .header button[aria-pressed="true"] {
-    background: #4f46e5;
+    background: #5b5ef6;
+    border-color: rgba(164, 168, 255, 0.55);
+    color: #ffffff;
   }
   .header button:focus-visible {
-    outline: 3px solid #8fc5ff;
+    outline: 2px solid #7fb3ff;
+    outline-offset: 2px;
   }
   .muted {
-    opacity: 0.7;
-    font-size: 0.85rem;
+    opacity: 0.75;
+    font-size: 0.78rem;
   }
   .stage-wrap {
     position: absolute;
@@ -350,46 +364,65 @@
     z-index: 20;
     right: 0.75rem;
     top: 0.75rem;
-    max-width: calc(100vw - 3.5rem);
+    max-width: calc(100vw - 1.5rem);
     flex-wrap: wrap;
-    padding: 0.5rem 1rem;
-    border-radius: 6px;
-    background: rgba(20, 20, 28, 0.78);
-    border-top: 1px solid rgba(255, 255, 255, 0.2);
-    font-size: 0.85rem;
+    padding: 6px 10px 6px 12px;
+    border-radius: 11px;
+    background: rgba(24, 26, 33, 0.9);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    box-shadow:
+      0 10px 30px rgba(0, 0, 0, 0.45),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
     display: flex;
     align-items: center;
-    gap: 0.75rem;
+    gap: 10px;
   }
   .commit-actions {
     display: flex;
-    gap: 0.4rem;
-    margin-left: 0.75rem;
+    gap: 5px;
+    margin-left: 4px;
   }
   .commit-actions button {
-    border: 1px solid rgba(255, 255, 255, 0.28);
-    border-radius: 5px;
-    padding: 0.38rem 0.65rem;
-    background: rgba(255, 255, 255, 0.1);
-    color: white;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 7px;
+    padding: 5px 10px;
+    background: rgba(255, 255, 255, 0.08);
+    color: #f3f5fb;
+    font-size: 0.78rem;
+    font-weight: 500;
     cursor: pointer;
+    transition:
+      background-color 110ms ease,
+      border-color 110ms ease;
+  }
+  .commit-actions button:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.15);
   }
   .commit-actions button.primary {
-    background: #4f46e5;
-    border-color: #7168ee;
+    background: #5b5ef6;
+    border-color: rgba(164, 168, 255, 0.45);
+    color: #ffffff;
+    font-weight: 600;
+  }
+  .commit-actions button.primary:hover:not(:disabled) {
+    background: #6a6df8;
   }
   .commit-actions button:focus-visible {
-    outline: 3px solid #8fc5ff;
+    outline: 2px solid #7fb3ff;
     outline-offset: 2px;
   }
   .commit-actions button:disabled {
-    opacity: 0.55;
+    opacity: 0.45;
     cursor: wait;
   }
   .commit-actions kbd {
-    margin-left: 0.25rem;
-    font-size: 0.7rem;
-    opacity: 0.78;
+    margin-left: 4px;
+    font-size: 0.66rem;
+    opacity: 0.72;
   }
   .error {
     position: absolute;

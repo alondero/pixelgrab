@@ -97,11 +97,16 @@ describe("RevisionEditor", () => {
     expect(commitRevision).not.toHaveBeenCalled();
     expect(onClosed).not.toHaveBeenCalled();
   });
-  it("renders the reopened scene with the restored title and badge count", () => {
+  it("renders the reopened scene with toolbar and restores details in the popover", async () => {
     render(RevisionEditor, { scene: makeContext() });
+    expect(screen.getByRole("toolbar")).toBeInTheDocument();
+    expect(screen.queryByTestId("revision-title")).not.toBeInTheDocument();
+    await fireEvent.click(screen.getByTestId("revision-details-toggle"));
     const title = screen.getByTestId("revision-title") as HTMLInputElement;
     expect(title.value).toBe("Old title");
-    expect(screen.getByRole("toolbar")).toBeInTheDocument();
+    await fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("revision-title")).not.toBeInTheDocument();
+    expect(cancelRevision).not.toHaveBeenCalled();
   });
 
   it("commits the revised scene with the edited metadata", async () => {
@@ -112,6 +117,7 @@ describe("RevisionEditor", () => {
       onCommitted,
       onClosed,
     });
+    await fireEvent.click(screen.getByTestId("revision-details-toggle"));
     const title = screen.getByTestId("revision-title") as HTMLInputElement;
     title.value = "New title";
     title.dispatchEvent(new Event("input", { bubbles: true }));
@@ -122,6 +128,58 @@ describe("RevisionEditor", () => {
     expect(intent.metadata.title).toBe("New title");
     await waitFor(() => expect(onCommitted).toHaveBeenCalledWith("new-shelf"));
     expect(onClosed).toHaveBeenCalled();
+  });
+
+  it("every button in the editor exposes visible text or an aria-label", async () => {
+    const { container } = render(RevisionEditor, { scene: makeContext() });
+    const buttons = container.querySelectorAll("button");
+    expect(buttons.length).toBeGreaterThan(0);
+    for (const button of buttons) {
+      const text = (button.textContent ?? "").trim();
+      const ariaLabel = button.getAttribute("aria-label")?.trim() ?? "";
+      expect(text.length + ariaLabel.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("updates stage dimensions and zoom readout across zoom, 100%, Fit, and Ctrl+wheel", async () => {
+    const context = makeContext();
+    context.revision.size = { width: 1600, height: 1200 };
+    context.revision.crop.size = { width: 1600, height: 1200 };
+    const { container } = render(RevisionEditor, { scene: context });
+
+    const fitButton = screen.getByRole("button", { name: "Fit" });
+    const actualButton = screen.getByRole("button", { name: "Actual size 100%" });
+    const zoomInButton = screen.getByRole("button", { name: "Zoom in" });
+    const zoomOutButton = screen.getByRole("button", { name: "Zoom out" });
+    const stageFrame = container.querySelector(".stage-frame") as HTMLElement;
+
+    expect(fitButton).toHaveAttribute("aria-pressed", "true");
+    const fitWidth = parseInt(stageFrame.style.width, 10);
+    expect(fitWidth).toBeLessThan(1600);
+
+    await fireEvent.click(actualButton);
+    expect(actualButton).toHaveAttribute("aria-pressed", "true");
+    expect(actualButton).toHaveTextContent("100%");
+    expect(stageFrame.style.width).toBe("1600px");
+    expect(stageFrame.style.height).toBe("1200px");
+
+    await fireEvent.click(zoomInButton);
+    expect(actualButton).toHaveTextContent("125%");
+    expect(stageFrame.style.width).toBe("2000px");
+    expect(stageFrame.style.height).toBe("1500px");
+
+    await fireEvent.click(zoomOutButton);
+    expect(actualButton).toHaveTextContent("100%");
+    expect(stageFrame.style.width).toBe("1600px");
+
+    const workspace = container.querySelector(".workspace") as HTMLElement;
+    await fireEvent.wheel(workspace, { ctrlKey: true, deltaY: -100 });
+    expect(actualButton).toHaveTextContent("115%");
+    expect(stageFrame.style.width).toBe("1840px");
+
+    await fireEvent.click(fitButton);
+    expect(fitButton).toHaveAttribute("aria-pressed", "true");
+    expect(parseInt(stageFrame.style.width, 10)).toBe(fitWidth);
   });
 
   it("cancels without mutating anything and notifies the parent", async () => {
