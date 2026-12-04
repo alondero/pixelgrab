@@ -27,7 +27,7 @@ use pixelgrab_contracts::{
     },
     CaptureDiagnostics, MonitorDescriptor, MonitorLayout, OpenPinRequest, PinAction,
     PinActionOutcome, PinCommand, PinId, PinViewModel, PlatformError, PlatformErrorKind,
-    PlatformResult, ShelfId, ShelfPreferences,
+    PlatformResult, RecordingStatus, ShelfId, ShelfPreferences, StartRecordingRequest,
 };
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
@@ -151,6 +151,60 @@ pub(crate) fn snapshot_with_resolved_position(
         }
     }
     snap
+}
+
+/// Start recording a normalized single-monitor region. The overlay supplies
+/// the candidate physical bounds; the backend owns even-dimension snapping,
+/// staging, single-active enforcement, and platform capture startup.
+#[tauri::command]
+pub fn start_region_recording(
+    app: AppState<'_>,
+    payload: StartRecordingRequest,
+) -> IpcResponse<RecordingStatus> {
+    IpcResponse::from_result(app.recording().start(payload.region, &payload.monitor_id))
+}
+
+/// Pause the active recording.
+#[tauri::command]
+pub fn pause_region_recording(app: AppState<'_>) -> IpcResponse<RecordingStatus> {
+    IpcResponse::from_result(app.recording().pause())
+}
+
+/// Resume the active recording.
+#[tauri::command]
+pub fn resume_region_recording(app: AppState<'_>) -> IpcResponse<RecordingStatus> {
+    IpcResponse::from_result(app.recording().resume())
+}
+
+/// Return the active recording snapshot, or `None` when idle.
+#[tauri::command]
+pub fn get_region_recording_status(app: AppState<'_>) -> IpcResponse<Option<RecordingStatus>> {
+    IpcResponse::Ok {
+        data: app.recording().status(),
+    }
+}
+
+/// Cancel the active recording and discard partial staged media.
+#[tauri::command]
+pub fn cancel_region_recording(app: AppState<'_>) -> IpcResponse<()> {
+    IpcResponse::from_result(app.recording().cancel())
+}
+
+/// Stop the active recording, finalize the MP4, publish a video shelf card,
+/// and remove recording staging.
+#[tauri::command]
+pub fn stop_region_recording(
+    app: AppState<'_>,
+    handle: AppHandle,
+) -> IpcResponse<pixelgrab_contracts::CacheEntry> {
+    let result = app.recording().stop();
+    if let Ok(entry) = &result {
+        app.shelf_queue().add(entry.clone(), now_ms());
+        let snapshot = snapshot_with_position(&app);
+        sync_shelf_window(&handle, &snapshot);
+        emit_shelf_queue_updated(&handle, snapshot);
+    }
+    IpcResponse::from_result(result)
 }
 
 /// Begin a capture from the tray or shortcut. The orchestrator refuses the

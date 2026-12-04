@@ -27,10 +27,12 @@ import type {
   SaveCaptureAsResponse,
   SaveShelfCardAsRequest,
   SaveShelfCardAsResponse,
+  RecordingStatus,
   SessionSnapshot,
   ShelfPreferencesDto,
   ShelfQueueSnapshot,
   ShelfSnapshot,
+  StartRecordingRequest,
   StartShelfDragIntent,
   StartShelfDragResult,
   UnhoverShelfCardRequest,
@@ -40,6 +42,34 @@ import type {
   UpdateRevisionResult,
   UpdateShelfPreferencesRequest,
 } from "./types";
+
+export async function startRegionRecording(
+  payload: StartRecordingRequest,
+): Promise<IpcResponse<RecordingStatus>> {
+  return invoke<IpcResponse<RecordingStatus>>("start_region_recording", { payload });
+}
+
+export async function pauseRegionRecording(): Promise<IpcResponse<RecordingStatus>> {
+  return invoke<IpcResponse<RecordingStatus>>("pause_region_recording");
+}
+
+export async function resumeRegionRecording(): Promise<IpcResponse<RecordingStatus>> {
+  return invoke<IpcResponse<RecordingStatus>>("resume_region_recording");
+}
+
+export async function getRegionRecordingStatus(): Promise<
+  IpcResponse<RecordingStatus | undefined>
+> {
+  return invoke<IpcResponse<RecordingStatus | undefined>>("get_region_recording_status");
+}
+
+export async function cancelRegionRecording(): Promise<IpcResponse<void>> {
+  return invoke<IpcResponse<void>>("cancel_region_recording");
+}
+
+export async function stopRegionRecording(): Promise<IpcResponse<CacheEntryDto>> {
+  return invoke<IpcResponse<CacheEntryDto>>("stop_region_recording");
+}
 
 export async function requestCapture(
   intent: RequestCaptureIntent,

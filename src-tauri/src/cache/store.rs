@@ -51,8 +51,8 @@ use pixelgrab_contracts::{
     cache::{CacheEntryMetadata, ShelfPosition},
     coordinate::{PhysicalBounds, PhysicalSize},
     monitor::MonitorLayout,
-    CacheEntry as PublicCacheEntry, CaptureId, LockOwner, PlatformError, PlatformErrorKind,
-    PlatformResult, RevisionMetadata, ShelfId, REVISION_SCHEMA_VERSION,
+    CacheEntry as PublicCacheEntry, CaptureId, LockOwner, MediaKind, PlatformError,
+    PlatformErrorKind, PlatformResult, RevisionMetadata, ShelfId, REVISION_SCHEMA_VERSION,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -69,6 +69,10 @@ pub mod file_names {
     pub const SOURCE_PNG: &str = "source.png";
     /// Optional staging bitmap.
     pub const BITMAP_PNG: &str = "bitmap.png";
+    /// Finalized MP4 video asset.
+    pub const CAPTURE_MP4: &str = "capture.mp4";
+    /// First-frame PNG thumbnail for a video entry.
+    pub const THUMB_PNG: &str = "thumb.png";
     /// Editable metadata, JSON-encoded.
     pub const METADATA_JSON: &str = "metadata.json";
     /// Tracer-10: editor scene (annotations, badge counter, tool /
@@ -91,6 +95,12 @@ struct CacheManifest {
     /// path so the cache is portable across host systems (e.g. when a
     /// tester copies the cache root to another machine).
     png_path: String,
+    #[serde(default)]
+    media_kind: MediaKind,
+    #[serde(default)]
+    media_path: Option<String>,
+    #[serde(default)]
+    duration_ms: Option<u64>,
     bitmap_path: Option<String>,
     bounds: PhysicalBounds,
     size: PhysicalSize,
@@ -145,6 +155,27 @@ pub struct CacheCommitRequest {
     /// Identifier of the monitor whose work area will host the shelf
     /// card. Captured at commit time so the card repositions
     /// correctly if the primary monitor changes.
+    pub monitor_id: String,
+}
+
+/// Request to publish one finalized video recording. The cache copies the
+/// staged MP4 and thumbnail into the entry directory before writing the
+/// manifest, so callers may remove recording staging after this returns.
+#[derive(Debug, Clone)]
+pub struct CacheVideoCommitRequest {
+    /// Physical bounds of the recorded region.
+    pub bounds: PhysicalBounds,
+    /// Pixel dimensions of the encoded video.
+    pub size: PhysicalSize,
+    /// Finalized staging MP4 path.
+    pub mp4_path: PathBuf,
+    /// First-frame thumbnail staging path.
+    pub thumbnail_path: PathBuf,
+    /// Recorded media duration in milliseconds, excluding pauses.
+    pub duration_ms: u64,
+    /// Editable metadata to persist with the entry.
+    pub metadata: CacheEntryMetadata,
+    /// Identifier of the monitor whose work area will host the shelf card.
     pub monitor_id: String,
 }
 
@@ -506,6 +537,9 @@ impl Cache {
             capture_id: capture_id.clone(),
             shelf_id: shelf_id.clone(),
             png_path: file_names::CAPTURE_PNG.to_string(),
+            media_kind: MediaKind::Image,
+            media_path: None,
+            duration_ms: None,
             bitmap_path: None,
             bounds: request.bounds,
             size: request.size,
@@ -553,6 +587,9 @@ impl Cache {
                 .join(file_names::CAPTURE_PNG)
                 .to_string_lossy()
                 .to_string(),
+            media_kind: MediaKind::Image,
+            media_path: None,
+            duration_ms: None,
             bitmap_path: None,
             bounds: request.bounds,
             size: request.size,
@@ -578,6 +615,128 @@ impl Cache {
         Ok(CommitResult {
             entry,
             png_bytes: png_bytes.len() as u64,
+        })
+    }
+
+    /// Commit a finalized video recording. The MP4 and first-frame PNG are
+    /// copied into the cache entry before the manifest lands, preserving the
+    /// same publish-sentinel rule as still-image commits.
+    pub fn commit_video(&self, request: CacheVideoCommitRequest) -> PlatformResult<CommitResult> {
+        let root = self.inner.lock().root.clone().ok_or_else(|| {
+            PlatformError::new(PlatformErrorKind::Io, "cache root is not configured")
+        })?;
+        let capture_id = Uuid::new_v4().to_string();
+        let shelf_id = Uuid::new_v4().to_string();
+        let entry_dir = root.join(&capture_id);
+        if entry_dir.exists() {
+            fs::remove_dir_all(&entry_dir).map_err(|err| {
+                PlatformError::from(CacheError::CommitFailed(format!(
+                    "remove_dir_all({}): {err}",
+                    entry_dir.display()
+                )))
+            })?;
+        }
+        fs::create_dir_all(&entry_dir).map_err(|err| {
+            PlatformError::from(CacheError::CommitFailed(format!(
+                "create_dir_all({}): {err}",
+                entry_dir.display()
+            )))
+        })?;
+        let created_at_ms = now_ms();
+
+        let asset_outcome = (|| -> PlatformResult<u64> {
+            let mp4_bytes = fs::read(&request.mp4_path).map_err(|err| {
+                PlatformError::from(CacheError::CommitFailed(format!("read staged mp4: {err}")))
+            })?;
+            let thumb_bytes = fs::read(&request.thumbnail_path).map_err(|err| {
+                PlatformError::from(CacheError::CommitFailed(format!(
+                    "read staged thumbnail: {err}"
+                )))
+            })?;
+            if mp4_bytes.is_empty() || thumb_bytes.is_empty() {
+                return Err(PlatformError::new(
+                    PlatformErrorKind::InvalidPayload,
+                    "video mp4 and thumbnail must be non-empty",
+                ));
+            }
+            write_atomic(&entry_dir.join(file_names::CAPTURE_MP4), &mp4_bytes)?;
+            write_atomic(&entry_dir.join(file_names::THUMB_PNG), &thumb_bytes)?;
+            let metadata_json = serde_json::to_vec_pretty(&request.metadata)?;
+            write_atomic(&entry_dir.join(file_names::METADATA_JSON), &metadata_json)?;
+            Ok(thumb_bytes.len() as u64)
+        })();
+        let thumb_len = match asset_outcome {
+            Ok(len) => len,
+            Err(err) => {
+                let _ = fs::remove_dir_all(&entry_dir);
+                return Err(err);
+            }
+        };
+
+        let manifest = CacheManifest {
+            capture_id: capture_id.clone(),
+            shelf_id: shelf_id.clone(),
+            png_path: file_names::THUMB_PNG.to_string(),
+            media_kind: MediaKind::Video,
+            media_path: Some(file_names::CAPTURE_MP4.to_string()),
+            duration_ms: Some(request.duration_ms),
+            bitmap_path: None,
+            bounds: request.bounds,
+            size: request.size,
+            metadata: request.metadata.clone(),
+            created_at_ms,
+            last_access_at_ms: created_at_ms,
+            monitor_id: request.monitor_id.clone(),
+        };
+        let manifest_json = serde_json::to_vec_pretty(&manifest)?;
+        let manifest_bytes =
+            match write_atomic(&entry_dir.join(file_names::MANIFEST_JSON), &manifest_json) {
+                Ok(AtomicWriteOutcome::Written { bytes, .. }) => bytes,
+                Ok(AtomicWriteOutcome::AlreadyDurable { bytes, .. }) => bytes,
+                Err(err) => {
+                    let _ = fs::remove_dir_all(&entry_dir);
+                    return Err(err);
+                }
+            };
+        let mp4_size = file_size(&entry_dir.join(file_names::CAPTURE_MP4))?;
+        let thumb_size = file_size(&entry_dir.join(file_names::THUMB_PNG))?;
+        let metadata_size = file_size(&entry_dir.join(file_names::METADATA_JSON))?;
+        let total_size_bytes = mp4_size + thumb_size + metadata_size + manifest_bytes;
+        let entry = PublicCacheEntry {
+            capture_id,
+            shelf_id: shelf_id.clone(),
+            png_path: entry_dir
+                .join(file_names::THUMB_PNG)
+                .to_string_lossy()
+                .to_string(),
+            media_kind: MediaKind::Video,
+            media_path: Some(
+                entry_dir
+                    .join(file_names::CAPTURE_MP4)
+                    .to_string_lossy()
+                    .to_string(),
+            ),
+            duration_ms: Some(request.duration_ms),
+            bitmap_path: None,
+            bounds: request.bounds,
+            size: request.size,
+            size_bytes: total_size_bytes,
+            metadata: request.metadata,
+            created_at_ms,
+            last_access_at_ms: created_at_ms,
+            monitor_id: request.monitor_id,
+        };
+        {
+            let mut inner = self.inner.lock();
+            inner.entries.insert(shelf_id.clone(), entry.clone());
+            let guard = inner
+                .locks
+                .acquire(shelf_id.clone(), pixelgrab_contracts::LockOwner::Shelf);
+            inner.shelf_guards.insert(shelf_id.clone(), guard);
+        }
+        Ok(CommitResult {
+            entry,
+            png_bytes: thumb_len,
         })
     }
 
@@ -620,7 +779,19 @@ impl Cache {
         let manifest = CacheManifest {
             capture_id: updated_metadata_only.capture_id.clone(),
             shelf_id: updated_metadata_only.shelf_id.clone(),
-            png_path: file_names::CAPTURE_PNG.to_string(),
+            png_path: PathBuf::from(&updated_metadata_only.png_path)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or(file_names::CAPTURE_PNG)
+                .to_string(),
+            media_kind: updated_metadata_only.media_kind,
+            media_path: updated_metadata_only.media_path.as_ref().and_then(|path| {
+                PathBuf::from(path)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .map(str::to_string)
+            }),
+            duration_ms: updated_metadata_only.duration_ms,
             bitmap_path: None,
             bounds: updated_metadata_only.bounds,
             size: updated_metadata_only.size,
@@ -1354,9 +1525,14 @@ fn load_manifest(entry_dir: &Path) -> PlatformResult<PublicCacheEntry> {
         capture_id: manifest.capture_id,
         shelf_id: manifest.shelf_id,
         png_path: entry_dir
-            .join(file_names::CAPTURE_PNG)
+            .join(&manifest.png_path)
             .to_string_lossy()
             .to_string(),
+        media_kind: manifest.media_kind,
+        media_path: manifest
+            .media_path
+            .map(|p| entry_dir.join(p).to_string_lossy().to_string()),
+        duration_ms: manifest.duration_ms,
         bitmap_path: manifest
             .bitmap_path
             .map(|p| entry_dir.join(p).to_string_lossy().to_string()),

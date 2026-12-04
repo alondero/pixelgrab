@@ -16,6 +16,7 @@ pub mod overlay;
 pub mod pin;
 pub mod platform;
 pub mod preferences;
+pub mod recording;
 pub mod session;
 pub mod shelf;
 pub mod singleton;
@@ -39,6 +40,7 @@ use crate::hotkey::TauriGlobalShortcutBackend;
 use crate::hotkey::{GlobalShortcutBackend, HotkeyRegistry, InMemoryBackend};
 use crate::pin::PinRegistry;
 use crate::preferences::PreferencesStore;
+use crate::recording::RecordingOrchestrator;
 use crate::session::SessionState;
 use crate::shelf::queue::ShelfQueueEngine;
 
@@ -59,6 +61,7 @@ pub struct PixelGrabApp {
     platform: Arc<dyn platform::PixelGrabPlatform>,
     session: Arc<SessionOrchestrator>,
     cache: Arc<Cache>,
+    recording: Arc<RecordingOrchestrator>,
     /// Shelf queue engine. The queue mirrors the cache for
     /// list-ordering and timer purposes; the cache still owns
     /// durability and the lock registry.
@@ -114,6 +117,7 @@ impl PixelGrabApp {
     ) -> Self {
         let session = Arc::new(SessionOrchestrator::new(platform.clone()));
         let cache = Arc::new(Cache::new());
+        let recording = Arc::new(RecordingOrchestrator::new(platform.clone(), cache.clone()));
         // Issue #63: the pin registry's locks live on the same
         // `ActiveLockSet` the cache uses for shelf / editor / drag
         // ownership, so one registry answers every "is this entry in
@@ -131,6 +135,7 @@ impl PixelGrabApp {
             platform,
             session,
             cache,
+            recording,
             shelf_queue,
             preferences,
             cache_policy,
@@ -150,6 +155,7 @@ impl PixelGrabApp {
     ) -> Self {
         let session = Arc::new(SessionOrchestrator::new(platform.clone()));
         let cache = Arc::new(Cache::new());
+        let recording = Arc::new(RecordingOrchestrator::new(platform.clone(), cache.clone()));
         let shelf_queue = Arc::new(ShelfQueueEngine::default());
         let preferences = Arc::new(PreferencesStore::new());
         let cache_policy = Arc::new(CachePolicyStore::new());
@@ -161,6 +167,7 @@ impl PixelGrabApp {
             platform,
             session,
             cache,
+            recording,
             shelf_queue,
             preferences,
             cache_policy,
@@ -185,6 +192,11 @@ impl PixelGrabApp {
     /// Handle to the cache store.
     pub fn cache(&self) -> Arc<Cache> {
         self.cache.clone()
+    }
+
+    /// Handle to the video-recording orchestrator.
+    pub fn recording(&self) -> Arc<RecordingOrchestrator> {
+        self.recording.clone()
     }
 
     /// Handle to the shelf queue engine. Tracer 08 moved the
@@ -535,6 +547,12 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            ipc::start_region_recording,
+            ipc::pause_region_recording,
+            ipc::resume_region_recording,
+            ipc::get_region_recording_status,
+            ipc::cancel_region_recording,
+            ipc::stop_region_recording,
             ipc::request_capture,
             ipc::request_commit,
             ipc::request_cancel,

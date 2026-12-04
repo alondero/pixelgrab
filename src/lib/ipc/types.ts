@@ -110,7 +110,23 @@ export interface DismissCacheEntryResponse {
   reason: "removed" | "still_locked" | "unknown_shelf_id";
 }
 
-export type LockOwner = "shelf" | "editor" | "drag" | "pin";
+export type LockOwner = "shelf" | "editor" | "drag" | "pin" | "recording";
+
+export type MediaKind = "image" | "video";
+
+export type RecordingState = "recording" | "paused" | "stopped";
+
+export interface StartRecordingRequest {
+  monitorId: string;
+  region: PhysicalBounds;
+}
+
+export interface RecordingStatus {
+  recordingId: string;
+  state: RecordingState;
+  region: PhysicalBounds;
+  monitorId: string;
+}
 
 export interface ShelfSnapshot {
   entry?: CacheEntryDto;
@@ -128,6 +144,9 @@ export interface CacheEntryDto {
   captureId: string;
   shelfId: string;
   pngPath: string;
+  mediaKind?: MediaKind;
+  mediaPath?: string;
+  durationMs?: number;
   bitmapPath?: string;
   bounds: PhysicalBounds;
   size: PhysicalSize;
