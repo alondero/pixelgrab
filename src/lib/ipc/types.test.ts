@@ -189,6 +189,7 @@ describe("IPC type contract", () => {
       targetEffect: "copy",
       targetKind: "chromium",
       captureId: "c",
+      requestedFormats: [{ format: "preferred_drop_effect", atMs: 12 }],
     };
     const result: StartShelfDragResult = {
       outcome: "accepted",
@@ -200,6 +201,7 @@ describe("IPC type contract", () => {
     expect(json.shouldDismiss).toBe(true);
     expect(json.diagnostics.targetEffect).toBe("copy");
     expect(json.diagnostics.targetKind).toBe("chromium");
+    expect(json.diagnostics.requestedFormats[0].format).toBe("preferred_drop_effect");
   });
 
   it("ShelfQueueSnapshot carries cards, overflow, and timer", () => {

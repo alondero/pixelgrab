@@ -638,6 +638,14 @@ fn drag_format_labels_are_stable() {
     assert_eq!(DragFormat::RegisteredPng.as_label(), "registered_png");
     assert_eq!(DragFormat::DibV5.as_label(), "dib_v5");
     assert_eq!(DragFormat::UnicodeText.as_label(), "unicode_text");
+    assert_eq!(
+        DragFormat::PreferredDropEffect.as_label(),
+        "preferred_drop_effect"
+    );
+    assert_eq!(
+        serde_json::to_string(&DragFormat::PreferredDropEffect).expect("serialize drag format"),
+        "\"preferred_drop_effect\""
+    );
 }
 
 #[test]

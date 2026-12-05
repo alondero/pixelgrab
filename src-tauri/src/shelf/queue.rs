@@ -255,6 +255,25 @@ impl ShelfQueueEngine {
         Some(inner.snapshot(now_ms))
     }
 
+    /// Mark a card as un-hovered with a caller-specified minimum
+    /// remaining lifetime. Used when a completed external handoff needs
+    /// a longer delayed-reader grace than ordinary pointer hover.
+    pub fn unhover_with_minimum_remaining(
+        &self,
+        shelf_id: &str,
+        now_ms: i64,
+        minimum_remaining_ms: i64,
+    ) -> Option<ShelfQueueSnapshot> {
+        let mut inner = self.inner.lock();
+        let idx = *inner.index.get(shelf_id)?;
+        let entry = inner.cards.get_mut(idx)?;
+        entry
+            .timer
+            .resume_with_minimum_remaining(now_ms, minimum_remaining_ms);
+        inner.last_clock_ms = now_ms;
+        Some(inner.snapshot(now_ms))
+    }
+
     /// Tick the queue. Removes any cards whose deadline has elapsed
     /// at `now_ms`. The caller is responsible for dismissing each
     /// returned `expired` id via the cache so the shelf lock is

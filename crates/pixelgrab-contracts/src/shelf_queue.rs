@@ -124,6 +124,13 @@ impl ShelfTimerState {
     /// `now + max(remaining, grace_ms)`. The grace bump is the only
     /// piece of policy in this module; everything else is mechanical.
     pub fn unhover(&mut self, now_ms: i64, config: ShelfTimerConfig) {
+        self.resume_with_minimum_remaining(now_ms, config.grace_ms);
+    }
+
+    /// Resume a paused card with at least `minimum_remaining_ms` left.
+    /// Existing time is never shortened and an expiry-disabled card
+    /// remains expiry-disabled.
+    pub fn resume_with_minimum_remaining(&mut self, now_ms: i64, minimum_remaining_ms: i64) {
         if self.paused_at_elapsed_ms.is_none() {
             return;
         }
@@ -133,7 +140,7 @@ impl ShelfTimerState {
             return;
         }
         let remaining = self.paused_remaining_ms.unwrap_or(0);
-        let new_remaining = remaining.max(config.grace_ms);
+        let new_remaining = remaining.max(minimum_remaining_ms);
         self.deadline_at_elapsed_ms = now_ms.saturating_add(new_remaining);
         self.paused_at_elapsed_ms = None;
         self.paused_remaining_ms = None;

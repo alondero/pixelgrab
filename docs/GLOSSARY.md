@@ -137,10 +137,10 @@ add them here.
 
 - **OLE drag** — the native drag-and-drop protocol used to send a
   capture or recording to other applications. Still captures offer
-  `CF_HDROP`, a registered PNG format, `CF_DIBV5`, and
-  `CF_UNICODETEXT`; video recordings offer `CF_HDROP` and
-  `CF_UNICODETEXT` only (omitting bitmap/PNG formats so targets receive
-  the `.mp4` file). See `docs/adr/0006-external-drag.md`.
+  `CF_HDROP`, the registered `PNG` and `image/png` formats, `CF_DIBV5`,
+  `CF_UNICODETEXT`, and copy-preferred drop metadata; video recordings
+  offer `CF_HDROP` and `CF_UNICODETEXT` only (omitting bitmap/PNG formats
+  so targets receive the `.mp4` file). See `docs/adr/0006-external-drag.md`.
 - **Drop-target** — the application receiving a drag. Chromium
   browsers, Electron apps, Windows Explorer, and IDEs are the primary
   targets.
@@ -150,15 +150,19 @@ add them here.
 - **Drag lock** — the cache lock that owns a shelf entry for the
   full synchronous OLE drag. The cache must not prune an entry while
   the lock is held.
-- **CF_HDROP** — the Windows clipboard format that exposes a file
-  group descriptor. The payload is the absolute PNG or MP4 path.
+- **CF_HDROP** — the Windows clipboard format that exposes a file list.
+  The payload contains the absolute PNG or MP4 path.
 - **CF_DIBV5** — the legacy bitmap clipboard format with a V5
   header. Pixel data is top-down BGRA. Offered for still captures only.
 - **CF_UNICODETEXT** — the Windows clipboard format for a UTF-16
   wide string. The drag returns the absolute PNG or MP4 path.
-- **Registered PNG** — the `image/png` clipboard format registered
-  via `RegisterClipboardFormatW`. Chrome and Edge accept this in
-  preference to the bitmap.
+- **Registered PNG** — the `PNG` clipboard format registered via
+  `RegisterClipboardFormatW`, with the `image/png` MIME-oriented alias also
+  offered. Both names return the same PNG bytes; Chromium-family consumers
+  conventionally recognize `PNG` in preference to the bitmap.
+- **Preferred DropEffect** — the `CFSTR_PREFERREDDROPEFFECT` clipboard
+  format. PixelGrab sets it to copy because a drag must never be treated as
+  a move of the cached source file.
 
 ## Settings
 

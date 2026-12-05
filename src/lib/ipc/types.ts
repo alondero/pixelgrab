@@ -296,7 +296,12 @@ export interface RequestCommitIntent {
   saveAs: boolean;
 }
 
-export type DragFormatKind = "hdrop" | "registered_png" | "dib_v5" | "unicode_text";
+export type DragFormatKind =
+  | "hdrop"
+  | "registered_png"
+  | "dib_v5"
+  | "unicode_text"
+  | "preferred_drop_effect";
 
 export interface DragFormatRequest {
   format: DragFormatKind;

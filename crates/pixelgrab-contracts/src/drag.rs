@@ -46,23 +46,26 @@ impl DragOutcome {
 }
 
 /// A clipboard format that a drop target may pull from the offering. The
-/// set is the customary "good citizen" set for image drops: a file
-/// reference (`CF_HDROP`), the registered PNG format Chromium/Edge use to
-/// render directly, the legacy bitmap (`CF_DIBV5`), and a text fallback
-/// that contains the absolute file path.
+/// set combines a file reference (`CF_HDROP`), registered PNG byte formats,
+/// the legacy bitmap (`CF_DIBV5`), a text fallback that contains the
+/// absolute file path, and copy-preferred drop metadata.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DragFormat {
-    /// `CF_HDROP` — a file group descriptor pointing at the on-disk PNG.
+    /// `CF_HDROP` — a file-list payload pointing at the on-disk PNG.
     Hdrop,
-    /// `CFSTR_FILEDESCRIPTOR`/`CFSTR_FILECONTENTS` — a registered PNG format
-    /// that browsers and Electron apps consume directly.
+    /// Registered `PNG` or `image/png` clipboard format — PNG bytes that
+    /// browsers, Electron apps, and other image-aware consumers can use
+    /// directly. One diagnostics variant covers both registered names.
     RegisteredPng,
     /// `CF_DIBV5` — a top-down BGRA bitmap with a V5 header.
     DibV5,
     /// `CF_UNICODETEXT` — the absolute PNG path as a UTF-16 wide string.
     /// Used by text-input targets that do not interpret the bitmap formats.
     UnicodeText,
+    /// `CFSTR_PREFERREDDROPEFFECT` — source preference metadata telling
+    /// the target that copy is preferred over move or link.
+    PreferredDropEffect,
 }
 
 impl DragFormat {
@@ -75,6 +78,7 @@ impl DragFormat {
             Self::RegisteredPng => "registered_png",
             Self::DibV5 => "dib_v5",
             Self::UnicodeText => "unicode_text",
+            Self::PreferredDropEffect => "preferred_drop_effect",
         }
     }
 }
@@ -344,6 +348,10 @@ mod tests {
         assert_eq!(DragFormat::RegisteredPng.as_label(), "registered_png");
         assert_eq!(DragFormat::DibV5.as_label(), "dib_v5");
         assert_eq!(DragFormat::UnicodeText.as_label(), "unicode_text");
+        assert_eq!(
+            DragFormat::PreferredDropEffect.as_label(),
+            "preferred_drop_effect"
+        );
     }
 
     #[test]

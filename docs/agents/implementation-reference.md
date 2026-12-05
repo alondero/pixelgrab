@@ -422,11 +422,11 @@ trait method (`crates/pixelgrab-contracts/src/drag.rs`). The platform
 contract hides the Windows OLE pipeline behind the trait; the
 synthetic adapter is the fault-injection seam for CI.
 
-The drag offers four clipboard formats from a single stable PNG:
-`CF_HDROP`, a registered PNG format, `CF_DIBV5`, and
-`CF_UNICODETEXT`. The `OleState` owns the PNG bytes for the full
-synchronous `DoDragDrop` call, so the cache layer must hold a `Drag`
-lock on the entry for the duration of the call.
+The drag offers six clipboard formats from a single stable PNG:
+`CF_HDROP`, the registered `PNG` and `image/png` formats, `CF_DIBV5`,
+`CF_UNICODETEXT`, and copy-preferred drop metadata. The `OleState` owns
+the PNG bytes for the full synchronous `DoDragDrop` call, so the cache
+layer must hold a `Drag` lock on the entry for the duration of the call.
 
 The terminal outcome is one of `Accepted`, `Rejected`, `Cancelled`,
 or `Failed`. Only `Accepted` triggers the optional card dismissal.
