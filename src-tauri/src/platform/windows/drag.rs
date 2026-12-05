@@ -1,4 +1,4 @@
-//! Windows OLE drag implementation. Implements the four-format external
+//! Windows OLE drag implementation. Implements the multi-format external
 //! drag pipeline that ships a shelf capture to browsers, Electron
 //! applications, Windows Explorer, and IDEs.
 //!
@@ -9,18 +9,21 @@
 //! is translated into a `DragOutcome` and the recorded diagnostics are
 //! returned alongside.
 //!
-//! The four offered formats are the customary "good citizen" set for
-//! image drops:
+//! The offered formats are ordered file-first because a real PNG file is
+//! the most useful image representation for browsers, Electron apps, and
+//! terminal agents:
 //!
-//! - `CF_HDROP` — a file group descriptor pointing at the on-disk PNG.
+//! - `CF_HDROP` — a file-list payload pointing at the on-disk PNG.
 //!   Chromium, Electron, Windows Explorer, and most IDEs accept this.
-//! - Registered PNG (`CFSTR_FILEDESCRIPTOR` + `CFSTR_FILECONTENTS`) —
-//!   the embedded PNG payload. Browsers prefer this over the bitmap.
+//! - Registered PNG (`PNG`, plus the `image/png` alias) — the embedded
+//!   PNG payload for image-aware consumers that prefer raw bytes.
 //! - `CF_DIBV5` — a top-down BGRA bitmap with a V5 header. Legacy
 //!   bitmap consumers (older Explorer windows, paint programs).
 //! - `CF_UNICODETEXT` — the absolute PNG path as UTF-16. Text-input
 //!   targets that do not interpret the image formats still receive
 //!   something useful.
+//! - `CFSTR_PREFERREDDROPEFFECT` — copy-preferred metadata so targets do
+//!   not treat the drag as a move of the cached source file.
 //!
 //! The Rust side owns the file handle for the PNG until `DoDragDrop`
 //! returns. Cache pruning must be blocked for the entire call, which
@@ -246,20 +249,38 @@ extern "system" {
 // Domain types.
 // ============================================================
 
-/// Custom format for the registered PNG. Registered once at first
-/// drag and cached for the lifetime of the process.
-static REGISTERED_PNG: Mutex<Option<u16>> = Mutex::new(None);
+/// Custom clipboard formats registered once at first drag and cached for
+/// the lifetime of the process. Windows image consumers conventionally use
+/// `PNG`; some MIME-oriented consumers look for `image/png`. Both PNG names
+/// resolve to the same encoded bytes.
+static STANDARD_PNG: Mutex<Option<u16>> = Mutex::new(None);
+static MIME_PNG: Mutex<Option<u16>> = Mutex::new(None);
+static PREFERRED_DROP_EFFECT: Mutex<Option<u16>> = Mutex::new(None);
 
-fn registered_png_format() -> u16 {
-    let mut slot = REGISTERED_PNG.lock();
+fn register_clipboard_format_once(slot: &Mutex<Option<u16>>, name: &str) -> u16 {
+    let mut slot = slot.lock();
     if let Some(fmt) = *slot {
         return fmt;
     }
-    let name: Vec<u16> = "image/png\0".encode_utf16().collect();
-    let fmt = unsafe { RegisterClipboardFormatW(name.as_ptr()) };
+    let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: `wide` is a valid NUL-terminated UTF-16 string for the
+    // duration of this call.
+    let fmt = unsafe { RegisterClipboardFormatW(wide.as_ptr()) };
     let fmt = if fmt == 0 { 0 } else { fmt as u16 };
     *slot = Some(fmt);
     fmt
+}
+
+fn registered_png_format() -> u16 {
+    register_clipboard_format_once(&STANDARD_PNG, "PNG")
+}
+
+fn registered_mime_png_format() -> u16 {
+    register_clipboard_format_once(&MIME_PNG, "image/png")
+}
+
+fn preferred_drop_effect_format() -> u16 {
+    register_clipboard_format_once(&PREFERRED_DROP_EFFECT, "Preferred DropEffect")
 }
 
 /// Wall-clock milliseconds since the Unix epoch.
@@ -321,6 +342,7 @@ impl OleState {
     /// offer. Returns `None` otherwise.
     fn classify(format: &FORMATETC) -> Option<DragFormat> {
         let registered = registered_png_format();
+        let mime_registered = registered_mime_png_format();
         if format.cfFormat == CF_HDROP {
             return Some(DragFormat::Hdrop);
         }
@@ -330,7 +352,13 @@ impl OleState {
         if format.cfFormat == CF_UNICODETEXT {
             return Some(DragFormat::UnicodeText);
         }
-        if registered != 0 && format.cfFormat == registered {
+        let preferred = preferred_drop_effect_format();
+        if preferred != 0 && format.cfFormat == preferred {
+            return Some(DragFormat::PreferredDropEffect);
+        }
+        if (registered != 0 && format.cfFormat == registered)
+            || (mime_registered != 0 && format.cfFormat == mime_registered)
+        {
             return Some(DragFormat::RegisteredPng);
         }
         None
@@ -346,6 +374,7 @@ impl OleState {
                 let path = clean_windows_path(&self.png_path);
                 encode_unicode_text(&path)
             }
+            DragFormat::PreferredDropEffect => DROPEFFECT_COPY.to_le_bytes().to_vec(),
         }
     }
 }
@@ -849,7 +878,7 @@ unsafe extern "system" fn format_enum_release(this: *mut c_void) -> u32 {
     prev - 1
 }
 
-fn offered_formats() -> [FORMATETC; 4] {
+fn offered_formats() -> [FORMATETC; 6] {
     let hdrop = FORMATETC {
         cfFormat: CF_HDROP,
         ptd: std::ptr::null_mut(),
@@ -861,8 +890,15 @@ fn offered_formats() -> [FORMATETC; 4] {
         // negotiation before they ever requested the bytes.
         tymed: TYMED_HGLOBAL,
     };
-    let registered = FORMATETC {
+    let standard_png = FORMATETC {
         cfFormat: registered_png_format(),
+        ptd: std::ptr::null_mut(),
+        dwAspect: DVASPECT_CONTENT,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL,
+    };
+    let mime_png = FORMATETC {
+        cfFormat: registered_mime_png_format(),
         ptd: std::ptr::null_mut(),
         dwAspect: DVASPECT_CONTENT,
         lindex: -1,
@@ -882,7 +918,14 @@ fn offered_formats() -> [FORMATETC; 4] {
         lindex: -1,
         tymed: TYMED_HGLOBAL,
     };
-    [hdrop, registered, dib, unicode]
+    let preferred = FORMATETC {
+        cfFormat: preferred_drop_effect_format(),
+        ptd: std::ptr::null_mut(),
+        dwAspect: DVASPECT_CONTENT,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL,
+    };
+    [hdrop, standard_png, mime_png, dib, unicode, preferred]
 }
 
 /// Resolve a target request against the formats this data object can
@@ -1152,6 +1195,15 @@ mod tests {
         }
     }
 
+    fn register_format_for_test(name: &str) -> u16 {
+        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: `wide` is a valid NUL-terminated UTF-16 string for the
+        // duration of this call.
+        let format = unsafe { RegisterClipboardFormatW(wide.as_ptr()) };
+        assert_ne!(format, 0, "test clipboard format registration failed");
+        format as u16
+    }
+
     #[test]
     fn ole_state_new_rejects_missing_png() {
         let req = sample_request();
@@ -1377,20 +1429,73 @@ mod tests {
     }
 
     #[test]
+    fn offered_formats_prefer_standard_png_and_keep_mime_alias() {
+        let standard_png = register_format_for_test("PNG");
+        let mime_png = register_format_for_test("image/png");
+        let formats = offered_formats();
+        assert_eq!(formats[0].cfFormat, CF_HDROP);
+        assert_eq!(formats[1].cfFormat, standard_png);
+        assert_eq!(formats[2].cfFormat, mime_png);
+        assert_eq!(
+            OleState::classify(&formats[1]),
+            Some(DragFormat::RegisteredPng)
+        );
+        assert_eq!(
+            OleState::classify(&formats[2]),
+            Some(DragFormat::RegisteredPng)
+        );
+    }
+
+    #[test]
+    fn preferred_drop_effect_is_offered_and_encodes_copy() {
+        let preferred = register_format_for_test("Preferred DropEffect");
+        let format = offered_formats()
+            .iter()
+            .copied()
+            .find(|candidate| candidate.cfFormat == preferred)
+            .expect("preferred drop effect must be offered");
+        let target = supported_format(&format).expect("preferred drop effect must be supported");
+        let temp = tempfile::tempdir().expect("tempdir");
+        let png_path = temp.path().join("capture.png");
+        std::fs::write(&png_path, b"png bytes").expect("write png");
+        let request = DragRequest {
+            capture_id: "capture-1".into(),
+            shelf_id: Some("shelf-1".to_string()),
+            png_path: png_path.to_string_lossy().into_owned(),
+            bgra_pixels: vec![0u8; 4 * 4 * 4],
+            width: 4,
+            height: 4,
+        };
+        let state = OleState::new(&request).expect("ole state");
+        let bytes = state.encode(target);
+        assert_eq!(bytes, DROPEFFECT_COPY.to_le_bytes());
+    }
+
+    #[test]
     fn ole_state_classifies_known_formats() {
         let registered = registered_png_format();
+        let mime_registered = registered_mime_png_format();
         let formats = offered_formats();
-        assert_eq!(formats.len(), 4);
+        assert_eq!(formats.len(), 6);
         assert_eq!(OleState::classify(&formats[0]), Some(DragFormat::Hdrop));
         assert_eq!(
             OleState::classify(&formats[1]),
             Some(DragFormat::RegisteredPng),
         );
         assert_eq!(formats[1].cfFormat, registered);
-        assert_eq!(OleState::classify(&formats[2]), Some(DragFormat::DibV5));
         assert_eq!(
-            OleState::classify(&formats[3]),
+            OleState::classify(&formats[2]),
+            Some(DragFormat::RegisteredPng),
+        );
+        assert_eq!(formats[2].cfFormat, mime_registered);
+        assert_eq!(OleState::classify(&formats[3]), Some(DragFormat::DibV5));
+        assert_eq!(
+            OleState::classify(&formats[4]),
             Some(DragFormat::UnicodeText),
+        );
+        assert_eq!(
+            OleState::classify(&formats[5]),
+            Some(DragFormat::PreferredDropEffect),
         );
         assert!(formats.iter().all(|format| format.tymed == TYMED_HGLOBAL));
     }

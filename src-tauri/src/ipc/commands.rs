@@ -1600,6 +1600,30 @@ pub fn show_main_window(handle: AppHandle) -> IpcResponse<()> {
     IpcResponse::from_result(Ok(()))
 }
 
+/// Minimum lifetime granted after an accepted drop so terminal and other
+/// delayed path consumers can still read the backing PNG after OLE returns.
+const ACCEPTED_DRAG_RETENTION_MS: i64 = 30_000;
+
+fn unhover_after_drag(
+    app: &PixelGrabApp,
+    shelf_id: &str,
+    result: &PlatformResult<StartShelfDragResult>,
+) {
+    let accepted = result
+        .as_ref()
+        .map(|outcome| outcome.outcome == pixelgrab_contracts::drag::DragOutcome::Accepted)
+        .unwrap_or(false);
+    if accepted {
+        app.shelf_queue().unhover_with_minimum_remaining(
+            shelf_id,
+            now_ms(),
+            ACCEPTED_DRAG_RETENTION_MS,
+        );
+    } else {
+        app.shelf_queue().unhover(shelf_id, now_ms());
+    }
+}
+
 /// Start an external drag from a shelf card. The IPC layer hands the
 /// payload to the platform contract, which owns the PNG bytes for the
 /// full synchronous OLE drag loop. The terminal outcome and the
@@ -1673,7 +1697,7 @@ async fn start_shelf_drag_async<R: Runtime>(
         })
     }
     .await;
-    app.shelf_queue().unhover(&payload.shelf_id, now_ms());
+    unhover_after_drag(app, &payload.shelf_id, &result);
     // A drop target can still be reading after OLE returns. Its source keeps
     // the Shelf lock; the temporary Drag guard releases on every return path.
     result
@@ -1700,7 +1724,7 @@ pub fn start_shelf_drag_native(
                 diagnostics: drag_result.diagnostics,
             })
     })();
-    app.shelf_queue().unhover(&payload.shelf_id, now_ms());
+    unhover_after_drag(app, &payload.shelf_id, &result);
     // A drop target can still be reading after OLE returns. Its source keeps
     // the Shelf lock; the temporary Drag guard releases on every return path.
     result
@@ -1708,8 +1732,8 @@ pub fn start_shelf_drag_native(
 
 /// Build the platform `DragRequest` for a shelf card. Reads the
 /// committed PNG and decodes it into the BGRA bitmap representation the
-/// OLE pipeline offers as `CF_DIBV5`, so the four clipboard formats all
-/// derive from the same stable on-disk bytes.
+/// OLE pipeline offers as `CF_DIBV5`, so every offered image format derives
+/// from the same stable on-disk bytes.
 fn build_drag_request(
     entry: &pixelgrab_contracts::CacheEntry,
 ) -> PlatformResult<pixelgrab_contracts::drag::DragRequest> {

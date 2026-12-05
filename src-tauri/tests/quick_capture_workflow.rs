@@ -7,7 +7,7 @@ mod workflow_tests {
     };
     use pixelgrab_lib::{
         ipc::commands::{
-            cancel_revision_native, capture_native, commit_capture, commit_revision_native,
+            cancel_revision_native, capture_native, commit_capture, commit_revision_native, now_ms,
             open_revision_context, open_revision_native, start_shelf_drag_native,
             update_shelf_preferences_native,
         },
@@ -167,6 +167,54 @@ mod workflow_tests {
         .unwrap();
         assert!(std::path::Path::new(&card.png_path).is_file());
         assert_eq!(app.shelf_queue().len(), 2);
+    }
+
+    #[test]
+    fn accepted_share_extends_source_lifetime_for_delayed_path_consumers() {
+        let (app, runtime, _root) = fixture();
+        app.shelf_queue().apply_timer_config(ShelfTimerConfig {
+            lifetime_ms: 1_000,
+            grace_ms: 100,
+        });
+        capture_native(
+            &app,
+            RequestCaptureIntent {
+                intent: CaptureIntent::FullScreen,
+            },
+            runtime.handle(),
+        )
+        .unwrap();
+        let card = app.shelf_queue().snapshot(now_ms()).cards[0].clone();
+        let platform =
+            pixelgrab_lib::platform::synthetic::SyntheticPlatform::downcast(app.platform())
+                .expect("synthetic platform");
+        platform
+            .drag_source()
+            .set_script(pixelgrab_lib::platform::SyntheticDragScript::Cycle);
+
+        let result = start_shelf_drag_native(
+            &app,
+            &StartShelfDragIntent {
+                shelf_id: card.shelf_id.clone(),
+                dismiss_on_accepted: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            result.outcome,
+            pixelgrab_contracts::drag::DragOutcome::Accepted
+        );
+        // The frontend sends its normal unhover notification after the drag
+        // command returns. That notification must not erase the retention floor.
+        app.shelf_queue().unhover(&card.shelf_id, now_ms());
+
+        let observed_at = now_ms();
+        let card_after = app.shelf_queue().snapshot(observed_at).cards[0].clone();
+        let remaining = card_after.timer.remaining_ms(observed_at);
+        assert!(
+            remaining >= 25_000,
+            "accepted drags must keep the backing PNG available for delayed path consumers; remaining={remaining}"
+        );
     }
 
     #[test]

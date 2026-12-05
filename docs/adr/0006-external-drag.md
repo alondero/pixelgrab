@@ -5,7 +5,9 @@
 Accepted · 2026-08-19 · Tracer 09
 
 Reusable drag sources and native timer protection are amended by
-[ADR-0012](0012-quick-capture-and-editable-sources.md).
+[ADR-0012](0012-quick-capture-and-editable-sources.md). Registered PNG
+compatibility, copy-preferred metadata, and the post-acceptance retention
+floor were clarified on 2026-12-05.
 
 ## Context
 
@@ -49,9 +51,12 @@ split:
      `IEnumFORMATETC`. The `windows` crate's macro-driven COM stack
      has churned between versions; the hand-rolled surface is small
      (~400 lines) and stable.
-   - Four clipboard formats: `CF_HDROP`, a registered PNG format
-     (`RegisterClipboardFormatW("image/png")`), `CF_DIBV5`, and
-     `CF_UNICODETEXT`.
+   - Six clipboard formats in file-first order: `CF_HDROP`, the registered
+     PNG formats `PNG` and `image/png`, `CF_DIBV5`, `CF_UNICODETEXT`, and
+     `CFSTR_PREFERREDDROPEFFECT` set to copy. `CF_HDROP` remains first
+     because a real PNG file is the most useful image representation for
+     browsers, Electron apps, and terminal agents; the text format remains
+     the fallback for targets that only accept paths.
    - Hand-rolled `BITMAPV5HEADER` packing for `CF_DIBV5` so the
      `bgra_pixels` buffer is the single source of truth.
    - `DoDragDrop` is the only `ole32` symbol imported; the hand-rolled
@@ -66,12 +71,12 @@ split:
 
 ## Drag outcomes and HRESULT mapping
 
-| Outcome     | Source                                                         | Card retained? |
-| ----------- | -------------------------------------------------------------- | -------------- |
-| `Accepted`  | `DoDragDrop` returned `DRAGDROP_S_DROP` with `DROPEFFECT_COPY` | No (dismiss)   |
-| `Rejected`  | Target returned `DROPEFFECT_NONE` or zero effect               | Yes            |
-| `Cancelled` | User pressed Escape or released outside a target               | Yes            |
-| `Failed`    | Negative HRESULT from `DoDragDrop` or OOM on allocation        | Yes            |
+| Outcome     | Source                                                             | Card retained?   |
+| ----------- | ------------------------------------------------------------------ | ---------------- |
+| `Accepted`  | `DoDragDrop` returned `DRAGDROP_S_DROP` with a copy or link effect | Policy-dependent |
+| `Rejected`  | Target returned `DROPEFFECT_NONE` or zero effect                   | Yes              |
+| `Cancelled` | User pressed Escape or released outside a target                   | Yes              |
+| `Failed`    | Negative HRESULT from `DoDragDrop` or OOM on allocation            | Yes              |
 
 The HRESULT-to-outcome translation is the single source of truth
 (`platform::windows::drag::translate_hr`). Tests assert the
@@ -87,11 +92,20 @@ The Rust contract with the shelf/cache layer is:
 > file must not be pruned, renamed, or rewritten for the duration of
 > the `DragResult` return.
 
-The implementation guarantees this by reading the file once and
-holding the bytes through the lifetime of the `OleState` (which is
-tied to the `IDataObject` reference count). When `DoDragDrop`
-returns, the `IDataObject` is dropped, the `OleState` is freed, and
-the file lock is released.
+The implementation reads the file once and holds the bytes through the
+lifetime of the `OleState` (which is tied to the `IDataObject` reference
+count) for the byte-oriented formats. The cache's temporary Drag guard
+prevents the backing path from being pruned for the full synchronous call.
+When `DoDragDrop` returns, the `IDataObject` is dropped, the `OleState` is
+freed, and the Drag guard is released; the Shelf guard continues to protect
+the reusable shelf entry.
+
+OLE completion does not prove that a target has finished reading a file it
+accepted through `CF_HDROP` or `CF_UNICODETEXT`. After an accepted drop the
+IPC layer therefore resumes the paused shelf timer with at least thirty
+seconds remaining. This floor never shortens a longer configured lifetime
+and does not restart a card whose expiry is disabled. Rejected, cancelled,
+and failed drags use the ordinary hover grace instead.
 
 ## Diagnostics
 
@@ -142,8 +156,8 @@ absolute filesystem path, or process IDs.
   future deadlocks because the modal loop pumps window messages.
 - **A single `PNG` format only.** Rejected: Chromium accepts the
   registered PNG format but Explorer prefers `CF_HDROP`; legacy
-  bitmap targets need `CF_DIBV5`. The four-format set is the
-  customary "good citizen" minimum.
+  bitmap targets need `CF_DIBV5`, and text-only targets need a path.
+  The multi-format set is the customary "good citizen" minimum.
 
 ## Future work
 

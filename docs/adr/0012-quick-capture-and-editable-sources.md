@@ -31,10 +31,14 @@ corresponding immutable image, so removing annotations could not restore pixels.
    new ones. An infinite deadline survives hover/unhover and duplicate unhover
    notifications do not restart a timer.
 4. Drag acquires the cache's Drag guard before resolving assets and pauses the
-   native queue timer for the operation. The UI requests `dismissOnAccepted:
-false` and never deletes a capture after a successful drop. The Shelf guard
+   native queue timer for the operation. The UI requests `dismissOnAccepted: false`
+   and never deletes a capture after a successful drop. The Shelf guard
    remains held for repeated sharing and targets that read files after OLE
-   returns. User dismissal or configured expiry still controls shelf lifetime.
+   returns. An accepted drop resumes the timer with at least thirty seconds
+   remaining so delayed path consumers can finish reading; this floor never
+   shortens a longer configured lifetime or an expiry-disabled card. User
+   dismissal or configured expiry still controls shelf lifetime after that
+   grace.
 5. Editable commits publish `source.png` (immutable crop), `capture.png`
    (flattened export), metadata, and the vector scene before the manifest.
    Source bytes count toward cache usage. Revision commit flattens onto the
