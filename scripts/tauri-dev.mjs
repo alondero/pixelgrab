@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const DEV_IDENTIFIER_PREFIX = "com.pixelgrab.app.dev";
+export const DEV_IDENTIFIER_PREFIX = "com.alondero.pixelgrab.dev";
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

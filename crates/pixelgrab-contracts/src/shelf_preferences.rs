@@ -19,7 +19,7 @@
 //! so the app always boots with a usable configuration.
 //!
 //! The settings are persisted under
-//! `%LOCALAPPDATA%\com.pixelgrab.app\shelf-preferences.json` (next to
+//! `%LOCALAPPDATA%\com.alondero.pixelgrab\shelf-preferences.json` (next to
 //! the cache directory, not inside it). This keeps settings
 //! independent of cache reaping — a partial cache reaper must not
 //! delete the user's corner choice.

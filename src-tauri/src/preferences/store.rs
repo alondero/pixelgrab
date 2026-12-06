@@ -3,7 +3,7 @@
 //! Tracer 12 introduces user-configurable shelf settings (corner,
 //! target monitor, margins, auto-dismiss, lifetime, visible-card
 //! count, countdown visibility). The settings are persisted under
-//! `%LOCALAPPDATA%\com.pixelgrab.app\shelf-preferences.json` (next to
+//! `%LOCALAPPDATA%\com.alondero.pixelgrab\shelf-preferences.json` (next to
 //! the cache directory, not inside it — see ADR-0007).
 //!
 //! ## Persistence model
@@ -313,17 +313,17 @@ pub(crate) fn write_to_disk(
 
 /// Convenience: resolve the on-disk root directory for preferences on
 /// the current platform. Windows uses
-/// `%LOCALAPPDATA%\com.pixelgrab.app`; non-Windows (CI, dev) falls
+/// `%LOCALAPPDATA%\com.alondero.pixelgrab`; non-Windows (CI, dev) falls
 /// back to the system temp directory so tests have a stable writable
 /// home.
 pub fn default_preferences_root() -> PathBuf {
     #[cfg(target_os = "windows")]
     {
         if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
-            return PathBuf::from(local_app_data).join("com.pixelgrab.app");
+            return PathBuf::from(local_app_data).join("com.alondero.pixelgrab");
         }
     }
-    std::env::temp_dir().join("com.pixelgrab.app")
+    std::env::temp_dir().join("com.alondero.pixelgrab")
 }
 
 #[cfg(test)]
