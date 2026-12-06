@@ -5,7 +5,9 @@
 Accepted (tracer-07, extended by tracer-08).
 
 Retention and logical card placement are amended by
-[ADR-0012](0012-quick-capture-and-editable-sources.md).
+[ADR-0012](0012-quick-capture-and-editable-sources.md). The on-disk
+root directory name is amended by
+[ADR-0014](0014-bundle-identifier-and-data-directory.md).
 
 ## Context
 

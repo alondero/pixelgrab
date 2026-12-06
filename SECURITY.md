@@ -10,7 +10,7 @@ trustworthy.
 - All capture processing happens on the local machine. There is no
   network telemetry, no cloud upload, and no remote logging.
 - The cache stores captures under the user's
-  `%LOCALAPPDATA%\com.pixelgrab.app\` directory. Captures are pruned by
+  `%LOCALAPPDATA%\com.alondero.pixelgrab\` directory. Captures are pruned by
   age, entry count, and disk usage.
 - PixelGrab never logs captured pixels, annotation text, clipboard
   contents, or paths outside the application cache root.

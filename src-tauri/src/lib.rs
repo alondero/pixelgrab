@@ -387,7 +387,7 @@ pub fn run() {
             }
             // Wire the preferences root under the same per-app
             // directory as the cache. Both share the `%LOCALAPPDATA%
-            // \com.pixelgrab.app` parent; the cache has its own
+            // \com.alondero.pixelgrab` parent; the cache has its own
             // subdirectory so the two cannot collide. The loader
             // tolerates missing / corrupt files (returns defaults),
             // so a first-run install boots cleanly.
@@ -717,7 +717,7 @@ pub fn attach_cache_root(
 
 /// Resolve the default on-disk cache root for the current platform.
 ///
-/// On Windows the root lives under `%LOCALAPPDATA%\com.pixelgrab.app\cache`.
+/// On Windows the root lives under `%LOCALAPPDATA%\com.alondero.pixelgrab\cache`.
 /// The folder is created (or reused) by `Cache::set_cache_root`. The
 /// directory layout is owned by `cache::store::Cache`; this helper only
 /// reports the path.
@@ -726,7 +726,7 @@ pub fn default_cache_root() -> PathBuf {
     {
         if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
             return PathBuf::from(local_app_data)
-                .join("com.pixelgrab.app")
+                .join("com.alondero.pixelgrab")
                 .join("cache");
         }
     }

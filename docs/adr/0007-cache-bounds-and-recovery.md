@@ -4,6 +4,9 @@
 
 Accepted (tracer-13).
 
+The on-disk root directory name is amended by
+[ADR-0014](0014-bundle-identifier-and-data-directory.md).
+
 ## Context
 
 The PixelGrab temporary capture cache introduced by tracer-07

@@ -167,7 +167,7 @@ add them here.
 ## Settings
 
 - **Settings file** — the versioned JSON file at
-  `%LOCALAPPDATA%\com.pixelgrab.app\settings.json`.
+  `%LOCALAPPDATA%\com.alondero.pixelgrab\settings.json`.
 - **Last-known-good** — the previous valid settings file preserved as
   `settings.json.bak`. Used when the primary file is corrupt.
 - **Atomic write** — settings are written to a sibling temp file,

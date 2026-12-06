@@ -23,7 +23,7 @@ test("development launch uses a distinct identifier and isolated application dat
     productionConfig.identifier,
     "the development identifier must not collide with the resident production instance",
   );
-  assert.match(devIdentifier, /^com\.pixelgrab\.app\.dev\.[0-9a-f]{8}$/u);
+  assert.match(devIdentifier, /^com\.alondero\.pixelgrab\.dev\.[0-9a-f]{8}$/u);
   assert.ok(devIdentifier.startsWith(`${DEV_IDENTIFIER_PREFIX}.`));
   assert.notEqual(
     devIdentifierFor(repositoryRoot),

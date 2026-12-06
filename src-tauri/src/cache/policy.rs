@@ -3,7 +3,7 @@
 //! Tracer 13 introduces user-configurable cache bounds
 //! (max bytes / max entries / max age / low-water ratio / sweep
 //! interval / purge-on-exit). The settings are persisted under
-//! `%LOCALAPPDATA%\com.pixelgrab.app\cache-policy.json` (next to the
+//! `%LOCALAPPDATA%\com.alondero.pixelgrab\cache-policy.json` (next to the
 //! shelf-preferences file, outside the cache root so a partial cache
 //! reap cannot delete the user's policy).
 //!

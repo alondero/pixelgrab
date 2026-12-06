@@ -1305,7 +1305,7 @@ mod tests {
     #[test]
     fn drag_query_file_w_reads_the_encoded_path() {
         let path = PathBuf::from(
-            "C:\\Users\\example\\AppData\\Local\\com.pixelgrab.app\\cache\\capture-café.png",
+            "C:\\Users\\example\\AppData\\Local\\com.alondero.pixelgrab\\cache\\capture-café.png",
         );
         let bytes = encode_hdrop(&path);
         // A wide list ends with the path's NUL plus the list terminator.
