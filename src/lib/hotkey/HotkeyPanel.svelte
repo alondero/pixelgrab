@@ -21,6 +21,7 @@
   // preview so the user can see the canonical form before they
   // confirm.
   let preview = $state<string | null>(null);
+  let awaitingConfirmation = false;
 
   // Lifecycle: when the user clicks "Rebind", we register a
   // global keydown + keyup listener and let them type one chord.
@@ -33,20 +34,28 @@
   function beginCapture(action: HotkeyAction) {
     capturing = action;
     preview = null;
+    awaitingConfirmation = false;
     onKeyDown = (event) => {
       event.preventDefault();
-      const chord = chordFromEvent(event);
-      if (chord) {
-        preview = chord;
-      }
-    };
-    onKeyUp = (event) => {
       if (event.key === "Escape") {
         cancelCapture();
         return;
       }
-      if (preview && (event.key === "Enter" || event.key === " ")) {
+      const confirmationKey = event.key === "Enter" || event.key === " ";
+      const modified = event.ctrlKey || event.metaKey || event.altKey || event.shiftKey;
+      if (awaitingConfirmation && confirmationKey && !modified) {
         void acceptPreview();
+        return;
+      }
+      const chord = chordFromEvent(event);
+      if (chord) {
+        preview = chord;
+        awaitingConfirmation = false;
+      }
+    };
+    onKeyUp = (event) => {
+      if (preview && !isModifierKey(event.key)) {
+        awaitingConfirmation = true;
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -56,7 +65,12 @@
   function cancelCapture() {
     capturing = null;
     preview = null;
+    awaitingConfirmation = false;
     detachListeners();
+  }
+
+  function isModifierKey(key: string): boolean {
+    return key === "Control" || key === "Shift" || key === "Alt" || key === "Meta";
   }
 
   function detachListeners() {
@@ -76,7 +90,7 @@
     // single-letter branch is taken when the pressed key is a
     // printable character. Push it normalised to upper-case so
     // the canonicaliser recognises it as the main key.
-    parts.push(event.key.toUpperCase());
+    parts.push(event.key === " " ? "SPACE" : event.key.toUpperCase());
     return canonicaliseChord(parts);
   }
 

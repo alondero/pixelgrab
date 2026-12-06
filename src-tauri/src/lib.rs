@@ -598,6 +598,21 @@ pub fn run() {
         .run(handle_run_event);
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MainWindowCloseAction {
+    Hide,
+    Ignore,
+    PreserveRevision,
+}
+
+fn main_window_close_action(state: SessionState) -> MainWindowCloseAction {
+    match state {
+        SessionState::RevisionCommitting => MainWindowCloseAction::Ignore,
+        SessionState::Reopening => MainWindowCloseAction::PreserveRevision,
+        _ => MainWindowCloseAction::Hide,
+    }
+}
+
 /// Run-event hook for the Tauri app. Implements the teardown
 /// ordering required by tracer-14 (hotkeys → tray → preferences
 /// flush → cache purge) plus the pre-existing tracer-13 purge
@@ -648,16 +663,13 @@ fn handle_run_event(app: &AppHandle<tauri::Wry>, event: RunEvent) {
             api.prevent_close();
             if let Some(state) = app.try_state::<PixelGrabApp>() {
                 if label == "main" {
-                    if state.session().current_state() == SessionState::RevisionCommitting {
-                        return;
-                    }
-                    if state.session().current_state() == SessionState::Reopening {
-                        for entry in state.cache().entries() {
-                            if state.cache().has_editor_lock(&entry.shelf_id) {
-                                let _ = ipc::cancel_revision_native(&state, &entry.shelf_id);
-                            }
+                    match main_window_close_action(state.session().current_state()) {
+                        MainWindowCloseAction::Ignore => return,
+                        MainWindowCloseAction::PreserveRevision => {
+                            let _ = app.emit("pixelgrab://revision-close-requested", ());
+                            return;
                         }
-                        let _ = app.emit("pixelgrab://revision-closed", ());
+                        MainWindowCloseAction::Hide => {}
                     }
                 } else if label == "overlay"
                     && state.session().current_state() == SessionState::Selecting
@@ -808,6 +820,25 @@ pub type Shared<T> = Arc<Mutex<T>>;
 
 #[cfg(test)]
 mod tests {
+    use super::{main_window_close_action, MainWindowCloseAction};
+    use crate::session::SessionState;
+
+    #[test]
+    fn reopen_close_defers_to_editor_preservation() {
+        assert_eq!(
+            main_window_close_action(SessionState::Reopening),
+            MainWindowCloseAction::PreserveRevision
+        );
+        assert_eq!(
+            main_window_close_action(SessionState::RevisionCommitting),
+            MainWindowCloseAction::Ignore
+        );
+        assert_eq!(
+            main_window_close_action(SessionState::Idle),
+            MainWindowCloseAction::Hide
+        );
+    }
+
     /// Guard against re-introducing `default = ["synthetic"]` in
     /// `src-tauri/Cargo.toml`. That single line used to silently
     /// flip `pnpm tauri:build` / `pnpm tauri:dev` on Windows to

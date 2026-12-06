@@ -1,7 +1,7 @@
 ﻿<script lang="ts">
   import { onMount } from "svelte";
-  import type { CacheEntryMetadata, RevisionContext } from "$lib/ipc/types";
-  import { cancelRevision, commitRevision, saveCaptureAs } from "$lib/ipc/commands";
+  import type { CacheEntryMetadata, RevisionContext, RevisionMetadata } from "$lib/ipc/types";
+  import { cancelRevision, commitRevision, saveCaptureAs, updateRevision } from "$lib/ipc/commands";
   import KonvaStage from "$lib/overlay/KonvaStage.svelte";
   import AnnotationToolbar from "$lib/annotation/AnnotationToolbar.svelte";
   import { annotationStore } from "$lib/annotation/store.svelte";
@@ -10,10 +10,12 @@
     scene,
     onCommitted = () => {},
     onClosed = () => {},
+    closeRequest = 0,
   }: {
     scene: RevisionContext;
     onCommitted?: (newShelfId: string) => void;
     onClosed?: () => void;
+    closeRequest?: number;
   } = $props();
 
   // svelte-ignore state_referenced_locally
@@ -32,6 +34,38 @@
   let detailsAnchor: HTMLDivElement;
   let workspaceWidth = $state(800);
   let workspaceHeight = $state(600);
+  let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
+  let persistTail: Promise<void> = Promise.resolve();
+  let closeWhenIdle = $state(false);
+  // svelte-ignore state_referenced_locally
+  let handledCloseRequest = closeRequest;
+
+  function metadataSnapshot(source: CacheEntryMetadata): CacheEntryMetadata {
+    return {
+      title: source.title ?? "",
+      note: source.note ?? "",
+      tags: [...(source.tags ?? [])],
+    };
+  }
+
+  function revisionFingerprint(
+    revision: Pick<
+      RevisionMetadata,
+      "annotations" | "badgeCounter" | "activeTool" | "activeColor" | "activeStroke" | "metadata"
+    >,
+  ): string {
+    return JSON.stringify({
+      annotations: revision.annotations,
+      badgeCounter: revision.badgeCounter,
+      activeTool: revision.activeTool,
+      activeColor: revision.activeColor,
+      activeStroke: revision.activeStroke,
+      metadata: metadataSnapshot(revision.metadata),
+    });
+  }
+
+  // svelte-ignore state_referenced_locally
+  let persistedFingerprint = revisionFingerprint(scene.revision);
 
   const bounds = $derived({ origin: { x: 0, y: 0 }, size: scene.revision.size });
   const padX = $derived(workspaceWidth < 480 ? 24 : 56);
@@ -131,6 +165,7 @@
       window.removeEventListener("keydown", onWindowKeyDownCapture, true);
       window.removeEventListener("pointerdown", onWindowPointerDown);
       if (savedTimer) clearTimeout(savedTimer);
+      if (autosaveTimer) clearTimeout(autosaveTimer);
       annotationStore.reset();
     };
   });
@@ -145,6 +180,66 @@
         .filter(Boolean),
     };
   }
+
+  function currentRevision(): RevisionMetadata {
+    return {
+      schemaVersion: scene.revision.schemaVersion,
+      sourceShelfId: scene.revision.sourceShelfId,
+      sourceCaptureId: scene.revision.sourceCaptureId,
+      crop: scene.revision.crop,
+      size: scene.revision.size,
+      annotations: $state.snapshot(annotationStore.annotations),
+      badgeCounter: annotationStore.badgeCounter,
+      activeTool: annotationStore.tool,
+      activeColor: annotationStore.color,
+      activeStroke: annotationStore.stroke,
+      metadata: metadata(),
+    };
+  }
+
+  const currentFingerprint = $derived(revisionFingerprint(currentRevision()));
+
+  async function persistRevisionNow(): Promise<boolean> {
+    const fingerprint = currentFingerprint;
+    if (fingerprint === persistedFingerprint) return true;
+    try {
+      const result = await updateRevision({
+        shelfId: scene.shelfId,
+        revision: currentRevision(),
+      });
+      if (result.status === "err") {
+        lastError = "Could not save your edit. Keep the editor open and try again.";
+        return false;
+      }
+      persistedFingerprint = fingerprint;
+      return true;
+    } catch {
+      lastError = "Could not save your edit. Keep the editor open and try again.";
+      return false;
+    }
+  }
+
+  function persistRevision(): Promise<boolean> {
+    const run = persistTail.then(() => persistRevisionNow());
+    persistTail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  $effect(() => {
+    if (currentFingerprint === persistedFingerprint) return;
+    const timer = setTimeout(() => {
+      if (autosaveTimer === timer) autosaveTimer = null;
+      void persistRevision();
+    }, 600);
+    autosaveTimer = timer;
+    return () => {
+      clearTimeout(timer);
+      if (autosaveTimer === timer) autosaveTimer = null;
+    };
+  });
 
   async function onCommit(toClipboard = false): Promise<void> {
     if (busy || annotationStore.draft) return;
@@ -175,7 +270,12 @@
   async function onCancel(): Promise<void> {
     if (busy) return;
     busy = true;
+    if (autosaveTimer) {
+      clearTimeout(autosaveTimer);
+      autosaveTimer = null;
+    }
     try {
+      if (!(await persistRevision())) return;
       const result = await cancelRevision({ shelfId: scene.shelfId });
       if (result.status === "err") {
         lastError = result.error.message;
@@ -188,6 +288,26 @@
       busy = false;
     }
   }
+
+  function requestClose(): void {
+    if (busy) {
+      closeWhenIdle = true;
+      return;
+    }
+    void onCancel();
+  }
+
+  $effect(() => {
+    if (closeRequest === handledCloseRequest) return;
+    handledCloseRequest = closeRequest;
+    requestClose();
+  });
+
+  $effect(() => {
+    if (!closeWhenIdle || busy) return;
+    closeWhenIdle = false;
+    void onCancel();
+  });
 
   async function onSaveAs(): Promise<void> {
     if (busy || annotationStore.draft) return;
