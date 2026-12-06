@@ -31,6 +31,7 @@ vi.mock("$lib/ipc/commands", () => ({
 }));
 
 import { updateRevision, commitRevision, cancelRevision, saveCaptureAs } from "$lib/ipc/commands";
+import { annotationStore } from "$lib/annotation/store.svelte";
 
 function makeContext(): RevisionContext {
   return {
@@ -107,6 +108,136 @@ describe("RevisionEditor", () => {
     await fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByTestId("revision-title")).not.toBeInTheDocument();
     expect(cancelRevision).not.toHaveBeenCalled();
+  });
+
+  it("does not autosave an unchanged reopened scene", async () => {
+    vi.useFakeTimers();
+    try {
+      render(RevisionEditor, { scene: makeContext() });
+      await vi.advanceTimersByTimeAsync(700);
+      expect(updateRevision).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("autosaves editor state changes after a short pause", async () => {
+    vi.useFakeTimers();
+    try {
+      render(RevisionEditor, { scene: makeContext() });
+      await fireEvent.click(screen.getByTestId("color-green"));
+      expect(updateRevision).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(650);
+
+      expect(updateRevision).toHaveBeenCalledTimes(1);
+      const request = vi.mocked(updateRevision).mock.calls[0][0];
+      expect(request.revision.activeColor).toBe("green");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("autosaves completed annotation changes", async () => {
+    vi.useFakeTimers();
+    try {
+      render(RevisionEditor, { scene: makeContext() });
+      annotationStore.beginDraft("arrow", { x: 4, y: 4 });
+      annotationStore.updateDraft({ x: 40, y: 30 });
+      annotationStore.commitDraft();
+
+      await vi.advanceTimersByTimeAsync(650);
+
+      expect(updateRevision).toHaveBeenCalledTimes(1);
+      const request = vi.mocked(updateRevision).mock.calls[0][0];
+      expect(request.revision.annotations).toHaveLength(1);
+      expect(request.revision.annotations[0].geometry.kind).toBe("arrow");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("serialises revision writes so a close cannot overwrite a newer edit with an older one", async () => {
+    vi.useFakeTimers();
+    try {
+      const updated = {
+        status: "ok" as const,
+        data: { revision: makeContext().revision },
+      };
+      let resolveFirst!: (value: typeof updated) => void;
+      vi.mocked(updateRevision)
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveFirst = resolve;
+            }),
+        )
+        .mockResolvedValue(updated);
+      render(RevisionEditor, { scene: makeContext() });
+      await fireEvent.click(screen.getByTestId("color-green"));
+      await vi.advanceTimersByTimeAsync(650);
+      expect(updateRevision).toHaveBeenCalledTimes(1);
+
+      await fireEvent.click(screen.getByTestId("color-blue"));
+      (screen.getByTestId("revision-cancel") as HTMLButtonElement).click();
+
+      expect(updateRevision).toHaveBeenCalledTimes(1);
+      resolveFirst(updated);
+      await vi.waitFor(() => expect(updateRevision).toHaveBeenCalledTimes(2));
+      expect(vi.mocked(updateRevision).mock.calls[1][0].revision.activeColor).toBe("blue");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("persists pending edits before closing the editor", async () => {
+    const onClosed = vi.fn();
+    render(RevisionEditor, { scene: makeContext(), onClosed });
+    await fireEvent.click(screen.getByTestId("revision-details-toggle"));
+    const title = screen.getByTestId("revision-title") as HTMLInputElement;
+    title.value = "Recovered title";
+    title.dispatchEvent(new Event("input", { bubbles: true }));
+
+    (screen.getByTestId("revision-cancel") as HTMLButtonElement).click();
+
+    await waitFor(() => expect(updateRevision).toHaveBeenCalledTimes(1));
+    const request = vi.mocked(updateRevision).mock.calls[0][0];
+    expect(request.shelfId).toBe("shelf-1");
+    expect(request.revision.metadata.title).toBe("Recovered title");
+    expect(request.revision.activeTool).toBe("arrow");
+    await waitFor(() => expect(cancelRevision).toHaveBeenCalledWith({ shelfId: "shelf-1" }));
+    await waitFor(() => expect(onClosed).toHaveBeenCalled());
+  });
+
+  it("keeps the editor open when pending edits cannot be persisted", async () => {
+    vi.mocked(updateRevision).mockResolvedValue({
+      status: "err",
+      error: { kind: "io", message: "write failed" },
+    });
+    const onClosed = vi.fn();
+    render(RevisionEditor, { scene: makeContext(), onClosed });
+    await fireEvent.click(screen.getByTestId("color-green"));
+
+    (screen.getByTestId("revision-cancel") as HTMLButtonElement).click();
+
+    await waitFor(() => expect(updateRevision).toHaveBeenCalledTimes(1));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not save your edit");
+    expect(cancelRevision).not.toHaveBeenCalled();
+    expect(onClosed).not.toHaveBeenCalled();
+  });
+
+  it("persists pending edits when the native window close is requested", async () => {
+    const onClosed = vi.fn();
+    const scene = makeContext();
+    const { rerender } = render(RevisionEditor, { scene, onClosed, closeRequest: 0 });
+    await fireEvent.click(screen.getByTestId("color-green"));
+
+    await rerender({ scene, onClosed, closeRequest: 1 });
+
+    await waitFor(() => expect(updateRevision).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(updateRevision).mock.calls[0][0].revision.activeColor).toBe("green");
+    await waitFor(() => expect(cancelRevision).toHaveBeenCalledWith({ shelfId: "shelf-1" }));
+    await waitFor(() => expect(onClosed).toHaveBeenCalled());
   });
 
   it("commits the revised scene with the edited metadata", async () => {

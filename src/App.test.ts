@@ -2,7 +2,7 @@
 // tray-intent -> capture -> cancel flow renders the expected UI.
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { render, screen } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 
 // Mock the IPC commands module so the component pulls in the deterministic
@@ -27,6 +27,16 @@ vi.mock("$lib/ipc/commands", async () => {
     updateHotkeyBindings: shell.mockUpdateHotkeyBindings,
     getHotkeyStatus: shell.mockGetHotkeyStatus,
     setHotkeyPaused: shell.mockSetHotkeyPaused,
+    updateRevision: vi.fn().mockResolvedValue({
+      status: "ok",
+      data: { revision: {} },
+    }),
+    cancelRevision: vi.fn().mockResolvedValue({
+      status: "ok",
+      data: { cancelled: true, reason: "cancelled" },
+    }),
+    commitRevision: vi.fn(),
+    saveCaptureAs: vi.fn(),
   };
 });
 
@@ -86,6 +96,45 @@ describe("App", () => {
         node.getAttribute("data-shelf-id"),
       ),
     ).toEqual(["newest", "older"]);
+  });
+
+  it("routes a native revision close request through edit preservation", async () => {
+    const commands = await import("$lib/ipc/commands");
+    vi.mocked(commands.updateRevision).mockClear();
+    vi.mocked(commands.cancelRevision).mockClear();
+    const scene = {
+      shelfId: "shelf-1",
+      captureId: "capture-1",
+      pngPath: "/cache/shelf-1/capture.png",
+      locks: ["shelf"],
+      loaderStatus: "full",
+      revision: {
+        schemaVersion: 1,
+        sourceShelfId: "shelf-1",
+        sourceCaptureId: "capture-1",
+        crop: { origin: { x: 0, y: 0 }, size: { width: 100, height: 80 } },
+        size: { width: 100, height: 80 },
+        annotations: [],
+        badgeCounter: 1,
+        activeTool: "arrow",
+        activeColor: "red",
+        activeStroke: "medium",
+        metadata: { title: "", note: "", tags: [] },
+      },
+    };
+    render(App);
+    eventHandlers.get("pixelgrab://revision-opened")!({ payload: scene });
+    await screen.findByTestId("revision-editor");
+    await fireEvent.click(screen.getByTestId("color-green"));
+
+    eventHandlers.get("pixelgrab://revision-close-requested")!({ payload: null });
+
+    await waitFor(() => expect(commands.updateRevision).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(commands.updateRevision).mock.calls[0][0].revision.activeColor).toBe("green");
+    await waitFor(() =>
+      expect(commands.cancelRevision).toHaveBeenCalledWith({ shelfId: "shelf-1" }),
+    );
+    await waitFor(() => expect(screen.queryByTestId("revision-editor")).toBeNull());
   });
 
   // Tracer 15 closes the documentation-vs-implementation gap from

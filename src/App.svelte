@@ -14,6 +14,7 @@
   let settingsOpen = $state(false);
   let capturing = $state(false);
   let revisionScene = $state<RevisionContext | null>(null);
+  let revisionCloseRequest = $state(0);
   const preferences = createPreferencesStore();
   const hotkeys = createHotkeyStore();
 
@@ -52,6 +53,9 @@
       listen("pixelgrab://revision-closed", () => {
         revisionScene = null;
       }),
+      listen("pixelgrab://revision-close-requested", () => {
+        revisionCloseRequest += 1;
+      }),
       listen("pixelgrab://show-recent", () => {
         settingsOpen = false;
       }),
@@ -66,7 +70,11 @@
 
 {#if revisionScene}
   {#key revisionScene.shelfId}
-    <RevisionEditor scene={revisionScene} onClosed={() => (revisionScene = null)} />
+    <RevisionEditor
+      scene={revisionScene}
+      closeRequest={revisionCloseRequest}
+      onClosed={() => (revisionScene = null)}
+    />
   {/key}
   {#if pendingError}
     <p class="floating-error" role="alert">{pendingError}</p>

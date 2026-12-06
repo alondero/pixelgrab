@@ -1,4 +1,4 @@
-import { render, waitFor } from "@testing-library/svelte";
+import { fireEvent, render, waitFor } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
 import ShelfCard from "./ShelfCard.svelte";
 import ShelfQueue from "./ShelfQueue.svelte";
@@ -343,9 +343,84 @@ describe("ShelfQueue", () => {
     expect(onEdit.mock.calls[0][0].shelfId).toBe("a");
   });
 
-  it("renders the sticky dock header with total count and clears all stickies", () => {
+  it("asks for confirmation before permanently deleting one sticky", async () => {
+    const onDismiss = vi.fn();
+    const { getByTestId, getByRole, findByRole, queryByRole } = render(ShelfQueue, {
+      snapshot: makeSnapshot([makeCard("a")]),
+      onDismiss,
+    });
+
+    (getByTestId("shelf-dismiss") as HTMLButtonElement).click();
+
+    expect(onDismiss).not.toHaveBeenCalled();
+    const dialog = await findByRole("alertdialog");
+    expect(dialog.textContent).toContain("permanently delete");
+    (getByRole("button", { name: "Delete" }) as HTMLButtonElement).click();
+    expect(onDismiss).toHaveBeenCalledWith("a");
+    await waitFor(() => expect(queryByRole("alertdialog")).toBeNull());
+  });
+
+  it("returns focus to the dismissal control when deletion is cancelled", async () => {
+    const { getByTestId, findByRole, getByRole } = render(ShelfQueue, {
+      snapshot: makeSnapshot([makeCard("a")]),
+    });
+    const dismiss = getByTestId("shelf-dismiss") as HTMLButtonElement;
+    dismiss.focus();
+    dismiss.click();
+    await findByRole("alertdialog");
+    (getByRole("button", { name: "Keep" }) as HTMLButtonElement).click();
+
+    await waitFor(() => expect(dismiss).toHaveFocus());
+  });
+
+  it("keeps Tab within the deletion confirmation dialog", async () => {
+    const { getByTestId, findByRole, getByRole } = render(ShelfQueue, {
+      snapshot: makeSnapshot([makeCard("a")]),
+    });
+    (getByTestId("shelf-dismiss") as HTMLButtonElement).click();
+    const dialog = await findByRole("alertdialog");
+    const keep = getByRole("button", { name: "Keep" }) as HTMLButtonElement;
+    const deleteButton = getByRole("button", { name: "Delete" }) as HTMLButtonElement;
+
+    deleteButton.focus();
+    await fireEvent.keyDown(dialog, { key: "Tab" });
+    expect(keep).toHaveFocus();
+    await fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
+    expect(deleteButton).toHaveFocus();
+  });
+
+  it("asks for confirmation before clearing every sticky", async () => {
     const onDismissAll = vi.fn();
-    const { getByTestId } = render(ShelfQueue, {
+    const { getByTestId, getByRole, findByRole, queryByRole } = render(ShelfQueue, {
+      snapshot: makeSnapshot([makeCard("a"), makeCard("b")], [makeCard("c")]),
+      onDismissAll,
+    });
+
+    (getByTestId("shelf-clear-all") as HTMLButtonElement).click();
+
+    expect(onDismissAll).not.toHaveBeenCalled();
+    const dialog = await findByRole("alertdialog");
+    expect(dialog.textContent).toContain("3 stickies");
+    (getByRole("button", { name: "Keep" }) as HTMLButtonElement).click();
+    await waitFor(() => expect(queryByRole("alertdialog")).toBeNull());
+    expect(onDismissAll).not.toHaveBeenCalled();
+  });
+
+  it("uses singular sticky wording in the clear confirmation", async () => {
+    const { getByTestId, findByRole } = render(ShelfQueue, {
+      snapshot: makeSnapshot([makeCard("a")]),
+    });
+
+    (getByTestId("shelf-clear-all") as HTMLButtonElement).click();
+
+    const dialog = await findByRole("alertdialog");
+    expect(dialog.textContent).toContain("Delete 1 sticky?");
+    expect(dialog.textContent).toContain("all 1 sticky");
+  });
+
+  it("renders the sticky dock header with total count and clears all stickies after confirmation", async () => {
+    const onDismissAll = vi.fn();
+    const { getByTestId, findByRole } = render(ShelfQueue, {
       snapshot: makeSnapshot([makeCard("a"), makeCard("b")], [makeCard("c")]),
       onDismissAll,
     });
@@ -353,6 +428,7 @@ describe("ShelfQueue", () => {
     expect(header.textContent).toContain("Stickies");
     expect(header.textContent).toContain("3");
     (getByTestId("shelf-clear-all") as HTMLButtonElement).click();
+    ((await findByRole("button", { name: "Delete" })) as HTMLButtonElement).click();
     expect(onDismissAll).toHaveBeenCalledTimes(1);
   });
 });

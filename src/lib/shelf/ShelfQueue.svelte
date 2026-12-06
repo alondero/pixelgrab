@@ -43,6 +43,9 @@
 
   let clock = createClockStore();
   let overflowOpen = $state(false);
+  type PendingDeletion = { kind: "one"; shelfId: string } | { kind: "all" };
+  let pendingDeletion = $state<PendingDeletion | null>(null);
+  let deletionReturnFocus: HTMLElement | null = null;
 
   // Detect cards that just expired locally so we can notify the
   // backend (the authoritative dismiss happens server-side via the
@@ -117,13 +120,84 @@
   let overflowCount = $derived(snapshot?.overflow.length ?? 0);
   let totalCount = $derived(allCards.length);
 
-  function dismissAll() {
+  function requestDismissOne(shelfId: string) {
+    deletionReturnFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    pendingDeletion = { kind: "one", shelfId };
+  }
+
+  function requestDismissAll() {
+    deletionReturnFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    pendingDeletion = { kind: "all" };
+  }
+
+  function cancelPendingDeletion() {
+    pendingDeletion = null;
+    deletionReturnFocus?.focus();
+    deletionReturnFocus = null;
+  }
+
+  function confirmPendingDeletion() {
+    const pending = pendingDeletion;
+    pendingDeletion = null;
+    deletionReturnFocus = null;
+    if (!pending) return;
+    if (pending.kind === "one") {
+      onDismiss(pending.shelfId);
+      return;
+    }
     if (onDismissAll) {
       onDismissAll();
       return;
     }
     for (const card of allCards) onDismiss(card.shelfId);
   }
+
+  function onDeletionKeydown(event: KeyboardEvent) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      cancelPendingDeletion();
+      return;
+    }
+    if (event.key !== "Tab") return;
+
+    const dialog = event.currentTarget as HTMLElement;
+    const focusable = Array.from(dialog.querySelectorAll<HTMLButtonElement>("button")).filter(
+      (element) => !element.disabled,
+    );
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (!first || !last) return;
+
+    const active = document.activeElement;
+    if (event.shiftKey && (active === first || !dialog.contains(active))) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && active === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  function focusOnMount(node: HTMLElement) {
+    node.focus();
+  }
+
+  function stickyCountLabel(count: number): string {
+    return `${count} ${count === 1 ? "sticky" : "stickies"}`;
+  }
+
+  let deletionTitle = $derived(
+    pendingDeletion?.kind === "all"
+      ? `Delete ${stickyCountLabel(totalCount)}?`
+      : "Delete this sticky?",
+  );
+  let deletionBody = $derived(
+    pendingDeletion?.kind === "all"
+      ? `This will permanently delete all ${stickyCountLabel(totalCount)}.`
+      : "This will permanently delete the screenshot.",
+  );
 </script>
 
 {#if snapshot && hasCards}
@@ -144,7 +218,7 @@
         class="dock-clear"
         data-testid="shelf-clear-all"
         aria-label="Clear all stickies"
-        onclick={dismissAll}
+        onclick={requestDismissAll}
       >
         Clear
       </button>
@@ -157,7 +231,7 @@
         {showCountdown}
         {onCopy}
         {onSaveAs}
-        {onDismiss}
+        onDismiss={requestDismissOne}
         {onHover}
         {onUnhover}
         {onPin}
@@ -191,7 +265,7 @@
                 {showCountdown}
                 {onCopy}
                 {onSaveAs}
-                {onDismiss}
+                onDismiss={requestDismissOne}
                 {onHover}
                 {onUnhover}
                 {onPin}
@@ -203,6 +277,36 @@
         {/if}
       </div>
     {/if}
+  </div>
+{/if}
+
+{#if pendingDeletion}
+  <div class="deletion-backdrop">
+    <div
+      class="deletion-dialog"
+      role="alertdialog"
+      aria-modal="true"
+      tabindex="-1"
+      aria-labelledby="deletion-title"
+      aria-describedby="deletion-body"
+      onkeydown={onDeletionKeydown}
+    >
+      <p id="deletion-title" class="deletion-title">{deletionTitle}</p>
+      <p id="deletion-body" class="deletion-body">{deletionBody}</p>
+      <div class="deletion-actions">
+        <button
+          type="button"
+          class="deletion-keep"
+          use:focusOnMount
+          onclick={cancelPendingDeletion}
+        >
+          Keep
+        </button>
+        <button type="button" class="deletion-delete" onclick={confirmPendingDeletion}>
+          Delete
+        </button>
+      </div>
+    </div>
   </div>
 {/if}
 
@@ -337,6 +441,66 @@
     scrollbar-width: thin;
     box-sizing: border-box;
     border: 1px solid rgba(255, 255, 255, 0.2);
+  }
+
+  .deletion-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    display: grid;
+    place-items: center;
+    padding: 8px;
+    background: rgba(8, 10, 15, 0.9);
+    box-sizing: border-box;
+    font-family: "Segoe UI", system-ui, sans-serif;
+  }
+  .deletion-dialog {
+    width: 100%;
+    padding: 10px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 122, 122, 0.55);
+    background: rgba(24, 27, 35, 0.98);
+    color: #fff;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+    box-sizing: border-box;
+  }
+  .deletion-title {
+    margin: 0 0 5px;
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .deletion-body {
+    margin: 0 0 9px;
+    color: rgba(255, 255, 255, 0.78);
+    font-size: 10.5px;
+    line-height: 1.35;
+  }
+  .deletion-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  .deletion-actions button {
+    border-radius: 6px;
+    font-family: inherit;
+    font-size: 10.5px;
+    font-weight: 650;
+    padding: 4px 8px;
+    cursor: pointer;
+  }
+  .deletion-keep {
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(255, 255, 255, 0.09);
+    color: #fff;
+  }
+  .deletion-delete {
+    border: 1px solid rgba(255, 122, 122, 0.75);
+    background: #a63737;
+    color: #fff;
+  }
+  .deletion-actions button:focus-visible {
+    outline: 2px solid #4ea1ff;
+    outline-offset: 1px;
   }
   .status {
     position: absolute;
