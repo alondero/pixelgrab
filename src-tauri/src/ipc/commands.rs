@@ -157,10 +157,6 @@ pub(crate) fn snapshot_with_resolved_position(
 /// the candidate physical bounds; the backend owns even-dimension snapping,
 /// staging, single-active enforcement, and platform capture startup.
 ///
-/// The overlay is hidden and the still-capture session is released before
-/// the native recorder starts, so the selection surface never appears
-/// inside the recording it produces.
-///
 /// The command is `async` because it builds the recording HUD window:
 /// building a webview inside a synchronous command deadlocks WebView2 on
 /// Windows. The async macro needs a `Result` return when inputs borrow,
@@ -171,22 +167,39 @@ pub async fn start_region_recording(
     handle: AppHandle,
     payload: StartRecordingRequest,
 ) -> Result<IpcResponse<RecordingStatus>, PlatformError> {
-    // Hide the overlay before the native capture starts. The recorder
-    // captures the monitor the user selected on, so the selection
-    // surface must be gone before the first frame is captured.
-    let _ = crate::overlay::hide(&handle);
-    let _ = app.session().cancel_session();
+    Ok(IpcResponse::from_result(
+        start_region_recording_native(&app, payload, &handle).await,
+    ))
+}
+
+/// Hide the overlay, start the recording, and show its HUD.
+///
+/// The overlay is hidden before the native recorder starts, so the
+/// selection surface never appears inside the recording it produces. The
+/// recording claims the overlay's `Selecting` session; if it cannot start,
+/// the selection session is dismissed so the next capture can run.
+pub async fn start_region_recording_native<R: Runtime>(
+    app: &PixelGrabApp,
+    payload: StartRecordingRequest,
+    handle: &AppHandle<R>,
+) -> PlatformResult<RecordingStatus> {
+    let _ = crate::overlay::hide(handle);
     let status = match app.recording().start(payload.region, &payload.monitor_id) {
         Ok(status) => status,
-        Err(err) => return Ok(IpcResponse::from_result(Err(err))),
+        Err(err) => {
+            if app.session().current_state() == pixelgrab_contracts::SessionState::Selecting {
+                let _ = app.session().cancel_session();
+            }
+            return Err(err);
+        }
     };
     if let Ok(layout) = app.platform().monitor_layout() {
-        if let Err(err) = crate::recording::hud::show(&handle, &status, &layout) {
+        if let Err(err) = crate::recording::hud::show(handle, &status, &layout) {
             log::warn!("recording hud unavailable: {err}");
         }
     }
     let _ = handle.emit("pixelgrab://recording-started", &status);
-    Ok(IpcResponse::Ok { data: status })
+    Ok(status)
 }
 
 /// Current monitor layout. The overlay needs the monitor ids to start a
@@ -283,7 +296,9 @@ pub fn request_capture(
     handle: AppHandle,
 ) -> IpcResponse<CaptureResponse> {
     let result = capture_native(&app, payload, &handle);
-    if result.is_err() {
+    // A capture refused during a recording is reported on the recording
+    // HUD; raising the companion would cover the region being recorded.
+    if result.is_err() && !app.session().current_state().is_recording() {
         // This entrypoint is the companion's capture button. Restore it so
         // its error and retry button do not disappear with the hidden window.
         if let Some(window) = handle.get_webview_window("main") {
@@ -300,6 +315,7 @@ pub fn capture_native<R: Runtime>(
     payload: RequestCaptureIntent,
     handle: &AppHandle<R>,
 ) -> PlatformResult<CaptureResponse> {
+    crate::recording::reject_while_recording(&app.session(), handle)?;
     if app.session().current_state().is_busy()
         && app.session().current_state() != pixelgrab_contracts::SessionState::Ready
     {
@@ -571,6 +587,7 @@ pub fn open_revision_native<R: Runtime>(
     payload: OpenRevisionIntent,
     handle: &AppHandle<R>,
 ) -> PlatformResult<RevisionContext> {
+    crate::recording::reject_while_recording(&app.session(), handle)?;
     let context = open_revision_context(app, payload)?;
     let reveal = (|| {
         let window = handle.get_webview_window("main").ok_or_else(|| {

@@ -38,7 +38,24 @@ export interface MonitorLayout {
   monitors: MonitorDescriptor[];
 }
 
-export type SessionState = "idle" | "capturing" | "ready" | "selecting" | "committing" | "cleanup";
+/// Wire ids of the Rust `SessionState`, in declaration order. Paired with
+/// `session_state_wire_ids_match_the_typescript_mirror` in
+/// src-tauri/tests/ipc_contracts.rs.
+export const SESSION_STATES = [
+  "idle",
+  "capturing",
+  "ready",
+  "selecting",
+  "committing",
+  "cleanup",
+  "reopening",
+  "revision_committing",
+  "recording",
+  "paused",
+  "finalizing",
+] as const;
+
+export type SessionState = (typeof SESSION_STATES)[number];
 
 export interface CaptureResolutionDto {
   format: CaptureFormat;

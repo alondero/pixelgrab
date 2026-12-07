@@ -15,11 +15,17 @@
 
 use pixelgrab_contracts::{MonitorLayout, PhysicalBounds, RecordingStatus};
 use tauri::{
-    AppHandle, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewUrl,
+    WebviewWindowBuilder,
 };
 
 /// Stable label of the recording HUD window.
 pub const HUD_LABEL: &str = "recorder";
+
+/// Event carrying a short, non-error notice for the recording HUD to show,
+/// such as a capture rejected while recording. The payload is the notice
+/// text. `src/lib/recorder/RecordingHud.svelte` mirrors this name.
+pub const RECORDING_NOTICE_EVENT: &str = "pixelgrab://recording-notice";
 
 /// Width of the HUD window in logical pixels.
 const HUD_WIDTH_LOGICAL: f32 = 320.0;
@@ -67,6 +73,11 @@ pub fn show<R: Runtime>(
         .show()
         .map_err(|_| "recording hud show failed".to_string())?;
     Ok(())
+}
+
+/// Show a brief notice on the recording HUD without focusing it.
+pub fn notify<R: Runtime>(app: &AppHandle<R>, notice: &str) {
+    let _ = app.emit_to(HUD_LABEL, RECORDING_NOTICE_EVENT, notice);
 }
 
 /// Close the recording HUD. No-op when the window does not exist.

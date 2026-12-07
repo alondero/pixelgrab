@@ -117,7 +117,11 @@ impl PixelGrabApp {
     ) -> Self {
         let session = Arc::new(SessionOrchestrator::new(platform.clone()));
         let cache = Arc::new(Cache::new());
-        let recording = Arc::new(RecordingOrchestrator::new(platform.clone(), cache.clone()));
+        let recording = Arc::new(RecordingOrchestrator::new(
+            platform.clone(),
+            cache.clone(),
+            session.clone(),
+        ));
         // Issue #63: the pin registry's locks live on the same
         // `ActiveLockSet` the cache uses for shelf / editor / drag
         // ownership, so one registry answers every "is this entry in
@@ -155,7 +159,11 @@ impl PixelGrabApp {
     ) -> Self {
         let session = Arc::new(SessionOrchestrator::new(platform.clone()));
         let cache = Arc::new(Cache::new());
-        let recording = Arc::new(RecordingOrchestrator::new(platform.clone(), cache.clone()));
+        let recording = Arc::new(RecordingOrchestrator::new(
+            platform.clone(),
+            cache.clone(),
+            session.clone(),
+        ));
         let shelf_queue = Arc::new(ShelfQueueEngine::default());
         let preferences = Arc::new(PreferencesStore::new());
         let cache_policy = Arc::new(CachePolicyStore::new());

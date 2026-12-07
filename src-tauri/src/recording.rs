@@ -10,13 +10,15 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 use pixelgrab_contracts::{
-    normalize_video_region, CacheEntry, PhysicalBounds, PlatformError, PlatformErrorKind,
-    PlatformResult, RecordingRequest, RecordingState, RecordingStatus, VIDEO_FRAME_RATE,
+    normalize_video_region, session::SessionTransitionReason, CacheEntry, PhysicalBounds,
+    PlatformError, PlatformErrorKind, PlatformResult, RecordingRequest, RecordingState,
+    RecordingStatus, SessionState, RECORDING_BUSY_NOTICE, VIDEO_FRAME_RATE,
 };
 use uuid::Uuid;
 
 use crate::cache::{Cache, CacheVideoCommitRequest};
 use crate::platform::{PixelGrabPlatform, RecordingSession};
+use crate::session::state::SessionOrchestrator;
 
 pub mod hud;
 
@@ -31,28 +33,45 @@ struct ActiveRecording {
 
 /// Coordinates one active video recording. Clone handles share the same
 /// underlying active-session state.
+///
+/// The orchestrator is the only owner of the recording half of the session
+/// lifecycle: every native step is paired with its `SessionState`
+/// transition (`Selecting -> Recording <-> Paused -> Finalizing -> Cleanup
+/// -> Idle`), so the session's overlap guard rejects captures and reopens
+/// for exactly as long as a recording holds native resources.
 #[derive(Debug, Clone)]
 pub struct RecordingOrchestrator {
     platform: Arc<dyn PixelGrabPlatform>,
     cache: Arc<Cache>,
+    session: Arc<SessionOrchestrator>,
     active: Arc<Mutex<Option<ActiveRecording>>>,
 }
 
 impl RecordingOrchestrator {
-    /// Create an orchestrator over the platform seam and durable cache.
-    pub fn new(platform: Arc<dyn PixelGrabPlatform>, cache: Arc<Cache>) -> Self {
+    /// Create an orchestrator over the platform seam, the durable cache,
+    /// and the session whose state the recording drives.
+    pub fn new(
+        platform: Arc<dyn PixelGrabPlatform>,
+        cache: Arc<Cache>,
+        session: Arc<SessionOrchestrator>,
+    ) -> Self {
         Self {
             platform,
             cache,
+            session,
             active: Arc::new(Mutex::new(None)),
         }
     }
 
     /// Normalize `candidate` against the selected monitor and start a
-    /// recording. Only one recording may be active at a time. The active-slot
-    /// lock is held across platform startup so concurrent callers cannot both
-    /// acquire native recording resources; the loser waits and then observes
-    /// the occupied slot before touching the platform.
+    /// recording from the overlay's `Selecting` state.
+    ///
+    /// Only one recording may be active at a time. The session is claimed
+    /// (`Selecting -> Recording`) before any native resource is acquired,
+    /// and the active-slot lock is held across platform startup, so a
+    /// concurrent caller is rejected with `InvalidSessionState` without
+    /// touching the platform. A failure after the claim walks the session
+    /// back to `Idle`.
     pub fn start(
         &self,
         candidate: PhysicalBounds,
@@ -61,10 +80,31 @@ impl RecordingOrchestrator {
         let mut active_slot = self.active.lock();
         if active_slot.is_some() {
             return Err(PlatformError::new(
-                PlatformErrorKind::InvalidPayload,
+                PlatformErrorKind::InvalidSessionState,
                 "a recording is already active",
             ));
         }
+        self.session.begin_recording()?;
+        match self.start_native(candidate, monitor_id) {
+            Ok(active) => {
+                let status = status_for(&active);
+                *active_slot = Some(active);
+                Ok(status)
+            }
+            Err(err) => {
+                let _ = self
+                    .session
+                    .end_recording(SessionTransitionReason::RecordingFailed);
+                Err(err)
+            }
+        }
+    }
+
+    fn start_native(
+        &self,
+        candidate: PhysicalBounds,
+        monitor_id: &str,
+    ) -> PlatformResult<ActiveRecording> {
         let layout = self.platform.monitor_layout()?;
         let monitor = resolve_monitor(&layout, monitor_id, &candidate)?;
         let region = normalize_video_region(candidate, monitor).ok_or_else(|| {
@@ -88,40 +128,38 @@ impl RecordingOrchestrator {
             output_path,
         };
         let session = self.platform.start_recording(&request)?;
-        let active = ActiveRecording {
-            recording_id: recording_id.clone(),
+        Ok(ActiveRecording {
+            recording_id,
             session: Some(session),
             region,
             monitor_id: monitor_id.to_string(),
             staging_dir,
-        };
-        *active_slot = Some(active);
-        Ok(RecordingStatus {
-            recording_id,
-            state: RecordingState::Recording,
-            region,
-            monitor_id: monitor_id.to_string(),
-            duration_ms: 0,
         })
     }
 
-    /// Pause the active recording.
+    /// Pause the active recording: `Recording -> Paused`.
     pub fn pause(&self) -> PlatformResult<RecordingStatus> {
         let active = self.active.lock();
         let Some(active) = active.as_ref() else {
             return Err(no_active_recording());
         };
         active.session.as_ref().expect("active session").pause()?;
+        if self.session.current_state() == SessionState::Recording {
+            self.session.pause_recording()?;
+        }
         Ok(status_for(active))
     }
 
-    /// Resume the active recording.
+    /// Resume the active recording: `Paused -> Recording`.
     pub fn resume(&self) -> PlatformResult<RecordingStatus> {
         let active = self.active.lock();
         let Some(active) = active.as_ref() else {
             return Err(no_active_recording());
         };
         active.session.as_ref().expect("active session").resume()?;
+        if self.session.current_state() == SessionState::Paused {
+            self.session.resume_recording()?;
+        }
         Ok(status_for(active))
     }
 
@@ -130,50 +168,61 @@ impl RecordingOrchestrator {
         self.active.lock().as_ref().map(status_for)
     }
 
-    /// Cancel the active recording. Dropping the platform session owns
-    /// removal of partial capture artifacts.
+    /// Cancel the active recording and return the session to `Idle`.
+    /// Dropping the platform session owns removal of partial capture
+    /// artifacts.
     pub fn cancel(&self) -> PlatformResult<()> {
         let mut active = self.active.lock();
         if active.take().is_none() {
             return Err(no_active_recording());
         }
-        Ok(())
+        self.session
+            .end_recording(SessionTransitionReason::RecordingCancelled)
     }
 
     /// Stop and finalize the active recording, commit it to the cache, and
-    /// remove the recording staging directory. Failure after resource
-    /// acquisition still releases the active session so the next operation can
-    /// start; staging cleanup runs for finalization and cache-commit failures
-    /// as well as for success.
+    /// remove the recording staging directory. The session is `Finalizing`
+    /// while the MP4 is finalized and committed, and returns to `Idle`
+    /// afterwards whether or not that succeeds. Failure after resource
+    /// acquisition still releases the active session so the next operation
+    /// can start; staging cleanup runs for finalization and cache-commit
+    /// failures as well as for success.
     pub fn stop(&self) -> PlatformResult<CacheEntry> {
         let mut active_slot = self.active.lock();
-        let Some(mut active) = active_slot.take() else {
+        let Some(active) = active_slot.take() else {
             return Err(no_active_recording());
         };
         let staging_dir = active.staging_dir.clone();
+        if let Err(err) = self.session.begin_finalizing() {
+            log::warn!("recording stop: session was not recording ({:?})", err.kind);
+        }
+        let result = self.finalize(active);
+        let _ = std::fs::remove_dir_all(&staging_dir);
+        let reason = if result.is_ok() {
+            SessionTransitionReason::RecordingFinalized
+        } else {
+            SessionTransitionReason::RecordingFailed
+        };
+        if let Err(err) = self.session.end_recording(reason) {
+            log::warn!("recording stop: session did not end ({:?})", err.kind);
+        }
+        result
+    }
+
+    fn finalize(&self, mut active: ActiveRecording) -> PlatformResult<CacheEntry> {
         let session = active.session.take().ok_or_else(|| {
             PlatformError::new(
                 PlatformErrorKind::InvalidPayload,
                 "recording session missing",
             )
         })?;
-        let result = match session.stop() {
-            Ok(result) => result,
-            Err(err) => {
-                let _ = std::fs::remove_dir_all(&staging_dir);
-                return Err(err);
-            }
-        };
-        let thumbnail_path = match result.thumbnail_path.clone() {
-            Some(path) => path,
-            None => {
-                let _ = std::fs::remove_dir_all(&staging_dir);
-                return Err(PlatformError::new(
-                    PlatformErrorKind::InvalidPayload,
-                    "recording finalized without a first-frame thumbnail",
-                ));
-            }
-        };
+        let result = session.stop()?;
+        let thumbnail_path = result.thumbnail_path.clone().ok_or_else(|| {
+            PlatformError::new(
+                PlatformErrorKind::InvalidPayload,
+                "recording finalized without a first-frame thumbnail",
+            )
+        })?;
         let commit = self.cache.commit_video(CacheVideoCommitRequest {
             bounds: active.region,
             size: result.size,
@@ -182,10 +231,28 @@ impl RecordingOrchestrator {
             duration_ms: result.duration_ms,
             metadata: Default::default(),
             monitor_id: active.monitor_id.clone(),
-        });
-        let _ = std::fs::remove_dir_all(&staging_dir);
-        Ok(commit?.entry)
+        })?;
+        Ok(commit.entry)
     }
+}
+
+/// Reject a capture or shelf reopen while a recording owns the session.
+///
+/// The recording is left untouched; the user is told on the recording HUD
+/// (the only PixelGrab surface visible while recording) and the caller gets
+/// `InvalidSessionState`. Callers must not raise other UI for this error.
+pub fn reject_while_recording<R: tauri::Runtime>(
+    session: &SessionOrchestrator,
+    handle: &tauri::AppHandle<R>,
+) -> PlatformResult<()> {
+    if !session.current_state().is_recording() {
+        return Ok(());
+    }
+    hud::notify(handle, RECORDING_BUSY_NOTICE);
+    Err(PlatformError::new(
+        PlatformErrorKind::InvalidSessionState,
+        RECORDING_BUSY_NOTICE,
+    ))
 }
 
 /// Resolve the monitor that owns a recording region.

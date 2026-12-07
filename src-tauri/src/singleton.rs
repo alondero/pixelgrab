@@ -54,12 +54,15 @@ pub fn forward_to_existing_instance<R: Runtime>(app: &AppHandle<R>, intent: Seco
     };
     if let Some((intent, mode)) = capture_intent {
         if let Some(state) = app.try_state::<crate::PixelGrabApp>() {
+            // A capture refused during a recording is already reported on
+            // the recording HUD; the tray error icon would misreport it.
             if crate::ipc::capture_native(
                 &state,
                 pixelgrab_contracts::RequestCaptureIntent { intent, mode },
                 app,
             )
             .is_err()
+                && !state.session().current_state().is_recording()
             {
                 log::warn!("native capture intent failed");
                 if let Some(tray) = app.try_state::<crate::tray::TrayState>() {

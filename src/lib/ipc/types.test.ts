@@ -23,8 +23,27 @@ import type {
   StartShelfDragResult,
   UpdateHotkeyBindingsRequest,
 } from "./types";
+import { SESSION_STATES } from "./types";
 
 describe("IPC type contract", () => {
+  it("mirrors every Rust SessionState wire id", () => {
+    // Mirrors `session_state_wire_ids_match_the_typescript_mirror` in
+    // src-tauri/tests/ipc_contracts.rs.
+    expect([...SESSION_STATES]).toEqual([
+      "idle",
+      "capturing",
+      "ready",
+      "selecting",
+      "committing",
+      "cleanup",
+      "reopening",
+      "revision_committing",
+      "recording",
+      "paused",
+      "finalizing",
+    ]);
+  });
+
   it("RequestCaptureIntent serialises to camelCase", () => {
     const intent: RequestCaptureIntent = { intent: "region" };
     expect(JSON.parse(JSON.stringify(intent))).toEqual({ intent: "region" });
