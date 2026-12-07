@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('desktop', 'receiver', 'save', 'cancel', 'clipboard', 'drag', 'hotkey')]
+    [ValidateSet('desktop', 'receiver', 'save', 'cancel', 'clipboard', 'files', 'drag', 'hotkey', 'owner')]
     [string]$Mode,
     [string]$OutputPath,
     [int]$AppId,
@@ -14,6 +14,7 @@ using System.Runtime.InteropServices;
 public static class FixtureDisplay {
     [DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);
     [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int command);
 }
 '@
 # Prevent unattended acceptance from sampling a powered-down display.
@@ -31,6 +32,35 @@ if ($Mode -eq 'clipboard') {
     finally { $bitmap.Dispose() }
     exit
 }
+if ($Mode -eq 'files') {
+    # Record the clipboard's file-drop list (CF_HDROP) as JSON.
+    if (![System.Windows.Forms.Clipboard]::ContainsFileDropList()) { throw 'Clipboard has no file list' }
+    $paths = @([System.Windows.Forms.Clipboard]::GetFileDropList())
+    [System.IO.File]::WriteAllText($OutputPath, (ConvertTo-Json -InputObject $paths -Compress))
+    exit
+}
+if ($Mode -eq 'owner') {
+    # Print the process that owns the top-level window under a physical point.
+    Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class NativeHit {
+    [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
+    [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPhysicalPoint(POINT point);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+}
+'@
+    [NativeHit]::SetProcessDpiAwarenessContext([IntPtr]::new(-4)) | Out-Null
+    $point = New-Object NativeHit+POINT
+    $point.X = $X; $point.Y = $Y
+    $root = [NativeHit]::GetAncestor([NativeHit]::WindowFromPhysicalPoint($point), 2)
+    $owner = [uint32]0
+    [NativeHit]::GetWindowThreadProcessId($root, [ref]$owner) | Out-Null
+    Write-Output $owner
+    exit
+}
 if ($Mode -eq 'drag') {
     Add-Type @'
 using System;
@@ -38,8 +68,12 @@ using System.Runtime.InteropServices;
 public static class NativeMouse {
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
+    [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
 }
 '@
+    # The harness passes physical pixels. Without per-monitor awareness a
+    # scaled display treats these as logical and the press misses its target.
+    [NativeMouse]::SetProcessDpiAwarenessContext([IntPtr]::new(-4)) | Out-Null
     [NativeMouse]::SetCursorPos($X, $Y) | Out-Null
     Start-Sleep -Milliseconds 150
     [NativeMouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
@@ -135,6 +169,9 @@ if ($Mode -eq 'desktop') {
 } else {
     $form.Bounds = New-Object System.Drawing.Rectangle(80, 80, 520, 360)
     $form.BackColor = [System.Drawing.Color]::FromArgb(30, 55, 90)
+    # A newly started background process cannot take the foreground, so
+    # without TopMost the user's active window receives the test drop.
+    $form.TopMost = $true
     $form.AllowDrop = $true
     $form.Add_DragEnter({
         param($sender, $eventArgs)
@@ -150,6 +187,11 @@ if ($Mode -eq 'desktop') {
 }
 $form.Add_Shown({
     if ($Mode -ne 'desktop') {
+        # The harness launches helpers hidden, and Windows applies that
+        # SW_HIDE to this process's first ShowWindow call, leaving the form
+        # invisible. A second, explicit show is honoured.
+        [FixtureDisplay]::ShowWindow($form.Handle, 5) | Out-Null
+        $form.Activate()
         [System.IO.File]::WriteAllText("$OutputPath.ready", 'ready')
         return
     }

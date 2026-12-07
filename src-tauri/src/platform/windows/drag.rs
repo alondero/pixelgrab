@@ -304,8 +304,11 @@ struct OleState {
     started_at_ms: i64,
     /// Formats pulled by the drop target during the drag.
     requested_formats: Mutex<Vec<DragFormat>>,
-    /// Cached PNG bytes for the registered PNG format request.
+    /// Cached PNG bytes for the registered PNG format request. Empty when
+    /// the request does not offer image formats (a recording).
     registered_png_bytes: Vec<u8>,
+    /// Formats this drag advertises and serves; see `DragRequest::offered_formats`.
+    offered: &'static [DragFormat],
 }
 
 impl OleState {
@@ -319,12 +322,18 @@ impl OleState {
             ));
         }
         let started_at_ms = now_ms();
-        let registered_png_bytes = std::fs::read(&png_path).map_err(|e| {
-            PlatformError::new(
-                PlatformErrorKind::Io,
-                format!("windows drag: failed to read PNG into memory: {e}"),
-            )
-        })?;
+        let offered = request.offered_formats();
+        // Only image drags carry PNG bytes; a recording is offered as a file.
+        let registered_png_bytes = if offered.contains(&DragFormat::RegisteredPng) {
+            std::fs::read(&png_path).map_err(|_| {
+                PlatformError::new(
+                    PlatformErrorKind::Io,
+                    "windows drag: failed to read PNG into memory",
+                )
+            })?
+        } else {
+            Vec::new()
+        };
         Ok(Self {
             png_path,
             bgra_pixels: request.bgra_pixels.clone(),
@@ -335,7 +344,13 @@ impl OleState {
             started_at_ms,
             requested_formats: Mutex::new(Vec::new()),
             registered_png_bytes,
+            offered,
         })
+    }
+
+    /// Whether this drag serves `format`.
+    fn offers(&self, format: DragFormat) -> bool {
+        self.offered.contains(&format)
     }
 
     /// Map a FORMATETC to a `DragFormat` if it is one of the four we
@@ -590,8 +605,8 @@ unsafe extern "system" fn data_object_get_data(
     let fmt = unsafe { &*pformat };
     let obj = unsafe { &*this.cast::<PixelGrabDataObject>() };
     let target = match supported_format(fmt) {
-        Some(target) => target,
-        None => return DV_E_FORMATETC,
+        Some(target) if obj.state.offers(target) => target,
+        _ => return DV_E_FORMATETC,
     };
     let bytes = obj.state.encode(target);
     {
@@ -617,8 +632,8 @@ unsafe extern "system" fn data_object_query_get_data(
         return E_INVALIDARG;
     }
     let fmt = unsafe { &*pformat };
-    let _ = unsafe { &*this.cast::<PixelGrabDataObject>() };
-    if supported_format(fmt).is_some() {
+    let obj = unsafe { &*this.cast::<PixelGrabDataObject>() };
+    if supported_format(fmt).is_some_and(|target| obj.state.offers(target)) {
         S_OK
     } else {
         DV_E_FORMATETC
@@ -652,7 +667,7 @@ unsafe extern "system" fn data_object_set_data(
 }
 
 unsafe extern "system" fn data_object_enum_format_etc(
-    _this: *mut c_void,
+    this: *mut c_void,
     dwdirection: DWORD,
     ppenumformatetc: *mut *mut c_void,
 ) -> HRESULT {
@@ -663,7 +678,8 @@ unsafe extern "system" fn data_object_enum_format_etc(
     if ppenumformatetc.is_null() {
         return E_INVALIDARG;
     }
-    let enumerator = Box::new(FormatEnumerator::new());
+    let obj = unsafe { &*this.cast::<PixelGrabDataObject>() };
+    let enumerator = Box::new(FormatEnumerator::new(formats_for(obj.state.offered)));
     let raw = Box::into_raw(enumerator) as *mut c_void;
     unsafe {
         *ppenumformatetc = raw;
@@ -805,6 +821,8 @@ struct FormatEnumerator {
     vtable: *const IEnumFORMATETCVtbl,
     ref_count: AtomicU32,
     pos: usize,
+    /// The `FORMATETC` values this drag advertises, in offer order.
+    formats: Vec<FORMATETC>,
 }
 
 static FORMAT_ENUM_VTABLE: IEnumFORMATETCVtbl = IEnumFORMATETCVtbl {
@@ -820,17 +838,18 @@ static FORMAT_ENUM_VTABLE: IEnumFORMATETCVtbl = IEnumFORMATETCVtbl {
 };
 
 impl FormatEnumerator {
-    fn new() -> Self {
+    fn new(formats: Vec<FORMATETC>) -> Self {
         Self {
             vtable: &FORMAT_ENUM_VTABLE,
             ref_count: AtomicU32::new(1),
             pos: 0,
+            formats,
         }
     }
 }
 
 unsafe impl Send for FormatEnumerator {}
-// SAFETY: The enumerator exposes four static `FORMATETC` values and
+// SAFETY: The enumerator exposes an owned list of `FORMATETC` values and
 // advances a `usize` cursor (single-threaded by contract). It is
 // borrowed by the COM runtime for the duration of the
 // `EnumFormatEtc` call only.
@@ -928,6 +947,14 @@ fn offered_formats() -> [FORMATETC; 6] {
     [hdrop, standard_png, mime_png, dib, unicode, preferred]
 }
 
+/// The `FORMATETC` values for the formats a drag offers, in offer order.
+fn formats_for(offered: &[DragFormat]) -> Vec<FORMATETC> {
+    offered_formats()
+        .into_iter()
+        .filter(|format| OleState::classify(format).is_some_and(|kind| offered.contains(&kind)))
+        .collect()
+}
+
 /// Resolve a target request against the formats this data object can
 /// actually render. Targets may OR several TYMED values together; a request
 /// is compatible when it includes the HGLOBAL transport we return. Accepts
@@ -952,8 +979,8 @@ unsafe extern "system" fn format_enum_next(
     if rgelt.is_null() || (celt != 1 && pceltfetched.is_null()) {
         return E_INVALIDARG;
     }
-    let formats = offered_formats();
     let obj = unsafe { &mut *this.cast::<FormatEnumerator>() };
+    let formats = obj.formats.clone();
     let mut pos = obj.pos;
     let mut written = 0u32;
     while written < celt && pos < formats.len() {
@@ -978,7 +1005,7 @@ unsafe extern "system" fn format_enum_next(
 
 unsafe extern "system" fn format_enum_skip(this: *mut c_void, celt: DWORD) -> HRESULT {
     let obj = unsafe { &mut *this.cast::<FormatEnumerator>() };
-    let remaining = offered_formats().len().saturating_sub(obj.pos);
+    let remaining = obj.formats.len().saturating_sub(obj.pos);
     let skipped = remaining.min(celt as usize);
     obj.pos += skipped;
     if skipped == celt as usize {
@@ -1006,6 +1033,7 @@ unsafe extern "system" fn format_enum_clone(
         vtable: &FORMAT_ENUM_VTABLE,
         ref_count: AtomicU32::new(1),
         pos: obj.pos,
+        formats: obj.formats.clone(),
     });
     // SAFETY: `ppenum` was validated non-null above and receives ownership
     // of a heap allocation whose lifetime is managed by the COM Release vtable.
@@ -1192,6 +1220,7 @@ mod tests {
             bgra_pixels: vec![0u8; 4 * 4 * 4],
             width: 4,
             height: 4,
+            media_kind: pixelgrab_contracts::MediaKind::Image,
         }
     }
 
@@ -1202,6 +1231,76 @@ mod tests {
         let format = unsafe { RegisterClipboardFormatW(wide.as_ptr()) };
         assert_ne!(format, 0, "test clipboard format registration failed");
         format as u16
+    }
+
+    const VIDEO_ONLY: &[DragFormat] = &[
+        DragFormat::Hdrop,
+        DragFormat::UnicodeText,
+        DragFormat::PreferredDropEffect,
+    ];
+    const IMAGE_ALL: &[DragFormat] = &[
+        DragFormat::Hdrop,
+        DragFormat::RegisteredPng,
+        DragFormat::DibV5,
+        DragFormat::UnicodeText,
+        DragFormat::PreferredDropEffect,
+    ];
+
+    fn video_request(path: &std::path::Path) -> DragRequest {
+        DragRequest {
+            capture_id: "capture-1".into(),
+            shelf_id: Some("shelf-1".to_string()),
+            png_path: path.to_string_lossy().into_owned(),
+            bgra_pixels: Vec::new(),
+            width: 0,
+            height: 0,
+            media_kind: pixelgrab_contracts::MediaKind::Video,
+        }
+    }
+
+    #[test]
+    fn video_drag_enumerates_only_file_formats() {
+        let kinds: Vec<_> = formats_for(VIDEO_ONLY)
+            .iter()
+            .filter_map(OleState::classify)
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                DragFormat::Hdrop,
+                DragFormat::UnicodeText,
+                DragFormat::PreferredDropEffect
+            ]
+        );
+    }
+
+    #[test]
+    fn video_data_object_serves_the_mp4_file_and_refuses_image_formats() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let mp4 = temp.path().join("capture.mp4");
+        std::fs::write(&mp4, b"mp4 bytes").expect("write mp4");
+        let state = OleState::new(&video_request(&mp4)).expect("ole state");
+        assert!(state.offers(DragFormat::Hdrop));
+        assert!(!state.offers(DragFormat::DibV5));
+        assert!(!state.offers(DragFormat::RegisteredPng));
+        assert!(
+            state.registered_png_bytes.is_empty(),
+            "the MP4 is never loaded into memory"
+        );
+        let hdrop = state.encode(DragFormat::Hdrop);
+        let listed: Vec<u16> = hdrop[20..]
+            .chunks_exact(2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]]))
+            .take_while(|&c| c != 0)
+            .collect();
+        assert!(String::from_utf16(&listed)
+            .unwrap()
+            .ends_with("capture.mp4"));
+    }
+
+    #[test]
+    fn image_drag_still_enumerates_every_format() {
+        assert_eq!(formats_for(IMAGE_ALL).len(), offered_formats().len());
     }
 
     #[test]
@@ -1465,6 +1564,7 @@ mod tests {
             bgra_pixels: vec![0u8; 4 * 4 * 4],
             width: 4,
             height: 4,
+            media_kind: pixelgrab_contracts::MediaKind::Image,
         };
         let state = OleState::new(&request).expect("ole state");
         let bytes = state.encode(target);
@@ -1510,7 +1610,8 @@ mod tests {
 
     #[test]
     fn format_enumerator_advances_between_next_calls() {
-        let this = Box::into_raw(Box::new(FormatEnumerator::new())).cast::<c_void>();
+        let this = Box::into_raw(Box::new(FormatEnumerator::new(offered_formats().to_vec())))
+            .cast::<c_void>();
         let mut first = offered_formats()[0];
         let mut second = offered_formats()[0];
         let mut fetched = 0;
@@ -1534,7 +1635,8 @@ mod tests {
 
     #[test]
     fn format_enumerator_skip_and_clone_preserve_position() {
-        let this = Box::into_raw(Box::new(FormatEnumerator::new())).cast::<c_void>();
+        let this = Box::into_raw(Box::new(FormatEnumerator::new(offered_formats().to_vec())))
+            .cast::<c_void>();
         // SAFETY: `this` points to the heap-allocated enumerator owned by the test.
         assert_eq!(unsafe { format_enum_skip(this, 2) }, S_OK);
         let mut clone_ptr = std::ptr::null_mut();

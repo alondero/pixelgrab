@@ -29,6 +29,9 @@
 
   function onPointerDown(event: PointerEvent) {
     if (event.button !== 0) return;
+    // Pointer capture retargets the click, so a press on the close button
+    // or a menu item must not start a window drag.
+    if (event.target instanceof Element && event.target.closest("button, [role='menu']")) return;
     event.preventDefault();
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
     dragState = { pointer_id: event.pointerId, last_x: event.clientX, last_y: event.clientY };

@@ -18,6 +18,8 @@ use uuid::Uuid;
 use crate::cache::{Cache, CacheVideoCommitRequest};
 use crate::platform::{PixelGrabPlatform, RecordingSession};
 
+pub mod hud;
+
 #[derive(Debug)]
 struct ActiveRecording {
     recording_id: String,
@@ -64,16 +66,7 @@ impl RecordingOrchestrator {
             ));
         }
         let layout = self.platform.monitor_layout()?;
-        let monitor = layout
-            .monitors
-            .iter()
-            .find(|monitor| monitor.id == monitor_id)
-            .ok_or_else(|| {
-                PlatformError::new(
-                    PlatformErrorKind::MonitorQueryFailed,
-                    format!("monitor id not found: {monitor_id}"),
-                )
-            })?;
+        let monitor = resolve_monitor(&layout, monitor_id, &candidate)?;
         let region = normalize_video_region(candidate, monitor).ok_or_else(|| {
             PlatformError::new(
                 PlatformErrorKind::InvalidPayload,
@@ -88,6 +81,7 @@ impl RecordingOrchestrator {
         let output_path = staging_dir.join("capture.mp4");
         let request = RecordingRequest {
             monitor_id: monitor_id.to_string(),
+            monitor_bounds: monitor.bounds,
             region,
             frame_rate: VIDEO_FRAME_RATE,
             capture_cursor: true,
@@ -107,6 +101,7 @@ impl RecordingOrchestrator {
             state: RecordingState::Recording,
             region,
             monitor_id: monitor_id.to_string(),
+            duration_ms: 0,
         })
     }
 
@@ -193,6 +188,44 @@ impl RecordingOrchestrator {
     }
 }
 
+/// Resolve the monitor that owns a recording region.
+///
+/// The caller names the monitor it selected the region on. When that id
+/// is unknown to the layout — a stale id from a hot-plugged display, or a
+/// frontend that could not read the layout — the monitor with the largest
+/// overlap wins. The region itself is authoritative about which display
+/// the user pointed at, so a stale id must not fail the recording.
+fn resolve_monitor<'a>(
+    layout: &'a pixelgrab_contracts::monitor::MonitorLayout,
+    monitor_id: &str,
+    candidate: &PhysicalBounds,
+) -> PlatformResult<&'a pixelgrab_contracts::monitor::MonitorDescriptor> {
+    if let Some(monitor) = layout.monitors.iter().find(|m| m.id == monitor_id) {
+        return Ok(monitor);
+    }
+    layout
+        .monitors
+        .iter()
+        .filter(|monitor| overlap_area(&monitor.bounds, candidate) > 0)
+        .max_by_key(|monitor| overlap_area(&monitor.bounds, candidate))
+        .ok_or_else(|| {
+            PlatformError::new(
+                PlatformErrorKind::MonitorQueryFailed,
+                format!("monitor id not found: {monitor_id}"),
+            )
+        })
+}
+
+/// Overlapping pixel area of two physical rectangles.
+fn overlap_area(a: &PhysicalBounds, b: &PhysicalBounds) -> i64 {
+    let overlap = a.intersect(b);
+    if overlap.is_empty() {
+        0
+    } else {
+        overlap.size.width as i64 * overlap.size.height as i64
+    }
+}
+
 fn status_for(active: &ActiveRecording) -> RecordingStatus {
     RecordingStatus {
         recording_id: active.recording_id.clone(),
@@ -203,6 +236,11 @@ fn status_for(active: &ActiveRecording) -> RecordingStatus {
             .unwrap_or(RecordingState::Stopped),
         region: active.region,
         monitor_id: active.monitor_id.clone(),
+        duration_ms: active
+            .session
+            .as_ref()
+            .map(|session| session.duration_ms())
+            .unwrap_or(0),
     }
 }
 

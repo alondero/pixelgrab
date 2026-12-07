@@ -16,6 +16,7 @@
 //! positioning math lives in `pixelgrab_contracts::ShelfPosition` so
 //! the integration tests can exercise it without Tauri.
 
+pub mod delivery;
 pub mod queue;
 
 use pixelgrab_contracts::{ShelfId, ShelfPosition};

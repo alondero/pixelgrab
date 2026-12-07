@@ -156,24 +156,70 @@ pub(crate) fn snapshot_with_resolved_position(
 /// Start recording a normalized single-monitor region. The overlay supplies
 /// the candidate physical bounds; the backend owns even-dimension snapping,
 /// staging, single-active enforcement, and platform capture startup.
+///
+/// The overlay is hidden and the still-capture session is released before
+/// the native recorder starts, so the selection surface never appears
+/// inside the recording it produces.
+///
+/// The command is `async` because it builds the recording HUD window:
+/// building a webview inside a synchronous command deadlocks WebView2 on
+/// Windows. The async macro needs a `Result` return when inputs borrow,
+/// so the response is always the `Ok` variant.
 #[tauri::command]
-pub fn start_region_recording(
+pub async fn start_region_recording(
     app: AppState<'_>,
+    handle: AppHandle,
     payload: StartRecordingRequest,
-) -> IpcResponse<RecordingStatus> {
-    IpcResponse::from_result(app.recording().start(payload.region, &payload.monitor_id))
+) -> Result<IpcResponse<RecordingStatus>, PlatformError> {
+    // Hide the overlay before the native capture starts. The recorder
+    // captures the monitor the user selected on, so the selection
+    // surface must be gone before the first frame is captured.
+    let _ = crate::overlay::hide(&handle);
+    let _ = app.session().cancel_session();
+    let status = match app.recording().start(payload.region, &payload.monitor_id) {
+        Ok(status) => status,
+        Err(err) => return Ok(IpcResponse::from_result(Err(err))),
+    };
+    if let Ok(layout) = app.platform().monitor_layout() {
+        if let Err(err) = crate::recording::hud::show(&handle, &status, &layout) {
+            log::warn!("recording hud unavailable: {err}");
+        }
+    }
+    let _ = handle.emit("pixelgrab://recording-started", &status);
+    Ok(IpcResponse::Ok { data: status })
+}
+
+/// Current monitor layout. The overlay needs the monitor ids to start a
+/// recording against the display the user selected on.
+#[tauri::command]
+pub fn get_monitor_layout(app: AppState<'_>) -> IpcResponse<MonitorLayout> {
+    IpcResponse::from_result(app.platform().monitor_layout())
 }
 
 /// Pause the active recording.
 #[tauri::command]
-pub fn pause_region_recording(app: AppState<'_>) -> IpcResponse<RecordingStatus> {
-    IpcResponse::from_result(app.recording().pause())
+pub fn pause_region_recording(
+    app: AppState<'_>,
+    handle: AppHandle,
+) -> IpcResponse<RecordingStatus> {
+    let result = app.recording().pause();
+    if let Ok(status) = &result {
+        let _ = handle.emit("pixelgrab://recording-state", status);
+    }
+    IpcResponse::from_result(result)
 }
 
 /// Resume the active recording.
 #[tauri::command]
-pub fn resume_region_recording(app: AppState<'_>) -> IpcResponse<RecordingStatus> {
-    IpcResponse::from_result(app.recording().resume())
+pub fn resume_region_recording(
+    app: AppState<'_>,
+    handle: AppHandle,
+) -> IpcResponse<RecordingStatus> {
+    let result = app.recording().resume();
+    if let Ok(status) = &result {
+        let _ = handle.emit("pixelgrab://recording-state", status);
+    }
+    IpcResponse::from_result(result)
 }
 
 /// Return the active recording snapshot, or `None` when idle.
@@ -186,8 +232,11 @@ pub fn get_region_recording_status(app: AppState<'_>) -> IpcResponse<Option<Reco
 
 /// Cancel the active recording and discard partial staged media.
 #[tauri::command]
-pub fn cancel_region_recording(app: AppState<'_>) -> IpcResponse<()> {
-    IpcResponse::from_result(app.recording().cancel())
+pub fn cancel_region_recording(app: AppState<'_>, handle: AppHandle) -> IpcResponse<()> {
+    let result = app.recording().cancel();
+    crate::recording::hud::hide(&handle);
+    let _ = handle.emit("pixelgrab://recording-cancelled", ());
+    IpcResponse::from_result(result)
 }
 
 /// Stop the active recording, finalize the MP4, publish a video shelf card,
@@ -198,6 +247,12 @@ pub fn stop_region_recording(
     handle: AppHandle,
 ) -> IpcResponse<pixelgrab_contracts::CacheEntry> {
     let result = app.recording().stop();
+    // A failed stop leaves the HUD open: it is the only visible surface
+    // during a recording, so it shows the failure until the user closes it.
+    if result.is_ok() {
+        crate::recording::hud::hide(&handle);
+    }
+    let _ = handle.emit("pixelgrab://recording-stopped", ());
     if let Ok(entry) = &result {
         app.shelf_queue().add(entry.clone(), now_ms());
         let snapshot = snapshot_with_position(&app);
@@ -251,6 +306,16 @@ pub fn capture_native<R: Runtime>(
         return Err(PlatformError::new(
             PlatformErrorKind::InvalidSessionState,
             "Finish the current screenshot before taking another.",
+        ));
+    }
+    if payload.mode == pixelgrab_contracts::ipc::CaptureMode::Video
+        && payload.intent == pixelgrab_contracts::ipc::CaptureIntent::FullScreen
+    {
+        // A recording is always a region: the overlay collects the
+        // bounds and the backend normalizes them against one monitor.
+        return Err(PlatformError::new(
+            PlatformErrorKind::InvalidPayload,
+            "a recording needs a region; full-screen capture produces a still image",
         ));
     }
     let request = match resolve_capture_request(app, payload.intent) {
@@ -383,7 +448,7 @@ pub fn capture_native<R: Runtime>(
         return Err(err);
     }
     let response = CaptureResponse {
-        capture: pixelgrab_contracts::ipc::CaptureResolutionDto::from(capture),
+        capture: pixelgrab_contracts::ipc::CaptureResolutionDto::with_mode(capture, payload.mode),
         diagnostics: app.session().last_diagnostics(),
     };
     // The overlay webview is preallocated and mounted before a capture is
@@ -1011,27 +1076,59 @@ pub fn copy_shelf_card(
     app: AppState<'_>,
     payload: CopyShelfCardRequest,
 ) -> IpcResponse<CopyShelfCardResponse> {
-    let png_path = match app.shelf_queue().png_path(&payload.shelf_id) {
-        Some(p) => p,
-        None => {
-            return IpcResponse::from_result(Err(PlatformError::new(
-                PlatformErrorKind::InvalidPayload,
-                format!("unknown shelf id: {}", payload.shelf_id),
-            )));
-        }
-    };
-    let bytes = match app
-        .platform()
-        .publish_png_clipboard(std::path::Path::new(&png_path))
-    {
-        Ok(()) => std::fs::metadata(&png_path).map(|m| m.len()).unwrap_or(0),
-        Err(err) => return IpcResponse::from_result(Err(err)),
-    };
-    IpcResponse::from_result(Ok(CopyShelfCardResponse { png_bytes: bytes }))
+    IpcResponse::from_result(copy_shelf_card_native(&app, &payload))
 }
 
-/// Save a shelf card's PNG to a user-chosen location via the native
-/// Save As dialog. Returns `path = None` when the user cancels. The
+/// Resolve the file a shelf card delivers: its PNG, or a recording's MP4.
+/// Unknown cards fail with a categorical message.
+fn shelf_delivery_file(
+    app: &PixelGrabApp,
+    shelf_id: &str,
+) -> PlatformResult<pixelgrab_contracts::DeliveryFile> {
+    app.cache()
+        .entry(shelf_id)
+        .ok_or_else(|| PlatformError::new(PlatformErrorKind::InvalidPayload, "unknown_shelf_card"))?
+        .delivery_file()
+}
+
+/// Copy a shelf card to the clipboard without a Tauri runtime. A still
+/// capture is published as an image; a recording is published as its MP4
+/// file so Explorer and file-aware applications paste the video.
+pub fn copy_shelf_card_native(
+    app: &PixelGrabApp,
+    payload: &CopyShelfCardRequest,
+) -> PlatformResult<CopyShelfCardResponse> {
+    let file = shelf_delivery_file(app, &payload.shelf_id)?;
+    let path = std::path::Path::new(&file.path);
+    match file.media_kind {
+        pixelgrab_contracts::MediaKind::Image => app.platform().publish_png_clipboard(path)?,
+        pixelgrab_contracts::MediaKind::Video => app.platform().publish_file_clipboard(path)?,
+    }
+    let bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    Ok(CopyShelfCardResponse { png_bytes: bytes })
+}
+
+/// Open a shelf card's delivered file in the default application, such as
+/// a recording in the default video player.
+#[tauri::command]
+pub fn open_shelf_media(
+    app: AppState<'_>,
+    payload: pixelgrab_contracts::OpenShelfMediaRequest,
+) -> IpcResponse<()> {
+    IpcResponse::from_result(open_shelf_media_native(&app, &payload))
+}
+
+/// Open a shelf card's media without a Tauri runtime.
+pub fn open_shelf_media_native(
+    app: &PixelGrabApp,
+    payload: &pixelgrab_contracts::OpenShelfMediaRequest,
+) -> PlatformResult<()> {
+    let file = shelf_delivery_file(app, &payload.shelf_id)?;
+    app.platform().open_file(std::path::Path::new(&file.path))
+}
+
+/// Save a shelf card's file (a PNG, or a recording's MP4) to a user-chosen
+/// location via the native Save As dialog, filtered to that file type. Returns `path = None` when the user cancels. The
 /// blocking dialog call is dispatched onto a worker thread so the
 /// async command future is `'static`-friendly. Tauri's async command
 /// macro requires a `Result` return when the inputs contain
@@ -1045,40 +1142,23 @@ pub async fn save_shelf_card_as(
     window: tauri::WebviewWindow,
 ) -> Result<IpcResponse<SaveShelfCardAsResponse>, PlatformError> {
     use tauri_plugin_dialog::DialogExt;
-    let png_path = match app.shelf_queue().png_path(&payload.shelf_id) {
-        Some(p) => p,
-        None => {
-            return Ok(IpcResponse::from_result(Err(PlatformError::new(
-                PlatformErrorKind::InvalidPayload,
-                format!("unknown shelf id: {}", payload.shelf_id),
-            ))));
-        }
+    let file = match shelf_delivery_file(&app, &payload.shelf_id) {
+        Ok(file) => file,
+        Err(err) => return Ok(IpcResponse::from_result(Err(err))),
     };
-    let bytes = match std::fs::read(&png_path) {
-        Ok(b) => b,
-        Err(_err) => {
-            // Privacy: do not interpolate the io::Error into the
-            // user-facing message — on Windows its Display impl can
-            // include the absolute path that failed. Use a stable
-            // categorical kind instead; the cache holds the only
-            // copy of the path.
-            return Ok(IpcResponse::from_result(Err(PlatformError::new(
-                PlatformErrorKind::Io,
-                "save_as_read_failed",
-            ))));
-        }
-    };
-    let suggested = std::path::Path::new(&png_path)
+    let source = std::path::PathBuf::from(&file.path);
+    let kind = file.media_kind;
+    let suggested = source
         .file_name()
         .and_then(|s| s.to_str())
-        .unwrap_or("capture.png")
-        .to_string();
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("capture.{}", kind.file_extension()));
     let chosen = tauri::async_runtime::spawn_blocking(move || {
         handle
             .dialog()
             .file()
             .set_parent(&window)
-            .add_filter("PNG image", &["png"])
+            .add_filter(kind.file_type_label(), &[kind.file_extension()])
             .set_file_name(&suggested)
             .blocking_save_file()
     })
@@ -1099,21 +1179,15 @@ pub async fn save_shelf_card_as(
             ))));
         }
     };
-    if let Err(_err) = std::fs::write(&target_path, &bytes) {
-        // Privacy: same as above — categorical kind, no path in the
-        // error string. The chosen path itself is returned in the
-        // Ok variant only, so the user can still see where the file
-        // landed when the write succeeds.
-        return Ok(IpcResponse::from_result(Err(PlatformError::new(
-            PlatformErrorKind::Io,
-            "save_as_write_failed",
-        ))));
-    }
-    let written = bytes.len() as u64;
-    Ok(IpcResponse::from_result(Ok(SaveShelfCardAsResponse {
-        path: Some(target_path.to_string_lossy().to_string()),
-        png_bytes: written,
-    })))
+    // Privacy: the helper reports categorical kinds only. The chosen path
+    // is returned in the Ok variant so the user can see where it landed.
+    let result = crate::shelf::delivery::save_delivery_file(&source, &target_path).map(|written| {
+        SaveShelfCardAsResponse {
+            path: Some(target_path.to_string_lossy().to_string()),
+            png_bytes: written,
+        }
+    });
+    Ok(IpcResponse::from_result(result))
 }
 
 /// Save the active capture (crop + annotations) to a user-chosen
@@ -1738,6 +1812,22 @@ fn build_drag_request(
     entry: &pixelgrab_contracts::CacheEntry,
 ) -> PlatformResult<pixelgrab_contracts::drag::DragRequest> {
     use pixelgrab_contracts::drag::DragRequest;
+    let file = entry.delivery_file()?;
+    if file.media_kind == pixelgrab_contracts::MediaKind::Video {
+        // A recording is offered as a file only, without loading the MP4 or
+        // decoding a bitmap, so targets receive the video itself.
+        let request = DragRequest {
+            capture_id: entry.capture_id.clone(),
+            shelf_id: Some(entry.shelf_id.clone()),
+            png_path: file.path,
+            bgra_pixels: Vec::new(),
+            width: 0,
+            height: 0,
+            media_kind: pixelgrab_contracts::MediaKind::Video,
+        };
+        request.validate()?;
+        return Ok(request);
+    }
     let png_bytes = std::fs::read(&entry.png_path).map_err(|_| {
         // Privacy (AGENTS.md §9): the io::Error Display can echo the
         // absolute path; keep only the categorical description.
@@ -1770,6 +1860,7 @@ fn build_drag_request(
         bgra_pixels: bgra,
         width,
         height,
+        media_kind: pixelgrab_contracts::MediaKind::Image,
     };
     request.validate()?;
     Ok(request)
@@ -1967,33 +2058,37 @@ fn monitor_id_for(capture: &pixelgrab_contracts::capture::CaptureResolution) -> 
 /// Issue #63: the request must reference a committed cache entry — a
 /// pin whose PNG is not backed by the cache would hold no lock and its
 /// pixels could be swept mid-session.
+///
+/// The command is `async` because it builds the pin window: building a
+/// webview inside a synchronous command deadlocks WebView2 on Windows
+/// (the pin page never leaves `about:blank` and the call never returns).
 #[tauri::command]
-pub fn open_pin(
+pub async fn open_pin(
     app: AppState<'_>,
     request: OpenPinRequest,
     handle: AppHandle,
-) -> IpcResponse<PinViewModel> {
+) -> Result<IpcResponse<PinViewModel>, PlatformError> {
     if app.cache().entry_by_capture(&request.capture_id).is_none() {
-        return IpcResponse::from_result(Err(PlatformError::new(
+        return Ok(IpcResponse::from_result(Err(PlatformError::new(
             PlatformErrorKind::InvalidPayload,
             "pin open: capture id does not match a committed shelf entry",
-        )));
+        ))));
     }
     let view = match app.pin_registry().open(request) {
         Ok(view) => view,
-        Err(err) => return IpcResponse::from_result(Err(err)),
+        Err(err) => return Ok(IpcResponse::from_result(Err(err))),
     };
     // Create the native window. On failure roll the registry entry
     // back so the `Pin` lock is released — an open without a window
     // would be an invisible, unclosable pin.
     if let Err(reason) = crate::pin::window::create_pin_window(&handle, &view) {
         let _ = app.pin_registry().close(&view.id);
-        return IpcResponse::from_result(Err(PlatformError::new(
+        return Ok(IpcResponse::from_result(Err(PlatformError::new(
             PlatformErrorKind::Internal,
             reason,
-        )));
+        ))));
     }
-    IpcResponse::from_result(Ok(view))
+    Ok(IpcResponse::from_result(Ok(view)))
 }
 
 /// Close a pin. Releases the cache lock and destroys the native

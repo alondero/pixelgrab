@@ -4,8 +4,11 @@
 //! synthetic platform remains the default for CI.
 
 pub mod capture;
+pub mod display_affinity;
 pub mod drag;
 pub mod platform;
+pub mod recording;
+pub mod shell;
 pub mod work_area;
 
 pub use platform::WindowsPlatform;

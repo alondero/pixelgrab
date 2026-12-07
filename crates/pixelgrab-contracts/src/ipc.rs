@@ -33,17 +33,30 @@ pub struct CaptureResolutionDto {
     pub capture_id: String,
     /// Timestamp.
     pub captured_at_ms: i64,
+    /// Which product this capture produces. The overlay reads it to
+    /// decide whether releasing a selection starts a recording or
+    /// commits a still. Defaults to a still image.
+    #[serde(default)]
+    pub mode: CaptureMode,
 }
 
-impl From<CaptureResolution> for CaptureResolutionDto {
-    fn from(c: CaptureResolution) -> Self {
+impl CaptureResolutionDto {
+    /// Build the wire shape of a capture for a specific product.
+    pub fn with_mode(c: CaptureResolution, mode: CaptureMode) -> Self {
         Self {
             format: format!("{:?}", c.format).to_lowercase(),
             bounds: c.bounds,
             asset_url: c.asset_url,
             capture_id: c.capture_id,
             captured_at_ms: c.captured_at_ms,
+            mode,
         }
+    }
+}
+
+impl From<CaptureResolution> for CaptureResolutionDto {
+    fn from(c: CaptureResolution) -> Self {
+        Self::with_mode(c, CaptureMode::Image)
     }
 }
 
@@ -118,12 +131,27 @@ pub enum CaptureIntent {
     FullScreen,
 }
 
+/// Which product a capture request produces.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptureMode {
+    /// A still PNG capture. The default for every existing entry point.
+    #[default]
+    Image,
+    /// A region video recording (issue #84).
+    Video,
+}
+
 /// Wire shape for `RequestCapture` IPC.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RequestCaptureIntent {
     /// Which capture to initiate.
     pub intent: CaptureIntent,
+    /// Which product the capture produces. Defaults to a still image so
+    /// older callers keep their behaviour.
+    #[serde(default)]
+    pub mode: CaptureMode,
 }
 
 /// Wire shape for `RequestCommit` IPC - the frontend confirms the commit
@@ -555,6 +583,9 @@ pub enum SecondaryLaunchIntent {
     /// Trigger a full-screen capture workflow in the resident
     /// instance.
     CaptureFullScreen,
+    /// Trigger a region video recording workflow in the resident
+    /// instance (issue #84).
+    RecordRegion,
     /// Show the shelf history in the resident instance.
     ShelfHistory,
     /// Open the settings panel in the resident instance.

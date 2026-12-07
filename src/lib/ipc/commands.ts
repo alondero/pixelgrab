@@ -12,12 +12,14 @@ import type {
   CommitRevisionIntent,
   CommitRevisionResult,
   CopyShelfCardRequest,
+  OpenShelfMediaRequest,
   CopyShelfCardResponse,
   DismissCacheEntryRequest,
   DismissCacheEntryResponse,
   HotkeyBindingsDto,
   HotkeyRegistryStatusDto,
   HoverShelfCardRequest,
+  MonitorLayout,
   IpcResponse,
   OpenRevisionIntent,
   OpenRevisionResult,
@@ -71,6 +73,12 @@ export async function stopRegionRecording(): Promise<IpcResponse<CacheEntryDto>>
   return invoke<IpcResponse<CacheEntryDto>>("stop_region_recording");
 }
 
+/// Current monitor layout. The overlay needs the monitor ids to start a
+/// recording against the display the user selected on.
+export async function getMonitorLayout(): Promise<IpcResponse<MonitorLayout>> {
+  return invoke<IpcResponse<MonitorLayout>>("get_monitor_layout");
+}
+
 export async function requestCapture(
   intent: RequestCaptureIntent,
 ): Promise<IpcResponse<CaptureResponse>> {
@@ -121,6 +129,11 @@ export async function copyShelfCard(
   payload: CopyShelfCardRequest,
 ): Promise<IpcResponse<CopyShelfCardResponse>> {
   return invoke<IpcResponse<CopyShelfCardResponse>>("copy_shelf_card", { payload });
+}
+
+/// Open a shelf card's media (a recording's MP4) in the default application.
+export async function openShelfMedia(payload: OpenShelfMediaRequest): Promise<IpcResponse<null>> {
+  return invoke<IpcResponse<null>>("open_shelf_media", { payload });
 }
 
 export async function saveShelfCardAs(

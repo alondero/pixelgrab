@@ -118,6 +118,12 @@ impl RecordingSession for SyntheticRecordingSession {
     fn state(&self) -> RecordingState {
         *self.state.lock()
     }
+
+    /// The synthetic session encodes a fixed one-second fixture, so the
+    /// published duration is deterministic for every consumer.
+    fn duration_ms(&self) -> u64 {
+        1_000
+    }
 }
 
 impl Drop for SyntheticRecordingSession {

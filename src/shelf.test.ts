@@ -29,11 +29,14 @@ const mockShowMainWindow = vi.fn();
 const mockEmit = vi.fn();
 const mockPinStoreOpenPin = vi.fn();
 const mockDismissCacheEntry = vi.fn();
+const mockOpenShelfMedia = vi.fn();
+const mockCopyShelfCard = vi.fn();
 
 vi.mock("$lib/ipc/commands", () => ({
   getShelfQueueSnapshot: mockGetShelfQueueSnapshot,
   getShelfPreferences: mockGetShelfPreferences,
-  copyShelfCard: vi.fn(),
+  copyShelfCard: mockCopyShelfCard,
+  openShelfMedia: mockOpenShelfMedia,
   saveShelfCardAs: vi.fn(),
   dismissCacheEntry: mockDismissCacheEntry,
   hoverShelfCard: vi.fn().mockResolvedValue({ status: "ok", data: {} }),
@@ -185,6 +188,63 @@ describe("shelf window bootstrap", () => {
     expect(mockOpenRevision).toHaveBeenCalledWith({ shelfId: "shelf-restored" });
     expect(mockEmit).not.toHaveBeenCalled();
     expect(mockShowMainWindow).not.toHaveBeenCalled();
+  });
+
+  it("opens a video card in the default player through openShelfMedia", async () => {
+    mockGetShelfQueueSnapshot.mockResolvedValue({
+      status: "ok",
+      data: {
+        cards: [
+          {
+            ...makeCard("shelf-video"),
+            mediaKind: "video",
+            mediaPath: "/c/v.mp4",
+            durationMs: 2000,
+          },
+        ],
+        overflow: [],
+        snapshotAtMs: 0,
+      },
+    });
+    mockOpenShelfMedia.mockReset().mockResolvedValue({ status: "ok", data: null });
+    mockOpenRevision.mockReset();
+    await import("./shelf.svelte");
+    await Promise.resolve();
+    await Promise.resolve();
+
+    document.querySelector<HTMLButtonElement>('[data-testid="shelf-open"]')!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(mockOpenShelfMedia).toHaveBeenCalledWith({ shelfId: "shelf-video" });
+    expect(mockOpenRevision).not.toHaveBeenCalled();
+  });
+
+  it("confirms a copied video as a file", async () => {
+    mockGetShelfQueueSnapshot.mockResolvedValue({
+      status: "ok",
+      data: {
+        cards: [
+          {
+            ...makeCard("shelf-video"),
+            mediaKind: "video",
+            mediaPath: "/c/v.mp4",
+            durationMs: 2000,
+          },
+        ],
+        overflow: [],
+        snapshotAtMs: 0,
+      },
+    });
+    mockCopyShelfCard.mockReset().mockResolvedValue({ status: "ok", data: { pngBytes: 10 } });
+    await import("./shelf.svelte");
+    await Promise.resolve();
+    await Promise.resolve();
+
+    document.querySelector<HTMLButtonElement>('[data-testid="shelf-copy"]')!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(mockCopyShelfCard).toHaveBeenCalledWith({ shelfId: "shelf-video" });
+    expect(document.body.textContent).toContain("Video copied as a file");
   });
 
   it("wires the drag gesture to startShelfDrag with the card's shelf id", async () => {

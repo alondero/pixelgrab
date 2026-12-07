@@ -38,17 +38,25 @@ pub const SINGLE_INSTANCE_EVENT: &str = "pixelgrab://secondary-launch";
 /// reveal the companion; settings/default focus it and notify its UI.
 pub fn forward_to_existing_instance<R: Runtime>(app: &AppHandle<R>, intent: SecondaryLaunchIntent) {
     let capture_intent = match intent {
-        SecondaryLaunchIntent::CaptureRegion => Some(pixelgrab_contracts::CaptureIntent::Region),
-        SecondaryLaunchIntent::CaptureFullScreen => {
-            Some(pixelgrab_contracts::CaptureIntent::FullScreen)
-        }
+        SecondaryLaunchIntent::CaptureRegion => Some((
+            pixelgrab_contracts::CaptureIntent::Region,
+            pixelgrab_contracts::ipc::CaptureMode::Image,
+        )),
+        SecondaryLaunchIntent::RecordRegion => Some((
+            pixelgrab_contracts::CaptureIntent::Region,
+            pixelgrab_contracts::ipc::CaptureMode::Video,
+        )),
+        SecondaryLaunchIntent::CaptureFullScreen => Some((
+            pixelgrab_contracts::CaptureIntent::FullScreen,
+            pixelgrab_contracts::ipc::CaptureMode::Image,
+        )),
         _ => None,
     };
-    if let Some(intent) = capture_intent {
+    if let Some((intent, mode)) = capture_intent {
         if let Some(state) = app.try_state::<crate::PixelGrabApp>() {
             if crate::ipc::capture_native(
                 &state,
-                pixelgrab_contracts::RequestCaptureIntent { intent },
+                pixelgrab_contracts::RequestCaptureIntent { intent, mode },
                 app,
             )
             .is_err()
@@ -79,6 +87,7 @@ pub fn forward_to_existing_instance<R: Runtime>(app: &AppHandle<R>, intent: Seco
         if !matches!(
             &intent,
             SecondaryLaunchIntent::CaptureRegion
+                | SecondaryLaunchIntent::RecordRegion
                 | SecondaryLaunchIntent::CaptureFullScreen
                 | SecondaryLaunchIntent::ShelfHistory
         ) {
@@ -115,6 +124,7 @@ fn classify_flag(token: &str) -> Option<SecondaryLaunchIntent> {
         "capture-full-screen" | "capture_full_screen" | "full-screen" | "fullscreen" => {
             Some(SecondaryLaunchIntent::CaptureFullScreen)
         }
+        "record-region" | "record_region" | "record" => Some(SecondaryLaunchIntent::RecordRegion),
         "shelf-history" | "shelf_history" | "shelf" => Some(SecondaryLaunchIntent::ShelfHistory),
         "settings" | "open-settings" | "open_settings" => Some(SecondaryLaunchIntent::OpenSettings),
         _ => None,

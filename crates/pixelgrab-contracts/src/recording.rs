@@ -32,6 +32,24 @@ pub enum MediaKind {
     Video,
 }
 
+impl MediaKind {
+    /// File extension of the file this kind delivers, without the dot.
+    pub fn file_extension(self) -> &'static str {
+        match self {
+            Self::Image => "png",
+            Self::Video => "mp4",
+        }
+    }
+
+    /// Human-readable file type, used as the Save As dialog filter name.
+    pub fn file_type_label(self) -> &'static str {
+        match self {
+            Self::Image => "PNG image",
+            Self::Video => "MP4 video",
+        }
+    }
+}
+
 /// Runtime state exposed by a platform recording session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -50,6 +68,10 @@ pub enum RecordingState {
 pub struct RecordingRequest {
     /// Stable monitor identifier from `MonitorDescriptor::id`.
     pub monitor_id: String,
+    /// Physical bounds of the monitor the region belongs to. The
+    /// platform uses it to map the region onto the captured frame, so
+    /// the recorded area cannot silently drift to another display.
+    pub monitor_bounds: PhysicalBounds,
     /// Even-sized single-monitor physical region to record.
     pub region: PhysicalBounds,
     /// Requested frame rate. v1 uses 30 fps.
@@ -83,6 +105,11 @@ pub struct RecordingStatus {
     pub region: PhysicalBounds,
     /// Monitor that owns the recorded region.
     pub monitor_id: String,
+    /// Recorded media duration so far in milliseconds, excluding paused
+    /// time. The recording HUD reads this to render the elapsed timer
+    /// without keeping its own clock.
+    #[serde(default)]
+    pub duration_ms: u64,
 }
 
 /// Result produced after a recording session finalizes successfully.
@@ -243,5 +270,18 @@ impl RecordingTimeline {
         end.saturating_sub(start)
             .saturating_sub(self.paused_total_hns)
             .max(0)
+    }
+}
+
+#[cfg(test)]
+mod media_kind_tests {
+    use super::*;
+
+    #[test]
+    fn media_kinds_name_their_delivered_file_type() {
+        assert_eq!(MediaKind::Image.file_extension(), "png");
+        assert_eq!(MediaKind::Image.file_type_label(), "PNG image");
+        assert_eq!(MediaKind::Video.file_extension(), "mp4");
+        assert_eq!(MediaKind::Video.file_type_label(), "MP4 video");
     }
 }

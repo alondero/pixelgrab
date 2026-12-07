@@ -188,6 +188,15 @@ pub struct ShelfQueueCard {
     pub metadata: crate::cache::CacheEntryMetadata,
     /// Per-card timer state.
     pub timer: ShelfTimerState,
+    /// Kind of media the card holds; `png_path` is the thumbnail of a video.
+    #[serde(default)]
+    pub media_kind: crate::MediaKind,
+    /// Absolute path to the MP4 of a video card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_path: Option<String>,
+    /// Recorded duration in milliseconds of a video card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
 }
 
 /// Snapshot of the entire shelf queue. Emitted on every commit and on
@@ -236,9 +245,19 @@ pub struct CopyShelfCardRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct CopyShelfCardResponse {
-    /// Number of PNG bytes published. `0` on failure.
+    /// Size in bytes of the copied file: the PNG, or a recording's MP4.
+    /// `0` on failure. The name predates video cards.
     #[serde(default)]
     pub png_bytes: u64,
+}
+
+/// Wire shape for the `open_shelf_media` IPC. The Rust core opens the
+/// card's delivered file (a recording's MP4) in the default application.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenShelfMediaRequest {
+    /// Shelf card id whose media should be opened.
+    pub shelf_id: String,
 }
 
 /// Wire shape for the `save_shelf_card_as` IPC. The Rust core opens
@@ -260,7 +279,8 @@ pub struct SaveShelfCardAsResponse {
     /// was cancelled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
-    /// PNG byte length written. `0` when the dialog was cancelled.
+    /// Byte length written (PNG, or a recording's MP4). `0` when the
+    /// dialog was cancelled. The name predates video cards.
     #[serde(default)]
     pub png_bytes: u64,
 }
@@ -381,6 +401,9 @@ mod tests {
                 bounds: PhysicalBounds::from_xywh(0, 0, 1, 1),
                 metadata: CacheEntryMetadata::default(),
                 timer: ShelfTimerState::started(0, config()),
+                media_kind: Default::default(),
+                media_path: None,
+                duration_ms: None,
             }],
             snapshot_at_ms: 0,
             position: None,
@@ -410,6 +433,9 @@ mod tests {
                 bounds: PhysicalBounds::from_xywh(0, 0, 4, 4),
                 metadata: CacheEntryMetadata::default(),
                 timer: ShelfTimerState::started(0, config()),
+                media_kind: Default::default(),
+                media_path: None,
+                duration_ms: None,
             }],
             overflow: vec![],
             snapshot_at_ms: 5,

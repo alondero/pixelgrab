@@ -61,6 +61,7 @@ struct TrayInner {
 /// shortcut-hint code.
 struct TrayItems {
     region_capture: MenuItem<Wry>,
+    region_recording: MenuItem<Wry>,
     full_screen_capture: MenuItem<Wry>,
     shelf_toggle: MenuItem<Wry>,
     recent_captures: MenuItem<Wry>,
@@ -94,6 +95,7 @@ impl TrayState {
             app,
             &[
                 &items.region_capture,
+                &items.region_recording,
                 &items.full_screen_capture,
                 &items.shelf_toggle,
                 &items.recent_captures,
@@ -110,6 +112,7 @@ impl TrayState {
             .menu(&menu)
             .on_menu_event(|app, event| match event.id.as_ref() {
                 "capture_region" => forward_intent(app, SecondaryLaunchIntent::CaptureRegion),
+                "record_region" => forward_intent(app, SecondaryLaunchIntent::RecordRegion),
                 "capture_full" => forward_intent(app, SecondaryLaunchIntent::CaptureFullScreen),
                 "shelf_history" => forward_intent(app, SecondaryLaunchIntent::ShelfHistory),
                 "recent_captures" => {
@@ -276,6 +279,8 @@ fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
 fn build_menu(app: &AppHandle<Wry>) -> tauri::Result<TrayItems> {
     let region_capture =
         MenuItem::with_id(app, "capture_region", "Capture Region", true, None::<&str>)?;
+    let region_recording =
+        MenuItem::with_id(app, "record_region", "Record Region", true, None::<&str>)?;
     let full_screen_capture = MenuItem::with_id(
         app,
         "capture_full",
@@ -303,6 +308,7 @@ fn build_menu(app: &AppHandle<Wry>) -> tauri::Result<TrayItems> {
     let exit = MenuItem::with_id(app, "exit", "Exit", true, None::<&str>)?;
     Ok(TrayItems {
         region_capture,
+        region_recording,
         full_screen_capture,
         shelf_toggle,
         recent_captures,
@@ -369,7 +375,13 @@ pub fn refresh_tray(tray: &TrayState, registry: &HotkeyRegistry) {
 pub(crate) fn known_menu_id(id: &str) -> bool {
     matches!(
         id,
-        "capture_region" | "capture_full" | "shelf_history" | "pause_hotkeys" | "settings" | "exit"
+        "capture_region"
+            | "record_region"
+            | "capture_full"
+            | "shelf_history"
+            | "pause_hotkeys"
+            | "settings"
+            | "exit"
     )
 }
 
@@ -501,6 +513,7 @@ mod tests {
     fn known_menu_id_accepts_every_six_label() {
         for id in [
             "capture_region",
+            "record_region",
             "capture_full",
             "shelf_history",
             "pause_hotkeys",

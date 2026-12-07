@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "recorder",
+  "description": "Let the recording control window close itself after a recording ends or fails",
+  "windows": ["recorder"],
+  "permissions": ["core:window:allow-close"]
+}

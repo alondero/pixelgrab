@@ -46,6 +46,8 @@ export interface CaptureResolutionDto {
   assetUrl: string;
   captureId: string;
   capturedAtMs: number;
+  /** Which product this capture produces. Defaults to a still image. */
+  mode?: CaptureMode;
 }
 
 export interface CaptureDiagnostics {
@@ -59,6 +61,9 @@ export interface CaptureDiagnostics {
   bounds: PhysicalBounds;
   failureKind?: string;
 }
+
+/** Which product a capture request produces. */
+export type CaptureMode = "image" | "video";
 
 export interface CaptureResponse {
   capture: CaptureResolutionDto;
@@ -126,6 +131,8 @@ export interface RecordingStatus {
   state: RecordingState;
   region: PhysicalBounds;
   monitorId: string;
+  /** Recorded media duration so far, excluding paused time. */
+  durationMs: number;
 }
 
 export interface ShelfSnapshot {
@@ -192,6 +199,12 @@ export interface ShelfQueueCard {
   bounds: PhysicalBounds;
   metadata: CacheEntryMetadata;
   timer: ShelfTimerState;
+  /** Kind of media the card holds. Defaults to an image. */
+  mediaKind?: MediaKind;
+  /** Absolute path to the video asset for a video card. */
+  mediaPath?: string;
+  /** Recorded duration in milliseconds for a video card. */
+  durationMs?: number;
 }
 
 export interface ShelfQueueSnapshot {
@@ -206,7 +219,13 @@ export interface CopyShelfCardRequest {
 }
 
 export interface CopyShelfCardResponse {
+  /** Bytes of the copied file: the PNG, or a recording's MP4. */
   pngBytes: number;
+}
+
+/// Mirrors `pixelgrab_contracts::OpenShelfMediaRequest`.
+export interface OpenShelfMediaRequest {
+  shelfId: string;
 }
 
 export interface SaveShelfCardAsRequest {
@@ -280,12 +299,15 @@ export interface HotkeyRegistryStatusDto {
 export type SecondaryLaunchIntent =
   | { kind: "default" }
   | { kind: "capture_region" }
+  | { kind: "record_region" }
   | { kind: "capture_full_screen" }
   | { kind: "shelf_history" }
   | { kind: "open_settings" };
 
 export interface RequestCaptureIntent {
   intent: "region" | "full_screen";
+  /** Defaults to a still image when omitted. */
+  mode?: CaptureMode;
 }
 
 export interface RequestCommitIntent {

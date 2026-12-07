@@ -24,6 +24,21 @@ struct Rect {
     bottom: i32,
 }
 
+/// A monitor handle paired with its physical desktop rectangle.
+///
+/// The recorder needs the raw `HMONITOR` because Windows Graphics
+/// Capture addresses a monitor by handle, not by geometry. The
+/// rectangle lets the recorder map a physical-desktop region onto the
+/// texels of the captured frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MonitorHandle {
+    /// Raw `HMONITOR` handle value.
+    pub handle: isize,
+    /// Full monitor rectangle in physical desktop coordinates:
+    /// `(left, top, width, height)`.
+    pub bounds: (i32, i32, u32, u32),
+}
+
 /// Raw per-monitor geometry as reported by `GetMonitorInfoW`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RawMonitorArea {
@@ -121,6 +136,32 @@ mod tests {
         let merged = apply_work_areas(&layout, &raw);
         assert_eq!(merged.monitors[0].work_area, merged.monitors[0].bounds);
     }
+
+    /// The recorder recovers the `HMONITOR` from the capture monitor id, so
+    /// native enumeration must find every monitor the capture adapter
+    /// reports, by id. Rectangles are not compared: the test binary is not
+    /// DPI aware, so Windows scales them. Enumeration reads no pixels; on a
+    /// display-less runner both lists are empty.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn native_enumeration_finds_every_capture_monitor() {
+        let mut capture: Vec<u32> = xcap::Monitor::all()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|m| m.id().ok())
+            .collect();
+        let mut native: Vec<u32> = ffi::query_monitor_handles()
+            .iter()
+            .map(|h| h.handle as u32)
+            .collect();
+        capture.sort_unstable();
+        native.sort_unstable();
+        assert_eq!(
+            native, capture,
+            "every capture monitor must be enumerated natively"
+        );
+        assert_eq!(ffi::query_raw_work_areas().len(), capture.len());
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -166,14 +207,17 @@ pub(crate) mod ffi {
     }
 
     static COLLECTED: Mutex<Vec<RawMonitorArea>> = Mutex::new(Vec::new());
+    static HANDLES: Mutex<Vec<super::MonitorHandle>> = Mutex::new(Vec::new());
 
     /// SAFETY: Windows callback contract — `lprm_monitor` is a valid
     /// `HMONITOR` for the duration of the call and `lparam` carries the
     /// pointer we passed to `EnumDisplayMonitors`. We only read Win32
     /// structs and push into our own mutex-guarded vector.
     unsafe extern "system" fn enum_callback(
-        _hdc: Hmonitor,
+        // `MONITORENUMPROC` passes the monitor first and the device
+        // context second.
         hmonitor: Hmonitor,
+        _hdc: isize,
         _rect: *mut Rect,
         _lparam: Lparam,
     ) -> Bool {
@@ -201,6 +245,17 @@ pub(crate) mod ffi {
             if let Ok(mut collected) = COLLECTED.lock() {
                 collected.push(area);
             }
+            if let Ok(mut handles) = HANDLES.lock() {
+                handles.push(super::MonitorHandle {
+                    handle: hmonitor,
+                    bounds: (
+                        info.rc_monitor.left,
+                        info.rc_monitor.top,
+                        (info.rc_monitor.right - info.rc_monitor.left).max(0) as u32,
+                        (info.rc_monitor.bottom - info.rc_monitor.top).max(0) as u32,
+                    ),
+                });
+            }
         }
         1 // continue enumeration
     }
@@ -216,6 +271,20 @@ pub(crate) mod ffi {
             EnumDisplayMonitors(0, std::ptr::null(), Some(enum_callback), 0);
         }
         COLLECTED.lock().map(|c| c.clone()).unwrap_or_default()
+    }
+
+    /// Enumerate every attached monitor with its `HMONITOR` handle and
+    /// its physical desktop rectangle.
+    pub fn query_monitor_handles() -> Vec<super::MonitorHandle> {
+        if let Ok(mut handles) = HANDLES.lock() {
+            handles.clear();
+        }
+        // SAFETY: no HDC required (null passes the desktop); the enum
+        // callback above follows the documented contract.
+        unsafe {
+            EnumDisplayMonitors(0, std::ptr::null(), Some(enum_callback), 0);
+        }
+        HANDLES.lock().map(|h| h.clone()).unwrap_or_default()
     }
 
     /// Current cursor position in physical desktop coordinates, or

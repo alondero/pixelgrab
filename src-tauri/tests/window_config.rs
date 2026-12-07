@@ -48,6 +48,77 @@ fn shelf_static_window_declares_the_shelf_entrypoint() {
     assert_eq!(shelf["dragDropEnabled"].as_bool(), Some(false));
 }
 
+/// Calls that build a webview window while the app is running. Tauri
+/// documents that `WebviewWindowBuilder::build` deadlocks on Windows when
+/// it runs inside a synchronous command: the new WebView2 never leaves
+/// `about:blank` and the command never returns. Native acceptance hit
+/// exactly that for the pin window, so every command reaching one of
+/// these must be `async`.
+const RUNTIME_WINDOW_BUILDERS: &[&str] = &["create_pin_window(", "recording::hud::show("];
+
+/// Files allowed to call `WebviewWindowBuilder::new`, and why each is safe:
+/// startup preallocation runs in `setup`, not a command; the runtime
+/// builders are listed in [`RUNTIME_WINDOW_BUILDERS`].
+const WINDOW_BUILDER_FILES: &[&str] = &[
+    "overlay/mod.rs",
+    "shelf/mod.rs",
+    "pin/window.rs",
+    "recording/hud.rs",
+];
+
+#[test]
+fn commands_that_create_windows_are_async() {
+    let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/ipc/commands.rs"));
+    let mut offenders = Vec::new();
+    for chunk in source.split("#[tauri::command]").skip(1) {
+        let item = chunk.split("\n}\n").next().unwrap_or(chunk);
+        let signature = item
+            .lines()
+            .find(|line| line.contains("fn "))
+            .unwrap_or_default();
+        let builds_window = RUNTIME_WINDOW_BUILDERS
+            .iter()
+            .any(|builder| item.contains(builder));
+        if builds_window && !signature.contains("async fn") {
+            offenders.push(signature.trim().to_string());
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "synchronous commands that build a window deadlock WebView2 on Windows; \
+         make them async: {offenders:?}"
+    );
+}
+
+#[test]
+fn every_window_builder_is_accounted_for() {
+    fn visit(dir: &std::path::Path, root: &std::path::Path, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).expect("source dir is readable") {
+            let path = entry.expect("dir entry").path();
+            if path.is_dir() {
+                visit(&path, root, found);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let text = std::fs::read_to_string(&path).expect("source is readable");
+                if text.contains("WebviewWindowBuilder::new") {
+                    let relative = path.strip_prefix(root).expect("under src");
+                    found.push(relative.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut found = Vec::new();
+    visit(&root, &root, &mut found);
+    found.sort();
+    let mut expected: Vec<String> = WINDOW_BUILDER_FILES.iter().map(|s| s.to_string()).collect();
+    expected.sort();
+    assert_eq!(
+        found, expected,
+        "a new window builder must be preallocated at startup or listed in \
+         RUNTIME_WINDOW_BUILDERS so its commands are checked for async"
+    );
+}
+
 #[test]
 fn main_static_window_is_hidden_at_boot() {
     // The companion window starts hidden; the tray is the resident UI.

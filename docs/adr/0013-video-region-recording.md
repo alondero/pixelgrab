@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -40,6 +40,64 @@ Synthetic CI uses a deterministic `SyntheticRecordingSession`. It validates
 the same lifecycle and filesystem/cache contracts but deliberately does not
 prove codec correctness; real WGC/Media Foundation playback remains packaged
 native acceptance.
+
+### Shipped implementation
+
+The Windows recorder lives in
+`src-tauri/src/platform/windows/recording.rs` and uses the `windows` crate
+(0.61, already in `Cargo.lock` through `xcap`, so no new download):
+Windows Graphics Capture for the frames, a D3D11 staging texture for the
+region crop, and Media Foundation `IMFSinkWriter` for the H.264 MP4.
+Frames are converted to planar I420 with the BT.709 studio-swing
+coefficients, and the encoder is told the stream is BT.709.
+
+The sink writer is configured in the standard Media Foundation order:
+`AddStream` declares the encoded H.264 output type (frame size, rate and an
+average bitrate scaled to the region), `SetInputMediaType` declares the
+I420 frames written to it, and the sink writer inserts the platform H.264
+encoder between them. Every media-type GUID and attribute comes from the
+`windows` crate; none is spelled out locally.
+
+Windows Graphics Capture delivers a frame only when the screen changes, so
+the recorder keeps the latest frame and encodes it on every frame interval.
+A still screen therefore records for its real duration.
+
+The recording control window and the pin window are created from `async`
+IPC commands. Building a webview inside a synchronous command deadlocks
+WebView2 on Windows; `src-tauri/tests/window_config.rs` guards this.
+
+Recording is driven from one overlay: the overlay collects the region,
+the backend hides the overlay and releases the still-capture session before
+the native capture starts, so the selection surface never appears inside
+the recording. A small always-on-top control window (`recorder.html`),
+sized in logical pixels for the recorded monitor, shows a `REC`/`PAUSED`
+label, the elapsed time and the Pause/Resume, Stop and Cancel actions; it
+sets `WDA_EXCLUDEFROMCAPTURE` (on the main thread, which owns the window) so
+it stays out of the recording it controls.
+
+A recorder whose worker exits without a stop request has failed; the
+session then reports `Stopped`, the control window collects the outcome
+through `stop`, and on a failed stop the backend leaves the window open
+showing "Recording failed" until the user closes it. The capture monitor id
+is the `HMONITOR` value, which the recorder matches against
+`EnumDisplayMonitors`; `work_area.rs` tests that both enumerations agree.
+
+### Shelf delivery
+
+A video card delivers its MP4, never its thumbnail. `CacheEntry::delivery_file`
+names the file every delivery path uses (the PNG of a still capture, the MP4
+of a recording), and a video entry without its media path is an error.
+
+- **Open** (`open_shelf_media`): the card's thumbnail, Enter, or its Open
+  button hand the MP4 to the shell's `open` verb, so it plays in the default
+  player. The synchronous command runs on Tauri's main thread, where COM is
+  initialised for shell handlers.
+- **Copy**: `PixelGrabPlatform::publish_file_clipboard` places the MP4 on
+  the clipboard as a file list (`CF_HDROP`), which Explorer pastes as a copy.
+- **Save As**: the dialog filters to MP4, and the file is copied to a hidden
+  sibling and renamed into place, so a failure never leaves a truncated file.
+- **Drag**: file formats only (ADR-0006).
+- Pin and Edit are hidden on video cards.
 
 ## Consequences
 

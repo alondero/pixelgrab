@@ -153,6 +153,9 @@ struct SyntheticDragState {
     format_requests: Mutex<Vec<(usize, DragFormat, i64)>>,
     /// Outcome log. Indexed by call number.
     outcomes: Mutex<Vec<pixelgrab_contracts::drag::DragOutcome>>,
+    /// The most recent request handed to the adapter, so tests can assert
+    /// which file and formats a production caller offered.
+    last_request: Mutex<Option<DragRequest>>,
 }
 
 impl SyntheticDragSource {
@@ -165,6 +168,7 @@ impl SyntheticDragSource {
                 held_paths: Mutex::new(Vec::new()),
                 format_requests: Mutex::new(Vec::new()),
                 outcomes: Mutex::new(Vec::new()),
+                last_request: Mutex::new(None),
             }),
         }
     }
@@ -210,6 +214,11 @@ impl SyntheticDragSource {
             .push((call_index, format, at_ms_offset));
     }
 
+    /// The most recent request passed to `run`, if any.
+    pub fn last_request(&self) -> Option<DragRequest> {
+        self.inner.last_request.lock().clone()
+    }
+
     /// Erase all recorded state. Tests that need a clean slate between
     /// loops call this; production code never resets.
     pub fn reset(&self) {
@@ -217,6 +226,7 @@ impl SyntheticDragSource {
         self.inner.held_paths.lock().clear();
         self.inner.format_requests.lock().clear();
         self.inner.outcomes.lock().clear();
+        *self.inner.last_request.lock() = None;
     }
 
     fn now_ms(&self) -> i64 {
@@ -239,6 +249,7 @@ impl SyntheticDragSource {
     /// is decided by the script.
     pub fn run(&self, request: &DragRequest) -> PlatformResult<DragResult> {
         request.validate()?;
+        *self.inner.last_request.lock() = Some(request.clone());
         let path = PathBuf::from(&request.png_path);
         if !path.exists() {
             return Err(PlatformError::new(
@@ -327,6 +338,7 @@ mod tests {
             bgra_pixels: vec![0u8; 8 * 8 * 4],
             width: 8,
             height: 8,
+            media_kind: pixelgrab_contracts::MediaKind::Image,
         }
     }
 

@@ -2,20 +2,34 @@
   import { onMount } from "svelte";
   import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
   import {
+    getMonitorLayout,
     getSessionSnapshot,
     requestCommit,
     requestCancel,
     saveCaptureAs,
     showMainWindow,
+    startRegionRecording,
   } from "$lib/ipc/commands";
   import KonvaStage from "./KonvaStage.svelte";
   import AnnotationToolbar from "$lib/annotation/AnnotationToolbar.svelte";
   import { annotationStore } from "$lib/annotation/store.svelte";
   import { commitOptions, type CommitTarget } from "./commitIntent";
-  import type { CaptureResponse, CaptureResolutionDto, PhysicalBounds } from "$lib/ipc/types";
+  import { pickMonitorForRegion } from "$lib/recorder/monitor";
+  import type {
+    CaptureMode,
+    CaptureResponse,
+    CaptureResolutionDto,
+    PhysicalBounds,
+  } from "$lib/ipc/types";
 
   let capture = $state<CaptureResolutionDto | null>(null);
+  // Whether this capture produces a still image or a video recording.
+  // The backend stamps the mode onto the capture so the overlay knows
+  // what releasing a selection means.
+  let captureMode = $state<CaptureMode>("image");
   let selection = $state<PhysicalBounds | null>(null);
+  let recording = $state(false);
+  let recordingError = $state<string | null>(null);
   let editBeforeSharing = $state(false);
   let commitError = $state<string | null>(null);
   let saveAsError = $state<string | null>(null);
@@ -32,7 +46,9 @@
   function loadCapture(next: CaptureResolutionDto | null) {
     if (next?.captureId === capture?.captureId) return;
     capture = next;
+    captureMode = next?.mode ?? "image";
     editBeforeSharing = false;
+    recordingError = null;
     selection = null;
     commitError = null;
     saveAsError = null;
@@ -90,10 +106,45 @@
 
   function onSelectionComplete(next: PhysicalBounds, editRequested: boolean) {
     selection = next;
+    if (captureMode === "video") {
+      void onStartRecording(next);
+      return;
+    }
     if (editRequested || editBeforeSharing) {
       editBeforeSharing = true;
     } else {
       void onCommit("shelf");
+    }
+  }
+
+  /// Start a recording of the selected region. The backend owns the
+  /// region normalization; the overlay only names the monitor the
+  /// selection belongs to.
+  async function onStartRecording(region: PhysicalBounds) {
+    if (recording) return;
+    recording = true;
+    recordingError = null;
+    try {
+      const layout = await getMonitorLayout();
+      if (layout.status !== "ok") {
+        recordingError = "Could not read the display layout.";
+        return;
+      }
+      const monitor = pickMonitorForRegion(layout.data, region);
+      if (!monitor) {
+        recordingError = "Select an area on one display to record it.";
+        return;
+      }
+      const result = await startRegionRecording({ monitorId: monitor.id, region });
+      if (result.status === "err") {
+        recordingError = result.error.message;
+        await emit("pixelgrab://commit-failed", { message: result.error.message });
+        await showMainWindow();
+      }
+    } catch {
+      recordingError = "Could not start the recording. Try again.";
+    } finally {
+      recording = false;
     }
   }
 
@@ -209,15 +260,21 @@
 <section class="overlay" data-testid="overlay" data-capture-id={capture?.captureId}>
   {#if !selection}
     <header class="header">
-      <span class="muted">Drag to capture · Esc to cancel</span>
-      <button
-        type="button"
-        aria-pressed={editBeforeSharing}
-        onclick={() => (editBeforeSharing = !editBeforeSharing)}
-      >
-        {editBeforeSharing ? "Edit before sharing: on" : "Edit before sharing"}
-      </button>
-      <span class="muted">or hold Ctrl as you release</span>
+      <span class="muted">
+        {captureMode === "video"
+          ? "Drag to record · Esc to cancel"
+          : "Drag to capture · Esc to cancel"}
+      </span>
+      {#if captureMode !== "video"}
+        <button
+          type="button"
+          aria-pressed={editBeforeSharing}
+          onclick={() => (editBeforeSharing = !editBeforeSharing)}
+        >
+          {editBeforeSharing ? "Edit before sharing: on" : "Edit before sharing"}
+        </button>
+        <span class="muted">or hold Ctrl as you release</span>
+      {/if}
     </header>
   {/if}
   {#if capture}
@@ -236,7 +293,7 @@
         />
       {/key}
       <div class="toolbar-slot" data-testid="toolbar-slot">
-        <AnnotationToolbar visible={selection !== null} />
+        <AnnotationToolbar visible={selection !== null && captureMode !== "video"} />
       </div>
     </div>
   {:else}
@@ -250,23 +307,34 @@
           ? ""
           : "s"}
       {/if}
-      <div class="commit-actions" aria-label="Capture actions">
-        <button type="button" onclick={() => onCommit("clipboard")} disabled={committing}>
-          Copy <kbd>Ctrl+C</kbd>
-        </button>
-        <button type="button" onclick={onSaveAs} disabled={committing}>
-          Save <kbd>Ctrl+S</kbd>
-        </button>
-        <button
-          type="button"
-          class="primary"
-          onclick={() => onCommit("shelf")}
-          disabled={committing}
-        >
-          {committing ? "Finishing..." : "Done"} <kbd>Enter</kbd>
-        </button>
-      </div>
+      {#if captureMode === "video"}
+        <div class="commit-actions" aria-label="Recording actions">
+          <span class="muted">
+            {recording ? "Starting recording…" : "Release to start recording"}
+          </span>
+        </div>
+      {:else}
+        <div class="commit-actions" aria-label="Capture actions">
+          <button type="button" onclick={() => onCommit("clipboard")} disabled={committing}>
+            Copy <kbd>Ctrl+C</kbd>
+          </button>
+          <button type="button" onclick={onSaveAs} disabled={committing}>
+            Save <kbd>Ctrl+S</kbd>
+          </button>
+          <button
+            type="button"
+            class="primary"
+            onclick={() => onCommit("shelf")}
+            disabled={committing}
+          >
+            {committing ? "Finishing..." : "Done"} <kbd>Enter</kbd>
+          </button>
+        </div>
+      {/if}
     </footer>
+  {/if}
+  {#if recordingError}
+    <footer class="error" data-testid="recording-error">{recordingError}</footer>
   {/if}
   {#if commitError}
     <footer class="error" data-testid="commit-error">{commitError}</footer>
