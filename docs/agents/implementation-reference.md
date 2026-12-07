@@ -139,9 +139,11 @@ five-second answer.
 
 ## 5. Capture-session lifecycle
 
-The lifecycle has eight states: `idle`, `capturing`, `ready`, `selecting`,
-`committing`, `cleanup`, `reopening`, `revision_committing`. Tracer-10
-adds the two new states for the non-destructive revision flow.
+The lifecycle has eleven states: `idle`, `capturing`, `ready`, `selecting`,
+`committing`, `cleanup`, `reopening`, `revision_committing`, `recording`,
+`paused`, `finalizing`. Tracer-10 adds the two revision states; issue #97
+adds the three recording states, driven only by `RecordingOrchestrator`
+(ADR-0013, "Session ownership").
 Transitions are validated by the `SessionOrchestrator::request_transition`
 method. The allowed edges are defined in `SessionState::allowed_next()`.
 Out-of-order transitions are rejected with `InvalidSessionState`.

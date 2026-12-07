@@ -18,6 +18,10 @@ pub const VIDEO_FRAME_RATE: u32 = 30;
 pub const MAX_RECORDING_DURATION_MS: u64 = 600_000;
 /// Minimum free bytes that must remain on the cache volume while recording.
 pub const MIN_FREE_DISK_BYTES: u64 = 500 * 1024 * 1024;
+/// Notice shown on the recording bar when a capture or shelf reopen is
+/// requested while a recording owns the session. Also the message of the
+/// `InvalidSessionState` error returned to that request.
+pub const RECORDING_BUSY_NOTICE: &str = "Recording in progress — stop or cancel first";
 /// Hundred-nanosecond units in one second, the Media Foundation timebase.
 pub const HNS_PER_SECOND: i64 = 10_000_000;
 

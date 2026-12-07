@@ -39,6 +39,7 @@ pub enum EscapeAction {
 /// The capture-session orchestrator. Each `request_transition` validates the
 /// current-to-target edge before applying. Out-of-order transitions are
 /// rejected with `InvalidSessionState`.
+#[derive(Debug)]
 pub struct SessionOrchestrator {
     inner: parking_lot::Mutex<SessionInner>,
     platform: Arc<dyn PixelGrabPlatform>,
@@ -263,6 +264,11 @@ impl SessionOrchestrator {
             // press Escape again. Treat any escape in this state as
             // a no-op so the commit pipeline can complete cleanly.
             SessionState::RevisionCommitting => Ok(EscapeAction::NoOp),
+            // The overlay is hidden while recording; the recording bar's
+            // Stop and Cancel own the way out.
+            SessionState::Recording | SessionState::Paused | SessionState::Finalizing => {
+                Ok(EscapeAction::NoOp)
+            }
         }
     }
 
@@ -273,7 +279,11 @@ impl SessionOrchestrator {
     }
 
     /// Cancel the session and force the state machine back to Idle.
-    /// Always succeeds - the deterministic cleanup is the contract.
+    /// Succeeds from every capture and reopen state - the deterministic
+    /// cleanup is the contract. A recording session is refused with
+    /// `InvalidSessionState`: its native session and staging files belong
+    /// to the recording orchestrator, which ends it through
+    /// [`SessionOrchestrator::end_recording`].
     pub fn cancel_session(&self) -> PlatformResult<()> {
         // Walk forward only if the current state is in a position that
         // permits a transition; otherwise jump straight to Cleanup -> Idle.
@@ -322,6 +332,78 @@ impl SessionOrchestrator {
                 })?;
                 Ok(())
             }
+            SessionState::Recording | SessionState::Paused | SessionState::Finalizing => {
+                Err(PlatformError::new(
+                    PlatformErrorKind::InvalidSessionState,
+                    format!("cannot cancel a capture while session is {state:?}"),
+                ))
+            }
+        }
+    }
+
+    /// Claim the session for a region recording: `Selecting -> Recording`.
+    /// The frozen still capture the overlay showed is released, because the
+    /// recording captures live frames. Refused with `InvalidSessionState`
+    /// from any other state, so a recording cannot start without a
+    /// selection or while another recording owns the session.
+    pub fn begin_recording(&self) -> PlatformResult<()> {
+        self.request_transition(SessionTransition {
+            to: SessionState::Recording,
+            reason: SessionTransitionReason::RecordingStarted,
+        })?;
+        let mut inner = self.inner.lock();
+        self.platform.release_capture();
+        inner.selection = None;
+        inner.last_capture = None;
+        inner.last_capture_id = None;
+        Ok(())
+    }
+
+    /// `Recording -> Paused`.
+    pub fn pause_recording(&self) -> PlatformResult<()> {
+        self.request_transition(SessionTransition {
+            to: SessionState::Paused,
+            reason: SessionTransitionReason::RecordingPaused,
+        })
+    }
+
+    /// `Paused -> Recording`.
+    pub fn resume_recording(&self) -> PlatformResult<()> {
+        self.request_transition(SessionTransition {
+            to: SessionState::Recording,
+            reason: SessionTransitionReason::RecordingResumed,
+        })
+    }
+
+    /// `Recording | Paused -> Finalizing`, before the MP4 is finalized.
+    pub fn begin_finalizing(&self) -> PlatformResult<()> {
+        self.request_transition(SessionTransition {
+            to: SessionState::Finalizing,
+            reason: SessionTransitionReason::RecordingStopRequested,
+        })
+    }
+
+    /// End a recording session through `Cleanup` to `Idle`, recording why
+    /// it ended. A no-op when already `Idle`; refused from capture and
+    /// reopen states, which have their own terminal paths.
+    pub fn end_recording(&self, reason: SessionTransitionReason) -> PlatformResult<()> {
+        let state = self.current_state();
+        match state {
+            SessionState::Idle => Ok(()),
+            SessionState::Recording | SessionState::Paused | SessionState::Finalizing => {
+                self.request_transition(SessionTransition {
+                    to: SessionState::Cleanup,
+                    reason,
+                })?;
+                self.request_transition(SessionTransition {
+                    to: SessionState::Idle,
+                    reason: SessionTransitionReason::CleanupComplete,
+                })
+            }
+            other => Err(PlatformError::new(
+                PlatformErrorKind::InvalidSessionState,
+                format!("cannot end a recording while session is {other:?}"),
+            )),
         }
     }
 

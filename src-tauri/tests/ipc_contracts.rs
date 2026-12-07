@@ -77,6 +77,45 @@ fn request_intent_serialises_camel_case() {
     assert!(json.contains("\"intent\":\"region\""));
 }
 
+/// Mirrors `SESSION_STATES` in `src/lib/ipc/types.ts`.
+#[test]
+fn session_state_wire_ids_match_the_typescript_mirror() {
+    let states = [
+        SessionState::Idle,
+        SessionState::Capturing,
+        SessionState::Ready,
+        SessionState::Selecting,
+        SessionState::Committing,
+        SessionState::Cleanup,
+        SessionState::Reopening,
+        SessionState::RevisionCommitting,
+        SessionState::Recording,
+        SessionState::Paused,
+        SessionState::Finalizing,
+    ];
+    let wire: Vec<String> = states
+        .iter()
+        .map(|state| serde_json::to_value(state).expect("serialize"))
+        .map(|value| value.as_str().expect("string").to_string())
+        .collect();
+    assert_eq!(
+        wire,
+        [
+            "idle",
+            "capturing",
+            "ready",
+            "selecting",
+            "committing",
+            "cleanup",
+            "reopening",
+            "revision_committing",
+            "recording",
+            "paused",
+            "finalizing",
+        ]
+    );
+}
+
 #[test]
 fn session_snapshot_serialises_state() {
     let snapshot = SessionSnapshot {

@@ -44,6 +44,16 @@ fn fixture() -> Fixture {
 
 /// Record and stop a synthetic video, then publish its card as the stop IPC does.
 fn record_video(fixture: &Fixture) -> CacheEntry {
+    // A recording starts from the overlay's selection.
+    let session = fixture.app.session();
+    session
+        .request_capture(&pixelgrab_contracts::capture::CaptureRequest {
+            format: pixelgrab_contracts::capture::CaptureFormat::VirtualDesktop,
+            monitor_id: None,
+            region: None,
+        })
+        .expect("capture");
+    session.overlay_mounted().expect("overlay mounted");
     let recording = fixture.app.recording();
     recording
         .start(PhysicalBounds::from_xywh(100, 100, 320, 180), "monitor-0")

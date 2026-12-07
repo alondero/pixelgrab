@@ -1,4 +1,5 @@
 import { fireEvent, render, waitFor } from "@testing-library/svelte";
+import { tick } from "svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RecordingStatus } from "$lib/ipc/types";
@@ -12,8 +13,17 @@ const ipc = vi.hoisted(() => ({
   cancelRegionRecording: vi.fn(),
 }));
 const closeWindow = vi.hoisted(() => vi.fn());
+const events = vi.hoisted(() => ({
+  handlers: new Map<string, (event: { payload: unknown }) => void>(),
+}));
 
 vi.mock("$lib/ipc/commands", () => ipc);
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: (name: string, handler: (event: { payload: unknown }) => void) => {
+    events.handlers.set(name, handler);
+    return Promise.resolve(() => events.handlers.delete(name));
+  },
+}));
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({ close: closeWindow }),
 }));
@@ -43,6 +53,30 @@ describe("RecordingHud", () => {
     ipc.pauseRegionRecording.mockResolvedValue({ status: "ok", data: status("paused") });
     await fireEvent.click(getByRole("button", { name: "Pause" }));
     await waitFor(() => expect(getByTestId("recording-state").textContent).toBe("PAUSED"));
+  });
+
+  it("shows a capture rejected while recording without interrupting the controls", async () => {
+    const { getByTestId, getByRole, queryByTestId } = render(RecordingHud);
+    await waitFor(() => expect(getByTestId("recording-state").textContent).toBe("REC"));
+    await waitFor(() => expect(events.handlers.has("pixelgrab://recording-notice")).toBe(true));
+    // Fake only the notice's own timer; Testing Library polls with real ones.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      events.handlers.get("pixelgrab://recording-notice")?.({
+        payload: "Recording in progress — stop or cancel first",
+      });
+      await tick();
+      const notice = getByTestId("recording-notice");
+      expect(notice.textContent).toBe("Recording in progress — stop or cancel first");
+      expect(notice.getAttribute("role")).toBe("status");
+      expect(getByRole("button", { name: "Stop" })).toBeTruthy();
+      vi.advanceTimersByTime(4_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await tick();
+    expect(queryByTestId("recording-notice")).toBeNull();
+    expect(getByTestId("recording-state").textContent).toBe("REC");
   });
 
   it("discards the recording with Cancel", async () => {

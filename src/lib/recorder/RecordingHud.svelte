@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import {
     cancelRegionRecording,
@@ -16,6 +17,19 @@
   /// leaves this window open so the failure is seen, not silently lost.
   let failure = $state<string | null>(null);
   let busy = $state(false);
+  /// Brief non-error notice from the backend, such as a capture refused
+  /// while this recording runs. Mirrors `RECORDING_NOTICE_EVENT` in
+  /// src-tauri/src/recording/hud.rs.
+  let notice = $state<string | null>(null);
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  const NOTICE_EVENT = "pixelgrab://recording-notice";
+  const NOTICE_MS = 4_000;
+
+  function showNotice(text: string) {
+    notice = text;
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => (notice = null), NOTICE_MS);
+  }
 
   const paused = $derived(status?.state === "paused");
   const elapsed = $derived(formatDuration(status?.durationMs ?? 0));
@@ -84,7 +98,18 @@
   onMount(() => {
     void refresh();
     const timer = window.setInterval(() => void refresh(), 250);
-    return () => window.clearInterval(timer);
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen<string>(NOTICE_EVENT, (event) => showNotice(event.payload)).then((stop) => {
+      if (disposed) stop();
+      else unlisten = stop;
+    });
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+      clearTimeout(noticeTimer);
+      unlisten?.();
+    };
   });
 </script>
 
@@ -99,8 +124,12 @@
 {:else}
   <section class="hud" data-testid="recording-hud" aria-label="Recording controls">
     <span class="dot" class:paused aria-hidden="true"></span>
-    <span class="state" data-testid="recording-state">{paused ? "PAUSED" : "REC"}</span>
-    <span class="time" data-testid="recording-time">{elapsed}</span>
+    {#if notice}
+      <p class="notice" role="status" data-testid="recording-notice">{notice}</p>
+    {:else}
+      <span class="state" data-testid="recording-state">{paused ? "PAUSED" : "REC"}</span>
+      <span class="time" data-testid="recording-time">{elapsed}</span>
+    {/if}
     <button type="button" data-testid="recording-pause" onclick={togglePause} disabled={busy}>
       {paused ? "Resume" : "Pause"}
     </button>
@@ -176,6 +205,14 @@
   }
   .hud button.cancel {
     padding: 5px 8px;
+  }
+  .notice {
+    margin: 0;
+    flex: 1;
+    min-width: 0;
+    font-size: 0.72rem;
+    line-height: 1.2;
+    color: #f4b740;
   }
   .time {
     font-variant-numeric: tabular-nums;

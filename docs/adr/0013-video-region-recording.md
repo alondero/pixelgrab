@@ -66,10 +66,10 @@ The recording control window and the pin window are created from `async`
 IPC commands. Building a webview inside a synchronous command deadlocks
 WebView2 on Windows; `src-tauri/tests/window_config.rs` guards this.
 
-Recording is driven from one overlay: the overlay collects the region,
-the backend hides the overlay and releases the still-capture session before
-the native capture starts, so the selection surface never appears inside
-the recording. A small always-on-top control window (`recorder.html`),
+Recording is driven from one overlay: the overlay collects the region and
+the backend hides the overlay before the native capture starts, so the
+selection surface never appears inside the recording. The recording then
+takes over the overlay's session (see "Session ownership" below). A small always-on-top control window (`recorder.html`),
 sized in logical pixels for the recorded monitor, shows a `REC`/`PAUSED`
 label, the elapsed time and the Pause/Resume, Stop and Cancel actions; it
 sets `WDA_EXCLUDEFROMCAPTURE` (on the main thread, which owns the window) so
@@ -81,6 +81,37 @@ through `stop`, and on a failed stop the backend leaves the window open
 showing "Recording failed" until the user closes it. The capture monitor id
 is the `HMONITOR` value, which the recorder matches against
 `EnumDisplayMonitors`; `work_area.rs` tests that both enumerations agree.
+
+### Session ownership
+
+A recording is part of the single capture session, not a parallel one.
+`SessionState` has three recording states, driven only by
+`RecordingOrchestrator`, which pairs each native step with its transition:
+
+```text
+Selecting -> Recording <-> Paused -> Finalizing -> Cleanup -> Idle
+Recording | Paused -> Cleanup -> Idle      (cancel, or a failed start)
+```
+
+`start` claims the session (`Selecting -> Recording`) before it acquires any
+native resource, and releases the frozen still frame the overlay showed. A
+start that fails after the claim walks the session back to `Idle`; one
+refused before the claim leaves the overlay's selection to the caller, which
+dismisses it because the overlay is already hidden. `stop` holds
+`Finalizing` while the MP4 is finalized and committed, and always ends in
+`Idle`, whether the commit succeeds or fails. `cancel_session` refuses the
+recording states, because only the recording orchestrator can release the
+native session and its staging files.
+
+Because the recording states are busy, the existing overlap guard rejects a
+capture or shelf reopen for exactly as long as a recording holds native
+resources. `recording::reject_while_recording` runs first in
+`capture_native` (every capture entrypoint: tray, global hotkeys, second
+launches, the companion button) and in `open_revision_native`. It returns
+`InvalidSessionState` with `RECORDING_BUSY_NOTICE` and sends that notice to
+the recording control window (`pixelgrab://recording-notice`), which shows it
+for a few seconds without taking focus. Callers do not raise the companion or
+the tray error icon for this refusal.
 
 ### Shelf delivery
 

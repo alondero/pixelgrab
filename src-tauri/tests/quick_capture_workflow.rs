@@ -8,9 +8,10 @@ mod workflow_tests {
     use pixelgrab_lib::{
         ipc::commands::{
             cancel_revision_native, capture_native, commit_capture, commit_revision_native, now_ms,
-            open_revision_context, open_revision_native, start_shelf_drag_native,
-            update_shelf_preferences_native,
+            open_revision_context, open_revision_native, start_region_recording_native,
+            start_shelf_drag_native, update_shelf_preferences_native,
         },
+        recording::hud::RECORDING_NOTICE_EVENT,
         PixelGrabApp,
     };
     use pixelgrab_test_support::capture::FramePattern;
@@ -45,6 +46,168 @@ mod workflow_tests {
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
         (app, runtime, root)
+    }
+
+    /// A runtime with the app managed and the overlay window built, over a
+    /// negative-origin monitor large enough for a video region.
+    fn recording_fixture() -> (tauri::App<tauri::test::MockRuntime>, tempfile::TempDir) {
+        let monitor = MonitorDescriptor {
+            id: "test".into(),
+            label: "Test display".into(),
+            bounds: PhysicalBounds::from_xywh(-400, 0, 800, 600),
+            work_area: PhysicalBounds::from_xywh(-400, 0, 800, 560),
+            scale_factor: 1.0,
+            is_primary: true,
+        };
+        let platform = Arc::new(
+            pixelgrab_lib::platform::synthetic::SyntheticPlatform::with_layout(
+                MonitorLayout::new(vec![monitor]),
+                FramePattern::GradientWithWatermark,
+            ),
+        );
+        let app = PixelGrabApp::new(platform, pixelgrab_lib::hotkey::InMemoryBackend::new());
+        let root = tempfile::tempdir().unwrap();
+        app.cache()
+            .set_cache_root(Some(root.path().to_path_buf()))
+            .unwrap();
+        let runtime = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        runtime.manage(app);
+        tauri::WebviewWindowBuilder::new(
+            &runtime,
+            "overlay",
+            tauri::WebviewUrl::App("overlay.html".into()),
+        )
+        .build()
+        .unwrap();
+        (runtime, root)
+    }
+
+    fn intent(intent: CaptureIntent, mode: CaptureMode) -> RequestCaptureIntent {
+        RequestCaptureIntent { intent, mode }
+    }
+
+    #[test]
+    fn captures_and_reopen_are_rejected_while_recording_without_disturbing_it() {
+        use tauri::Listener;
+        let (runtime, _root) = recording_fixture();
+        let handle = runtime.handle();
+        let app = runtime.state::<PixelGrabApp>();
+        capture_native(
+            &app,
+            intent(CaptureIntent::FullScreen, CaptureMode::Image),
+            handle,
+        )
+        .unwrap();
+        let shelf_id = app.shelf_queue().snapshot(0).cards[0].shelf_id.clone();
+
+        let notices = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let sink = notices.clone();
+        runtime.listen_any(RECORDING_NOTICE_EVENT, move |event| {
+            sink.lock().unwrap().push(event.payload().to_string());
+        });
+
+        capture_native(
+            &app,
+            intent(CaptureIntent::Region, CaptureMode::Video),
+            handle,
+        )
+        .unwrap();
+        assert_eq!(app.session().current_state(), SessionState::Selecting);
+        let status = tauri::async_runtime::block_on(start_region_recording_native(
+            &app,
+            StartRecordingRequest {
+                monitor_id: "test".into(),
+                region: PhysicalBounds::from_xywh(-300, 40, 321, 201),
+            },
+            handle,
+        ))
+        .unwrap();
+        assert_eq!(app.session().current_state(), SessionState::Recording);
+
+        for request in [
+            intent(CaptureIntent::Region, CaptureMode::Image),
+            intent(CaptureIntent::FullScreen, CaptureMode::Image),
+            intent(CaptureIntent::Region, CaptureMode::Video),
+        ] {
+            let err = capture_native(&app, request, handle).expect_err("capture while recording");
+            assert_eq!(err.kind, PlatformErrorKind::InvalidSessionState);
+            assert_eq!(err.message, RECORDING_BUSY_NOTICE);
+        }
+        app.recording().pause().unwrap();
+        let err = open_revision_native(
+            &app,
+            OpenRevisionIntent {
+                shelf_id: shelf_id.clone(),
+            },
+            handle,
+        )
+        .expect_err("reopen while recording");
+        assert_eq!(err.kind, PlatformErrorKind::InvalidSessionState);
+        assert!(!app.cache().has_editor_lock(&shelf_id));
+        // Tray left-click, global hotkeys, and second launches share this
+        // dispatcher.
+        pixelgrab_lib::singleton::forward_to_existing_instance(
+            handle,
+            SecondaryLaunchIntent::CaptureRegion,
+        );
+
+        assert_eq!(app.session().current_state(), SessionState::Paused);
+        let active = app.recording().status().expect("recording still active");
+        assert_eq!(active.recording_id, status.recording_id);
+        assert_eq!(active.state, RecordingState::Paused);
+        assert_eq!(app.shelf_queue().len(), 1, "no capture reached the shelf");
+        assert!(runtime.get_webview_window("main").is_none());
+        let notices = notices.lock().unwrap().clone();
+        assert_eq!(
+            notices.len(),
+            5,
+            "each rejection notifies the recording bar"
+        );
+        assert!(notices
+            .iter()
+            .all(|payload| payload.contains("Recording in progress")));
+
+        app.recording().resume().unwrap();
+        app.recording().stop().unwrap();
+        assert_eq!(app.session().current_state(), SessionState::Idle);
+        capture_native(
+            &app,
+            intent(CaptureIntent::FullScreen, CaptureMode::Image),
+            handle,
+        )
+        .expect("capture works again after the recording ends");
+    }
+
+    #[test]
+    fn failed_recording_start_dismisses_the_selection_session() {
+        let (runtime, _root) = recording_fixture();
+        let handle = runtime.handle();
+        let app = runtime.state::<PixelGrabApp>();
+        capture_native(
+            &app,
+            intent(CaptureIntent::Region, CaptureMode::Video),
+            handle,
+        )
+        .unwrap();
+        let response = tauri::async_runtime::block_on(start_region_recording_native(
+            &app,
+            StartRecordingRequest {
+                monitor_id: "gone".into(),
+                region: PhysicalBounds::from_xywh(90_000, 0, 320, 200),
+            },
+            handle,
+        ));
+        assert!(response.is_err());
+        assert_eq!(app.session().current_state(), SessionState::Idle);
+        assert!(app.recording().status().is_none());
+        capture_native(
+            &app,
+            intent(CaptureIntent::FullScreen, CaptureMode::Image),
+            handle,
+        )
+        .expect("next capture");
     }
 
     #[test]

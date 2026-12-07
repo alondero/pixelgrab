@@ -31,6 +31,17 @@ pub enum SessionState {
     /// Same overlap guard as `Committing`: any second capture or
     /// second revision commit is rejected.
     RevisionCommitting,
+    /// A region recording is writing frames. The freeze overlay is hidden
+    /// and the still capture it showed has been released. Captures and
+    /// shelf reopens are rejected until the recording ends.
+    Recording,
+    /// The active recording is suspended; frames are discarded and the
+    /// elapsed time is frozen. Same overlap guard as `Recording`.
+    Paused,
+    /// The recording was stopped and its MP4 is being finalized and
+    /// committed to the cache. Ends in `Cleanup` whether or not the commit
+    /// succeeds.
+    Finalizing,
 }
 
 impl SessionState {
@@ -39,17 +50,27 @@ impl SessionState {
         !matches!(self, Self::Idle)
     }
 
+    /// Whether a region recording owns the session (`Recording`, `Paused`,
+    /// or `Finalizing`). Captures and reopens requested in these states are
+    /// rejected with a notice on the recording bar.
+    pub fn is_recording(&self) -> bool {
+        matches!(self, Self::Recording | Self::Paused | Self::Finalizing)
+    }
+
     /// Returns the legal next states for the current state.
     pub fn allowed_next(&self) -> &'static [SessionState] {
         match self {
             Self::Idle => &[Self::Capturing, Self::Reopening],
             Self::Capturing => &[Self::Ready, Self::Cleanup],
             Self::Ready => &[Self::Selecting, Self::Committing, Self::Cleanup],
-            Self::Selecting => &[Self::Committing, Self::Cleanup],
+            Self::Selecting => &[Self::Committing, Self::Cleanup, Self::Recording],
             Self::Committing => &[Self::Cleanup],
             Self::Cleanup => &[Self::Idle],
             Self::Reopening => &[Self::RevisionCommitting, Self::Cleanup, Self::Idle],
             Self::RevisionCommitting => &[Self::Cleanup, Self::Idle],
+            Self::Recording => &[Self::Paused, Self::Finalizing, Self::Cleanup],
+            Self::Paused => &[Self::Recording, Self::Finalizing, Self::Cleanup],
+            Self::Finalizing => &[Self::Cleanup],
         }
     }
 }
@@ -98,4 +119,95 @@ pub enum SessionTransitionReason {
     /// User cancelled the reopen session (Escape). Tracer-10.
     /// Transitions `Reopening -> Idle`.
     RevisionCancelled,
+    /// User pressed Record on a selected region. `Selecting -> Recording`.
+    RecordingStarted,
+    /// User paused the active recording. `Recording -> Paused`.
+    RecordingPaused,
+    /// User resumed a paused recording. `Paused -> Recording`.
+    RecordingResumed,
+    /// User stopped the recording to keep it.
+    /// `Recording | Paused -> Finalizing`.
+    RecordingStopRequested,
+    /// User discarded the recording. `Recording | Paused -> Cleanup`.
+    RecordingCancelled,
+    /// The finalized recording was committed to the cache.
+    /// `Finalizing -> Cleanup`.
+    RecordingFinalized,
+    /// Starting, encoding, or committing the recording failed.
+    /// `Recording | Paused | Finalizing -> Cleanup`.
+    RecordingFailed,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recording_lifecycle_walks_selecting_through_finalizing_to_idle() {
+        let path = [
+            SessionState::Selecting,
+            SessionState::Recording,
+            SessionState::Paused,
+            SessionState::Recording,
+            SessionState::Finalizing,
+            SessionState::Cleanup,
+            SessionState::Idle,
+        ];
+        for pair in path.windows(2) {
+            assert!(
+                pair[0].allowed_next().contains(&pair[1]),
+                "{:?} -> {:?} must be legal",
+                pair[0],
+                pair[1]
+            );
+        }
+    }
+
+    #[test]
+    fn active_recording_can_be_discarded_through_cleanup() {
+        for state in [SessionState::Recording, SessionState::Paused] {
+            assert!(state.allowed_next().contains(&SessionState::Cleanup));
+        }
+        assert_eq!(
+            SessionState::Finalizing.allowed_next(),
+            &[SessionState::Cleanup]
+        );
+    }
+
+    #[test]
+    fn recording_states_block_capture_and_reopen() {
+        for state in [
+            SessionState::Recording,
+            SessionState::Paused,
+            SessionState::Finalizing,
+        ] {
+            assert!(state.is_busy());
+            assert!(state.is_recording());
+            assert!(!state.allowed_next().contains(&SessionState::Capturing));
+            assert!(!state.allowed_next().contains(&SessionState::Reopening));
+        }
+        for state in [
+            SessionState::Idle,
+            SessionState::Selecting,
+            SessionState::Reopening,
+        ] {
+            assert!(!state.is_recording());
+        }
+    }
+
+    #[test]
+    fn recording_states_use_snake_case_wire_ids() {
+        assert_eq!(
+            serde_json::to_string(&SessionState::Recording).unwrap(),
+            "\"recording\""
+        );
+        assert_eq!(
+            serde_json::to_string(&SessionState::Paused).unwrap(),
+            "\"paused\""
+        );
+        assert_eq!(
+            serde_json::to_string(&SessionState::Finalizing).unwrap(),
+            "\"finalizing\""
+        );
+    }
 }
