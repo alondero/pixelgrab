@@ -10,11 +10,13 @@ use std::fs;
 use pixelgrab_contracts::{
     cache::CacheEntryMetadata,
     coordinate::{PhysicalBounds, PhysicalSize},
-    LockOwner, MediaKind, RecordingRequest, RecordingState, VIDEO_FRAME_RATE,
+    LockOwner, MediaKind, RecordingRequest, RecordingState, ShelfQueueCard, ShelfTimerConfig,
+    VIDEO_FRAME_RATE,
 };
 use pixelgrab_lib::cache::{Cache, CacheVideoCommitRequest};
 use pixelgrab_lib::platform::synthetic::SyntheticPlatform;
 use pixelgrab_lib::platform::PixelGrabPlatform;
+use pixelgrab_lib::shelf::queue::ShelfQueueEngine;
 
 fn temp_root(label: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!(
@@ -26,6 +28,7 @@ fn temp_root(label: &str) -> std::path::PathBuf {
 fn recording_request(root: &std::path::Path) -> RecordingRequest {
     RecordingRequest {
         monitor_id: "monitor-0".into(),
+        monitor_bounds: PhysicalBounds::from_xywh(0, 0, 1920, 1080),
         region: PhysicalBounds::from_xywh(10, 10, 320, 180),
         frame_rate: VIDEO_FRAME_RATE,
         capture_cursor: true,
@@ -101,6 +104,56 @@ fn invalid_recording_geometry_is_rejected_before_resources_start() {
     request.monitor_id = "missing".into();
     assert!(platform.start_recording(&request).is_err());
     fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn video_shelf_card_carries_media_identity_on_the_wire() {
+    let root = temp_root("video-card");
+    let staging = root.join("recordings").join("session-card");
+    fs::create_dir_all(&staging).expect("mkdir");
+    fs::write(staging.join("capture.mp4"), b"\0\0\0\x18ftypisom-video").expect("mp4");
+    fs::write(staging.join("thumb.png"), b"png-bytes").expect("thumb");
+    let cache = Cache::new();
+    cache.set_cache_root(Some(root.clone())).expect("root");
+    let committed = cache
+        .commit_video(CacheVideoCommitRequest {
+            bounds: PhysicalBounds::from_xywh(10, 10, 320, 180),
+            size: PhysicalSize::new(320, 180),
+            mp4_path: staging.join("capture.mp4"),
+            thumbnail_path: staging.join("thumb.png"),
+            duration_ms: 2_500,
+            metadata: CacheEntryMetadata::default(),
+            monitor_id: "monitor-0".into(),
+        })
+        .expect("commit video");
+
+    let queue = ShelfQueueEngine::new(ShelfTimerConfig::default());
+    let snapshot = queue.add(committed.entry.clone(), 0);
+    let card = serde_json::to_value(&snapshot.cards[0]).expect("serialize card");
+
+    assert_eq!(card["mediaKind"], "video");
+    assert_eq!(card["durationMs"], 2_500);
+    assert!(card["mediaPath"]
+        .as_str()
+        .expect("media path")
+        .ends_with("capture.mp4"));
+    fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn still_shelf_card_defaults_to_image_without_video_fields() {
+    let card: ShelfQueueCard = serde_json::from_value(serde_json::json!({
+        "shelfId": "s", "captureId": "c", "pngPath": "p.png", "sizeBytes": 1,
+        "createdAtMs": 0,
+        "bounds": { "origin": { "x": 0, "y": 0 }, "size": { "width": 1, "height": 1 } },
+        "metadata": { "title": "", "note": "", "tags": [] },
+        "timer": { "addedAtElapsedMs": 0, "deadlineAtElapsedMs": 1 }
+    }))
+    .expect("cards from older snapshots still parse");
+    assert_eq!(card.media_kind, MediaKind::Image);
+    let wire = serde_json::to_value(&card).expect("serialize");
+    assert!(wire.get("mediaPath").is_none());
+    assert!(wire.get("durationMs").is_none());
 }
 
 #[test]

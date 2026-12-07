@@ -29,8 +29,8 @@ if (!existsSync(scratchDir)) {
   mkdirSync(scratchDir, { recursive: true });
 }
 
-console.log("Running synthetic end-to-end capture trace...");
-console.log("→ Scratch dir :", scratchDir);
+console.info("Running synthetic end-to-end capture trace...");
+console.info("→ Scratch dir :", scratchDir);
 
 const result = spawnSync(
   "cargo",
@@ -65,6 +65,6 @@ if (!existsSync(pngPath)) {
 const bytes = readFileSync(pngPath);
 const hash = createHash("sha256").update(bytes).digest("hex");
 writeFileSync(join(outDir, "trace.sha256"), `${hash}  capture.png\n`, "utf8");
-console.log("→ PNG SHA-256 :", hash);
-console.log("→ PNG bytes   :", bytes.length);
-console.log("Synthetic end-to-end capture trace complete.");
+console.info("→ PNG SHA-256 :", hash);
+console.info("→ PNG bytes   :", bytes.length);
+console.info("Synthetic end-to-end capture trace complete.");

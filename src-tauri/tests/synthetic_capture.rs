@@ -161,6 +161,7 @@ fn sample_drag_request(png_path: &std::path::Path) -> DragRequest {
         bgra_pixels: vec![0u8; 8 * 8 * 4],
         width: 8,
         height: 8,
+        media_kind: pixelgrab_contracts::MediaKind::Image,
     }
 }
 
@@ -174,6 +175,7 @@ fn synthetic_drag_rejects_missing_png() {
         bgra_pixels: vec![0u8; 8 * 8 * 4],
         width: 8,
         height: 8,
+        media_kind: pixelgrab_contracts::MediaKind::Image,
     };
     let result = platform.start_drag(&req);
     assert!(result.is_err());

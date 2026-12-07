@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
   import { requestCapture } from "$lib/ipc/commands";
-  import type { RevisionContext, SecondaryLaunchIntent } from "$lib/ipc/types";
+  import type { CaptureMode, RevisionContext, SecondaryLaunchIntent } from "$lib/ipc/types";
   import SettingsPanel from "$lib/preferences/SettingsPanel.svelte";
   import HotkeyPanel from "$lib/hotkey/HotkeyPanel.svelte";
   import RevisionEditor from "$lib/revision/RevisionEditor.svelte";
@@ -18,12 +18,12 @@
   const preferences = createPreferencesStore();
   const hotkeys = createHotkeyStore();
 
-  async function capture(intent: "region" | "full_screen") {
+  async function capture(intent: "region" | "full_screen", mode: CaptureMode = "image") {
     if (capturing || revisionScene) return;
     capturing = true;
     pendingError = null;
     try {
-      const response = await requestCapture({ intent });
+      const response = await requestCapture({ intent, mode });
       if (response.status === "err") pendingError = response.error.message;
     } catch {
       pendingError = "Capture failed. Please try again.";
@@ -39,6 +39,7 @@
       }),
       listen<SecondaryLaunchIntent>("pixelgrab://secondary-launch", (event) => {
         if (event.payload.kind === "open_settings" && !revisionScene) settingsOpen = true;
+        if (event.payload.kind === "record_region") void capture("region", "video");
       }),
       listen("pixelgrab://pause-hotkeys-toggled", () => {
         void hotkeys.togglePaused();
@@ -115,6 +116,12 @@
           >
           <button type="button" onclick={() => capture("full_screen")} disabled={capturing}
             >Full screen</button
+          >
+          <button
+            type="button"
+            data-testid="record-area"
+            onclick={() => capture("region", "video")}
+            disabled={capturing}>Record area</button
           >
         </div>
       </section>

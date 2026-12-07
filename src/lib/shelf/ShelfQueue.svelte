@@ -25,6 +25,7 @@
     onPin = () => {},
     onEdit = () => {},
     onDrag = () => {},
+    onOpen = () => {},
   }: {
     snapshot: ShelfQueueSnapshot | null;
     feedback?: FeedbackEntry | null;
@@ -39,6 +40,7 @@
     onPin?: (shelfId: string) => void;
     onEdit?: (card: ShelfQueueCard) => void;
     onDrag?: (card: ShelfQueueCard) => void;
+    onOpen?: (shelfId: string) => void;
   } = $props();
 
   let clock = createClockStore();
@@ -237,6 +239,7 @@
         {onPin}
         {onEdit}
         {onDrag}
+        {onOpen}
       />
     {/each}
     {#if overflowCount > 0}
@@ -271,6 +274,7 @@
                 {onPin}
                 {onEdit}
                 {onDrag}
+                {onOpen}
               />
             {/each}
           </div>

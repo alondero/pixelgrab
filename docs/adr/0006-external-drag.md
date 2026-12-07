@@ -57,6 +57,13 @@ split:
      because a real PNG file is the most useful image representation for
      browsers, Electron apps, and terminal agents; the text format remains
      the fallback for targets that only accept paths.
+   - A recording (ADR-0013) is dragged as its MP4 file only: `CF_HDROP`,
+     `CF_UNICODETEXT`, and `CFSTR_PREFERREDDROPEFFECT`. Without image
+     formats, Chromium and Electron targets receive the video rather than
+     a still frame, and the MP4 is never read into memory.
+     `DragRequest::offered_formats()` owns this choice from the request's
+     `media_kind`; the data object advertises, reports, and serves only
+     those formats.
    - Hand-rolled `BITMAPV5HEADER` packing for `CF_DIBV5` so the
      `bgra_pixels` buffer is the single source of truth.
    - `DoDragDrop` is the only `ole32` symbol imported; the hand-rolled

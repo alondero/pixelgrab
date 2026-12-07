@@ -76,6 +76,9 @@ impl QueueInner {
                 bounds: entry.entry.bounds,
                 metadata: entry.entry.metadata.clone(),
                 timer: entry.timer.clone(),
+                media_kind: entry.entry.media_kind,
+                media_path: entry.entry.media_path.clone(),
+                duration_ms: entry.entry.duration_ms,
             };
             if idx < self.visible_limit {
                 cards.push(card);

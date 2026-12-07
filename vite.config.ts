@@ -40,6 +40,7 @@ export default defineConfig(async () => ({
         overlay: resolve(__dirname, "overlay.html"),
         shelf: resolve(__dirname, "shelf.html"),
         pin: resolve(__dirname, "pin.html"),
+        recorder: resolve(__dirname, "recorder.html"),
       },
     },
   },

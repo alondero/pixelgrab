@@ -285,9 +285,39 @@ pub struct DragRequest {
     pub width: u32,
     /// Height in pixels of the bitmap representation.
     pub height: u32,
+    /// Kind of media being dragged. A video drag offers its MP4 as a file
+    /// only, with no bitmap, so `png_path` then names the MP4 and the
+    /// bitmap fields are empty. Defaults to image for older callers.
+    #[serde(default)]
+    pub media_kind: crate::MediaKind,
 }
 
+/// Formats offered for a still capture: the file, its image data, and its path.
+const IMAGE_DRAG_FORMATS: &[DragFormat] = &[
+    DragFormat::Hdrop,
+    DragFormat::RegisteredPng,
+    DragFormat::DibV5,
+    DragFormat::UnicodeText,
+    DragFormat::PreferredDropEffect,
+];
+
+/// Formats offered for a recording. Without image formats, Chromium and
+/// Electron targets receive the MP4 as a file rather than a still frame.
+const VIDEO_DRAG_FORMATS: &[DragFormat] = &[
+    DragFormat::Hdrop,
+    DragFormat::UnicodeText,
+    DragFormat::PreferredDropEffect,
+];
+
 impl DragRequest {
+    /// Formats the platform must advertise and serve for this request.
+    pub fn offered_formats(&self) -> &'static [DragFormat] {
+        match self.media_kind {
+            crate::MediaKind::Image => IMAGE_DRAG_FORMATS,
+            crate::MediaKind::Video => VIDEO_DRAG_FORMATS,
+        }
+    }
+
     /// Validate that the request is internally consistent. The platform
     /// contract runs this check before allocating the OLE state.
     pub fn validate(&self) -> Result<(), PlatformError> {
@@ -296,6 +326,9 @@ impl DragRequest {
                 crate::PlatformErrorKind::InvalidPayload,
                 "drag request: png_path is empty",
             ));
+        }
+        if self.media_kind == crate::MediaKind::Video {
+            return Ok(());
         }
         if self.width == 0 || self.height == 0 {
             return Err(PlatformError::new(
@@ -331,7 +364,59 @@ mod tests {
             bgra_pixels: vec![0u8; 8 * 8 * 4],
             width: 8,
             height: 8,
+            media_kind: crate::MediaKind::Image,
         }
+    }
+
+    fn video_request() -> DragRequest {
+        DragRequest {
+            png_path: "C:/cache/capture-1/capture.mp4".into(),
+            bgra_pixels: Vec::new(),
+            width: 0,
+            height: 0,
+            media_kind: crate::MediaKind::Video,
+            ..sample_request()
+        }
+    }
+
+    #[test]
+    fn image_drag_offers_file_and_image_formats() {
+        assert_eq!(
+            sample_request().offered_formats(),
+            &[
+                DragFormat::Hdrop,
+                DragFormat::RegisteredPng,
+                DragFormat::DibV5,
+                DragFormat::UnicodeText,
+                DragFormat::PreferredDropEffect,
+            ]
+        );
+    }
+
+    #[test]
+    fn video_drag_offers_only_file_formats() {
+        let offered = video_request().offered_formats();
+        assert_eq!(
+            offered,
+            &[
+                DragFormat::Hdrop,
+                DragFormat::UnicodeText,
+                DragFormat::PreferredDropEffect
+            ]
+        );
+    }
+
+    #[test]
+    fn video_request_validates_without_a_bitmap() {
+        assert!(video_request().validate().is_ok());
+    }
+
+    #[test]
+    fn request_without_media_kind_defaults_to_image() {
+        let mut json = serde_json::to_value(sample_request()).unwrap();
+        json.as_object_mut().unwrap().remove("mediaKind");
+        let parsed: DragRequest = serde_json::from_value(json).unwrap();
+        assert_eq!(parsed.media_kind, crate::MediaKind::Image);
     }
 
     #[test]

@@ -32,8 +32,8 @@ pub use annotation::{
     AnnotationId, AnnotationStroke, BADGE_RADIUS_PX,
 };
 pub use cache::{
-    CacheEntry, CacheEntryMetadata, CachePolicy, CacheStats, CaptureId, LockOwner, ShelfId,
-    ShelfPosition, SweepOutcome, CACHE_POLICY_SCHEMA_VERSION, DEFAULT_LOW_WATER_RATIO,
+    CacheEntry, CacheEntryMetadata, CachePolicy, CacheStats, CaptureId, DeliveryFile, LockOwner,
+    ShelfId, ShelfPosition, SweepOutcome, CACHE_POLICY_SCHEMA_VERSION, DEFAULT_LOW_WATER_RATIO,
     DEFAULT_MAX_AGE_MS, DEFAULT_MAX_BYTES, DEFAULT_MAX_ENTRIES, DEFAULT_SWEEP_INTERVAL_MS,
     MAX_LOW_WATER_RATIO, MAX_SWEEP_INTERVAL_MS, MIN_LOW_WATER_RATIO, MIN_MAX_AGE_MS, MIN_MAX_BYTES,
     MIN_MAX_ENTRIES, MIN_SWEEP_INTERVAL_MS,
@@ -88,7 +88,7 @@ pub use shelf_preferences::{
     SETTINGS_SCHEMA_VERSION,
 };
 pub use shelf_queue::{
-    CopyShelfCardRequest, CopyShelfCardResponse, SaveShelfCardAsRequest, SaveShelfCardAsResponse,
-    ShelfQueueCard, ShelfQueueSnapshot, ShelfTimerConfig, ShelfTimerState,
+    CopyShelfCardRequest, CopyShelfCardResponse, OpenShelfMediaRequest, SaveShelfCardAsRequest,
+    SaveShelfCardAsResponse, ShelfQueueCard, ShelfQueueSnapshot, ShelfTimerConfig, ShelfTimerState,
     DEFAULT_CARD_LIFETIME_MS, DEFAULT_HOVER_GRACE_MS, MAX_VISIBLE_CARDS,
 };

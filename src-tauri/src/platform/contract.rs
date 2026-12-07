@@ -87,6 +87,10 @@ pub trait RecordingSession: std::fmt::Debug + Send {
     fn stop(self: Box<Self>) -> PlatformResult<RecordingResult>;
     /// Current lifecycle state.
     fn state(&self) -> RecordingState;
+    /// Media duration recorded so far in milliseconds, excluding paused
+    /// time. The orchestrator publishes this on the recording status so
+    /// the frontend never keeps its own clock.
+    fn duration_ms(&self) -> u64;
 }
 
 /// The platform contract.
@@ -245,6 +249,27 @@ pub trait PixelGrabPlatform: std::fmt::Debug + Send + Sync + std::any::Any {
         Err(pixelgrab_contracts::PlatformError::new(
             pixelgrab_contracts::PlatformErrorKind::Unsupported,
             "platform does not expose an external drag implementation",
+        ))
+    }
+
+    /// Publish an existing cached file, such as a recording's MP4, to the
+    /// clipboard as a file list so Explorer and file-aware applications
+    /// paste the file itself. The default rejects the call with
+    /// `Unsupported`; errors never include the path.
+    fn publish_file_clipboard(&self, _path: &Path) -> PlatformResult<()> {
+        Err(pixelgrab_contracts::PlatformError::new(
+            pixelgrab_contracts::PlatformErrorKind::Unsupported,
+            "platform does not expose a file clipboard",
+        ))
+    }
+
+    /// Open an existing cached file in the user's default application. The
+    /// default rejects the call with `Unsupported`; errors never include the
+    /// path.
+    fn open_file(&self, _path: &Path) -> PlatformResult<()> {
+        Err(pixelgrab_contracts::PlatformError::new(
+            pixelgrab_contracts::PlatformErrorKind::Unsupported,
+            "platform cannot open files",
         ))
     }
 }

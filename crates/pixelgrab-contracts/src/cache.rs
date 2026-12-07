@@ -100,6 +100,37 @@ pub struct CacheEntry {
     pub monitor_id: String,
 }
 
+/// The file a cache entry hands to other applications through Copy, Save As,
+/// drag and Open: the PNG of a still capture, or the MP4 of a recording.
+/// A recording's `png_path` is only its thumbnail and is never delivered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeliveryFile {
+    /// Kind of media the file contains.
+    pub media_kind: MediaKind,
+    /// Absolute path of the delivered file inside the cache root.
+    pub path: String,
+}
+
+impl CacheEntry {
+    /// Resolve the file this entry delivers. A video entry whose media path
+    /// is missing is rejected with a categorical message, never a path.
+    pub fn delivery_file(&self) -> Result<DeliveryFile, crate::PlatformError> {
+        let path = match self.media_kind {
+            MediaKind::Image => self.png_path.clone(),
+            MediaKind::Video => self.media_path.clone().ok_or_else(|| {
+                crate::PlatformError::new(
+                    crate::PlatformErrorKind::InvalidPayload,
+                    "video_media_missing",
+                )
+            })?,
+        };
+        Ok(DeliveryFile {
+            media_kind: self.media_kind,
+            path,
+        })
+    }
+}
+
 /// Tracer-10: the file name of the per-entry revision sidecar. The
 /// file lives next to `metadata.json` and `manifest.json` and
 /// carries the editor scene (annotations, badge counter, tool /
@@ -417,6 +448,48 @@ mod tests {
             scale_factor: 1.0,
             work_area,
         }
+    }
+
+    fn entry(media_kind: MediaKind, media_path: Option<&str>) -> CacheEntry {
+        CacheEntry {
+            capture_id: "capture-1".into(),
+            shelf_id: "shelf-1".into(),
+            png_path: "C:/cache/capture-1/thumb.png".into(),
+            media_kind,
+            media_path: media_path.map(str::to_string),
+            duration_ms: media_path.map(|_| 2_000),
+            bitmap_path: None,
+            bounds: PhysicalBounds::from_xywh(0, 0, 64, 64),
+            size: PhysicalSize::new(64, 64),
+            size_bytes: 1,
+            metadata: CacheEntryMetadata::default(),
+            created_at_ms: 0,
+            last_access_at_ms: 0,
+            monitor_id: "1".into(),
+        }
+    }
+
+    #[test]
+    fn image_entry_delivers_its_png() {
+        let delivered = entry(MediaKind::Image, None).delivery_file().unwrap();
+        assert_eq!(delivered.media_kind, MediaKind::Image);
+        assert_eq!(delivered.path, "C:/cache/capture-1/thumb.png");
+    }
+
+    #[test]
+    fn video_entry_delivers_its_mp4_not_the_thumbnail() {
+        let delivered = entry(MediaKind::Video, Some("C:/cache/capture-1/capture.mp4"))
+            .delivery_file()
+            .unwrap();
+        assert_eq!(delivered.media_kind, MediaKind::Video);
+        assert_eq!(delivered.path, "C:/cache/capture-1/capture.mp4");
+    }
+
+    #[test]
+    fn video_entry_without_its_media_is_rejected_without_a_path() {
+        let err = entry(MediaKind::Video, None).delivery_file().unwrap_err();
+        assert_eq!(err.kind, crate::PlatformErrorKind::InvalidPayload);
+        assert!(!err.message.contains("C:/"));
     }
 
     #[test]

@@ -30,6 +30,8 @@ const requestCommit = vi.fn();
 const requestCancel = vi.fn();
 const saveCaptureAs = vi.fn();
 const showMainWindow = vi.fn();
+const getMonitorLayout = vi.fn();
+const startRegionRecording = vi.fn();
 const listen = vi.fn();
 
 // The mock both records `listen` calls (for assertion) and registers
@@ -49,6 +51,8 @@ vi.mock("$lib/ipc/commands", () => ({
   requestCancel: (...args: unknown[]) => requestCancel(...args),
   saveCaptureAs: (...args: unknown[]) => saveCaptureAs(...args),
   showMainWindow: (...args: unknown[]) => showMainWindow(...args),
+  getMonitorLayout: (...args: unknown[]) => getMonitorLayout(...args),
+  startRegionRecording: (...args: unknown[]) => startRegionRecording(...args),
 }));
 
 // Konva requires an HTMLCanvasElement.getContext that jsdom does not
@@ -72,6 +76,24 @@ describe("OverlayApp", () => {
     requestCancel.mockReset();
     saveCaptureAs.mockReset();
     showMainWindow.mockReset().mockResolvedValue({ status: "ok", data: null });
+    getMonitorLayout.mockReset().mockResolvedValue({
+      status: "ok",
+      data: {
+        monitors: [
+          {
+            id: "m1",
+            label: "m1",
+            isPrimary: true,
+            bounds: { origin: { x: 0, y: 0 }, size: { width: 1920, height: 1080 } },
+            scaleFactor: 1,
+            workArea: { origin: { x: 0, y: 0 }, size: { width: 1920, height: 1080 } },
+          },
+        ],
+      },
+    });
+    startRegionRecording
+      .mockReset()
+      .mockResolvedValue({ status: "ok", data: { recordingId: "r1" } });
     listen.mockReset().mockImplementation((name: string, handler: Handler) => {
       const list = listeners.get(name) ?? [];
       list.push(handler);
@@ -168,6 +190,34 @@ describe("OverlayApp", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     stageProps.current!.onSelectionComplete(bounds, false);
     await waitFor(() => expect(requestCommit).toHaveBeenCalledTimes(2));
+  });
+
+  it("starts a recording instead of committing a still in video mode", async () => {
+    render(OverlayApp);
+    await waitFor(() => expect(getSessionSnapshot).toHaveBeenCalled());
+    const bounds = { origin: { x: 100, y: 60 }, size: { width: 320, height: 240 } };
+    listeners.get("pixelgrab://capture-ready")?.[0]({
+      payload: {
+        capture: {
+          captureId: "video",
+          assetUrl: "data:image/png;base64,AAAA",
+          bounds,
+          format: "virtual_desktop",
+          capturedAtMs: 0,
+          mode: "video",
+        },
+      },
+    });
+    await waitFor(() => expect(stageProps.current).not.toBeNull());
+    expect(document.body.textContent).toContain("Drag to record");
+    stageProps.current!.onSelectionComplete(bounds, false);
+    await waitFor(() =>
+      expect(startRegionRecording).toHaveBeenCalledWith({
+        monitorId: "m1",
+        region: bounds,
+      }),
+    );
+    expect(requestCommit).not.toHaveBeenCalled();
   });
 
   it("keeps the annotation tools available when Ctrl is held on release", async () => {

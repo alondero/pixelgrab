@@ -342,6 +342,9 @@ mod tests {
                     bounds: crate::PhysicalBounds::from_xywh(0, 0, 10, 10),
                     metadata: crate::CacheEntryMetadata::default(),
                     timer: crate::ShelfTimerState::started(0, crate::ShelfTimerConfig::default()),
+                    media_kind: Default::default(),
+                    media_path: None,
+                    duration_ms: None,
                 });
             }
             fit_shelf_snapshot(&mut snapshot, &ShelfPreferences::default(), &monitor);

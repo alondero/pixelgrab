@@ -8,7 +8,7 @@
 //! stays platform-neutral: the same `MonitorLayout` + capture request
 //! produces the same bounds + asset URL through either adapter.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use parking_lot::Mutex;
@@ -50,6 +50,10 @@ struct SyntheticPlatformState {
     /// Synthetic cursor position for cursor-monitor targeting tests
     /// (issue #63). `None` mirrors "no interactive desktop".
     cursor_position: Mutex<Option<pixelgrab_contracts::coordinate::PhysicalPoint>>,
+    /// Files published to the clipboard as a file list, oldest first.
+    clipboard_files: Mutex<Vec<PathBuf>>,
+    /// Files handed to the default application, oldest first.
+    opened_files: Mutex<Vec<PathBuf>>,
 }
 
 impl SyntheticPlatform {
@@ -65,6 +69,8 @@ impl SyntheticPlatform {
                 failing_monitors: Mutex::new(Vec::new()),
                 topology_dirty: Mutex::new(false),
                 cursor_position: Mutex::new(None),
+                clipboard_files: Mutex::new(Vec::new()),
+                opened_files: Mutex::new(Vec::new()),
             }),
         }
     }
@@ -121,6 +127,16 @@ impl SyntheticPlatform {
         position: Option<pixelgrab_contracts::coordinate::PhysicalPoint>,
     ) {
         *self.inner.cursor_position.lock() = position;
+    }
+
+    /// Files published through `publish_file_clipboard`, oldest first.
+    pub fn clipboard_files(&self) -> Vec<PathBuf> {
+        self.inner.clipboard_files.lock().clone()
+    }
+
+    /// Files opened through `open_file`, oldest first.
+    pub fn opened_files(&self) -> Vec<PathBuf> {
+        self.inner.opened_files.lock().clone()
     }
 
     /// Borrow the synthetic drag source. Tests use this to install a
@@ -377,6 +393,30 @@ impl PixelGrabPlatform for SyntheticPlatform {
 
     fn start_drag(&self, request: &DragRequest) -> PlatformResult<DragResult> {
         self.inner.drag.run(request)
+    }
+
+    fn publish_file_clipboard(&self, path: &Path) -> PlatformResult<()> {
+        require_file(path)?;
+        self.inner.clipboard_files.lock().push(path.to_path_buf());
+        Ok(())
+    }
+
+    fn open_file(&self, path: &Path) -> PlatformResult<()> {
+        require_file(path)?;
+        self.inner.opened_files.lock().push(path.to_path_buf());
+        Ok(())
+    }
+}
+
+/// Reject a missing file the way the Windows adapter does, without the path.
+fn require_file(path: &Path) -> PlatformResult<()> {
+    if path.is_file() {
+        Ok(())
+    } else {
+        Err(PlatformError::new(
+            PlatformErrorKind::Io,
+            "delivery_file_missing",
+        ))
     }
 }
 

@@ -12,6 +12,10 @@
   // gesture — a pointer press that moves past `DRAG_THRESHOLD_PX`
   // fires `onDrag` exactly once per gesture; the backend owns the OLE
   // drag loop from there.
+  //
+  // A video card (issue #84) opens in the default player from its
+  // thumbnail, Enter or Open, and offers no Pin or Edit: neither applies to
+  // an MP4. Copy, Save and drag deliver the MP4 file itself.
   let {
     card,
     nowMs,
@@ -25,6 +29,7 @@
     onPin = () => {},
     onEdit = () => {},
     onDrag = () => {},
+    onOpen = () => {},
   }: {
     card: ShelfQueueCard;
     nowMs: number;
@@ -38,7 +43,16 @@
     onPin?: (shelfId: string) => void;
     onEdit?: (card: ShelfQueueCard) => void;
     onDrag?: (card: ShelfQueueCard) => void;
+    onOpen?: (shelfId: string) => void;
   } = $props();
+
+  let isVideo = $derived(card.mediaKind === "video");
+
+  // The primary action: a video opens in the player, a still opens the editor.
+  function activate(): void {
+    if (isVideo) onOpen(card.shelfId);
+    else onEdit(card);
+  }
 
   const DRAG_THRESHOLD_PX = 6;
 
@@ -87,7 +101,7 @@
   }
 
   function openPreview(event: MouseEvent) {
-    if (!dragFired || event.detail === 0) onEdit(card);
+    if (!dragFired || event.detail === 0) activate();
   }
 
   function onFocusOut(event: FocusEvent) {
@@ -111,13 +125,13 @@
       onCopy(card.shelfId);
     } else if (!event.ctrlKey && !event.metaKey && key === "p") {
       event.preventDefault();
-      onPin(card.shelfId);
+      if (!isVideo) onPin(card.shelfId);
     } else if (event.key === "Delete") {
       event.preventDefault();
       onDismiss(card.shelfId);
     } else if (event.key === "Enter" || key === "e") {
       event.preventDefault();
-      onEdit(card);
+      activate();
     }
   }
 
@@ -136,6 +150,14 @@
     } catch {
       return getTauri()?.core?.convertFileSrc?.(p) ?? p;
     }
+  }
+
+  /// Format a recorded duration as `m:ss` for the video badge.
+  function formatDuration(ms: number): string {
+    const total = Math.max(0, Math.floor(ms / 1000));
+    const minutes = Math.floor(total / 60);
+    const seconds = total % 60;
+    return minutes + ":" + String(seconds).padStart(2, "0");
   }
 
   let pngUrl = $derived(convertFileSrc(card.pngPath));
@@ -171,8 +193,10 @@
     type="button"
     class="drag-surface"
     data-testid="shelf-drag-surface"
-    aria-label="Open screenshot: {titleText}. Drag to another application."
-    title="Click to open · Drag to share"
+    aria-label={isVideo
+      ? `Play video: ${titleText}. Drag to another application.`
+      : `Open screenshot: ${titleText}. Drag to another application.`}
+    title={isVideo ? "Click to play · Drag to share" : "Click to open · Drag to share"}
     onclick={openPreview}
     onpointerdown={onPointerDown}
     onpointermove={onPointerMove}
@@ -190,6 +214,15 @@
         <span class="size" data-testid="shelf-size">
           {Math.round(card.sizeBytes / 1024)} KB
         </span>
+        {#if card.mediaKind === "video"}
+          <span
+            class="video-badge"
+            data-testid="shelf-video"
+            aria-label="Video recording, {formatDuration(card.durationMs ?? 0)} long"
+          >
+            <span class="play" aria-hidden="true">▶</span>{formatDuration(card.durationMs ?? 0)}
+          </span>
+        {/if}
         {#if showCountdown && card.timer.deadlineAtElapsedMs < Number.MAX_SAFE_INTEGER}
           <span
             class="countdown"
@@ -205,11 +238,22 @@
     </div>
   </button>
   <div class="actions">
+    {#if isVideo}
+      <button
+        type="button"
+        class="action"
+        data-testid="shelf-open"
+        aria-label="Open video in default player"
+        onclick={() => onOpen(card.shelfId)}
+      >
+        Open
+      </button>
+    {/if}
     <button
       type="button"
       class="action"
       data-testid="shelf-copy"
-      aria-label="Copy card to clipboard"
+      aria-label={isVideo ? "Copy video file" : "Copy card to clipboard"}
       onclick={() => onCopy(card.shelfId)}
     >
       Copy
@@ -218,29 +262,31 @@
       type="button"
       class="action"
       data-testid="shelf-save-as"
-      aria-label="Save card as PNG"
+      aria-label={isVideo ? "Save video as MP4" : "Save card as PNG"}
       onclick={() => onSaveAs(card.shelfId)}
     >
       Save
     </button>
-    <button
-      type="button"
-      class="action"
-      data-testid="shelf-pin"
-      aria-label="Pin card as reference window"
-      onclick={() => onPin(card.shelfId)}
-    >
-      Pin
-    </button>
-    <button
-      type="button"
-      class="action"
-      data-testid="shelf-edit"
-      aria-label="Reopen card for editing"
-      onclick={() => onEdit(card)}
-    >
-      Edit
-    </button>
+    {#if !isVideo}
+      <button
+        type="button"
+        class="action"
+        data-testid="shelf-pin"
+        aria-label="Pin card as reference window"
+        onclick={() => onPin(card.shelfId)}
+      >
+        Pin
+      </button>
+      <button
+        type="button"
+        class="action"
+        data-testid="shelf-edit"
+        aria-label="Reopen card for editing"
+        onclick={() => onEdit(card)}
+      >
+        Edit
+      </button>
+    {/if}
     <button
       type="button"
       class="dismiss"
@@ -462,6 +508,20 @@
   .size {
     font-size: 10px;
     opacity: 0.7;
+  }
+  .video-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+    padding: 1px 5px;
+    border-radius: 999px;
+    background: rgba(91, 94, 246, 0.28);
+    border: 1px solid rgba(164, 168, 255, 0.45);
+  }
+  .video-badge .play {
+    font-size: 8px;
   }
   .countdown {
     font-size: 10px;

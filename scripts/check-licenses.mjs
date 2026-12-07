@@ -76,4 +76,4 @@ if (offenders.length > 0) {
   process.exit(1);
 }
 
-console.log(`License check passed: ${checked.length} dependencies verified.`);
+console.info(`License check passed: ${checked.length} dependencies verified.`);

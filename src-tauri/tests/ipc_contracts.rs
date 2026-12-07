@@ -22,6 +22,7 @@ fn capture_resolution_dto_round_trips() {
         asset_url: "data:image/png;base64,AAA".to_string(),
         capture_id: "id-1".to_string(),
         captured_at_ms: 1_700_000_000_000,
+        mode: pixelgrab_contracts::ipc::CaptureMode::Image,
     };
     let json = serde_json::to_string(&dto).expect("serialize");
     assert!(json.contains("\"assetUrl\""));
@@ -70,6 +71,7 @@ fn commit_request_carries_commit_flags() {
 fn request_intent_serialises_camel_case() {
     let intent = RequestCaptureIntent {
         intent: pixelgrab_contracts::ipc::CaptureIntent::Region,
+        mode: pixelgrab_contracts::ipc::CaptureMode::Image,
     };
     let json = serde_json::to_string(&intent).expect("serialize");
     assert!(json.contains("\"intent\":\"region\""));
@@ -619,6 +621,7 @@ fn drag_request_validates_buffer_length() {
         bgra_pixels: vec![0u8; 8],
         width: 4,
         height: 4,
+        media_kind: pixelgrab_contracts::MediaKind::Image,
     };
     let result = req.validate();
     assert!(result.is_err());
@@ -702,5 +705,16 @@ fn pin_open_request_serialises_round_trip() {
     assert_eq!(
         parsed.initial_position,
         Some(pixelgrab_contracts::PhysicalPoint::new(40, 40))
+    );
+}
+
+#[test]
+fn open_shelf_media_request_uses_camel_case_shelf_id() {
+    let request: pixelgrab_contracts::OpenShelfMediaRequest =
+        serde_json::from_value(serde_json::json!({ "shelfId": "shelf-video" })).unwrap();
+    assert_eq!(request.shelf_id, "shelf-video");
+    assert_eq!(
+        serde_json::to_value(&request).unwrap(),
+        serde_json::json!({ "shelfId": "shelf-video" })
     );
 }

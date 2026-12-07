@@ -55,6 +55,7 @@ mod workflow_tests {
                 &app,
                 RequestCaptureIntent {
                     intent: CaptureIntent::FullScreen,
+                    mode: pixelgrab_contracts::ipc::CaptureMode::Image,
                 },
                 runtime.handle(),
             )
@@ -83,7 +84,8 @@ mod workflow_tests {
         assert!(capture_native(
             &app,
             RequestCaptureIntent {
-                intent: CaptureIntent::FullScreen
+                intent: CaptureIntent::FullScreen,
+                mode: pixelgrab_contracts::ipc::CaptureMode::Image,
             },
             runtime.handle()
         )
@@ -95,6 +97,7 @@ mod workflow_tests {
             &app,
             RequestCaptureIntent {
                 intent: CaptureIntent::FullScreen,
+                mode: pixelgrab_contracts::ipc::CaptureMode::Image,
             },
             runtime.handle(),
         )
@@ -108,7 +111,8 @@ mod workflow_tests {
         assert!(capture_native(
             &app,
             RequestCaptureIntent {
-                intent: CaptureIntent::Region
+                intent: CaptureIntent::Region,
+                mode: pixelgrab_contracts::ipc::CaptureMode::Image,
             },
             runtime.handle()
         )
@@ -125,6 +129,7 @@ mod workflow_tests {
             &app,
             RequestCaptureIntent {
                 intent: CaptureIntent::FullScreen,
+                mode: pixelgrab_contracts::ipc::CaptureMode::Image,
             },
             runtime.handle(),
         )
@@ -139,6 +144,7 @@ mod workflow_tests {
             &app,
             RequestCaptureIntent {
                 intent: CaptureIntent::FullScreen,
+                mode: pixelgrab_contracts::ipc::CaptureMode::Image,
             },
             runtime.handle(),
         )
@@ -161,6 +167,7 @@ mod workflow_tests {
             &app,
             RequestCaptureIntent {
                 intent: CaptureIntent::FullScreen,
+                mode: pixelgrab_contracts::ipc::CaptureMode::Image,
             },
             runtime.handle(),
         )
@@ -180,6 +187,7 @@ mod workflow_tests {
             &app,
             RequestCaptureIntent {
                 intent: CaptureIntent::FullScreen,
+                mode: pixelgrab_contracts::ipc::CaptureMode::Image,
             },
             runtime.handle(),
         )
@@ -255,6 +263,7 @@ mod workflow_tests {
             &app,
             RequestCaptureIntent {
                 intent: CaptureIntent::FullScreen,
+                mode: pixelgrab_contracts::ipc::CaptureMode::Image,
             },
             runtime.handle(),
         )
@@ -283,6 +292,7 @@ mod workflow_tests {
             &app,
             RequestCaptureIntent {
                 intent: CaptureIntent::FullScreen,
+                mode: pixelgrab_contracts::ipc::CaptureMode::Image,
             },
             runtime.handle(),
         )
@@ -296,6 +306,7 @@ mod workflow_tests {
             &app,
             RequestCaptureIntent {
                 intent: CaptureIntent::FullScreen,
+                mode: pixelgrab_contracts::ipc::CaptureMode::Image,
             },
             runtime.handle(),
         )
@@ -330,7 +341,8 @@ mod workflow_tests {
         assert!(capture_native(
             &app,
             RequestCaptureIntent {
-                intent: CaptureIntent::FullScreen
+                intent: CaptureIntent::FullScreen,
+                mode: pixelgrab_contracts::ipc::CaptureMode::Image,
             },
             runtime.handle()
         )
@@ -493,6 +505,7 @@ mod workflow_tests {
             &app,
             RequestCaptureIntent {
                 intent: CaptureIntent::FullScreen,
+                mode: pixelgrab_contracts::ipc::CaptureMode::Image,
             },
             runtime.handle(),
         )

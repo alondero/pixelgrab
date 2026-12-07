@@ -20,10 +20,10 @@ use pixelgrab_contracts::{
     capture::{CaptureRequest, CaptureResolution},
     coordinate::{PhysicalBounds, PhysicalSize},
     monitor::MonitorLayout,
-    PlatformError, PlatformErrorKind, PlatformResult,
+    PlatformError, PlatformErrorKind, PlatformResult, RecordingRequest,
 };
 
-use super::super::contract::PixelGrabPlatform;
+use super::super::contract::{PixelGrabPlatform, RecordingSession};
 use super::capture::{encode_png, CaptureEngine};
 
 /// Concrete Windows implementation of `PixelGrabPlatform`.
@@ -169,6 +169,24 @@ impl PixelGrabPlatform for WindowsPlatform {
         request: &pixelgrab_contracts::drag::DragRequest,
     ) -> PlatformResult<pixelgrab_contracts::drag::DragResult> {
         super::drag::start_drag(request)
+    }
+
+    fn publish_file_clipboard(&self, path: &std::path::Path) -> PlatformResult<()> {
+        super::shell::publish_file_list(path)
+    }
+
+    fn open_file(&self, path: &std::path::Path) -> PlatformResult<()> {
+        super::shell::open_with_default_app(path)
+    }
+
+    /// Start one native region recording. The Windows adapter owns the
+    /// Windows Graphics Capture + Media Foundation pipeline (ADR-0013);
+    /// the orchestrator keeps the single-active-session policy.
+    fn start_recording(
+        &self,
+        request: &RecordingRequest,
+    ) -> PlatformResult<Box<dyn RecordingSession>> {
+        super::recording::start_recording(request.clone())
     }
 }
 

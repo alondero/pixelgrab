@@ -1,6 +1,7 @@
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import {
   copyShelfCard,
+  openShelfMedia,
   dismissCacheEntry,
   getShelfPreferences,
   getShelfQueueSnapshot,
@@ -87,11 +88,17 @@ export function createShelfController(onEdit?: (context: RevisionContext) => voi
     }
   }
 
+  function isVideo(shelfId: string): boolean {
+    const all = snapshot ? snapshot.cards.concat(snapshot.overflow) : [];
+    return all.find((c) => c.shelfId === shelfId)?.mediaKind === "video";
+  }
+
   const actions = {
     onCopy: async (shelfId: string) => {
       const response = await copyShelfCard({ shelfId });
+      const copied = isVideo(shelfId) ? "Video copied as a file" : "Copied to clipboard";
       feedback.flash(
-        response.status === "ok" ? "Copied to clipboard" : `Copy failed: ${response.error.message}`,
+        response.status === "ok" ? copied : `Copy failed: ${response.error.message}`,
         response.status === "ok" ? "success" : "error",
       );
     },
@@ -101,9 +108,18 @@ export function createShelfController(onEdit?: (context: RevisionContext) => voi
         feedback.flash(`Save failed: ${response.error.message}`, "error");
       else
         feedback.flash(
-          response.data.path ? "Screenshot saved" : "Save cancelled",
+          response.data.path
+            ? isVideo(shelfId)
+              ? "Video saved"
+              : "Screenshot saved"
+            : "Save cancelled",
           response.data.path ? "success" : "info",
         );
+    },
+    onOpen: async (shelfId: string) => {
+      const response = await openShelfMedia({ shelfId });
+      if (response.status === "err")
+        feedback.flash(`Open failed: ${response.error.message}`, "error");
     },
     onDismiss: async (shelfId: string) => {
       const response = await dismissCacheEntry({ shelfId });
@@ -158,10 +174,11 @@ export function createShelfController(onEdit?: (context: RevisionContext) => voi
         if (response.status === "err")
           feedback.flash(`Drag failed: ${response.error.message}`, "error");
         else {
+          const item = isVideo(card.shelfId) ? "video" : "screenshot";
           const messages = {
-            accepted: "Screenshot shared",
-            cancelled: "Drop cancelled — screenshot kept",
-            rejected: "This app did not accept the screenshot. Try Copy instead.",
+            accepted: item === "video" ? "Video shared" : "Screenshot shared",
+            cancelled: `Drop cancelled — ${item} kept`,
+            rejected: `This app did not accept the ${item}. Try Copy instead.`,
             failed: "Drop failed. Try Copy instead.",
           } as const;
           feedback.flash(
@@ -217,6 +234,7 @@ export function createShelfController(onEdit?: (context: RevisionContext) => voi
         }
       },
       onPin: handleAction("Could not pin the screenshot. Try again.", actions.onPin),
+      onOpen: handleAction("Could not open the video. Try again.", actions.onOpen),
       onEdit: handleAction("Could not open the screenshot. Try again.", actions.onEdit),
       onDrag: handleAction("Could not share the screenshot. Try Copy instead.", actions.onDrag),
     },

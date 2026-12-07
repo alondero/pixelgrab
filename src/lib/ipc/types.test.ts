@@ -258,6 +258,12 @@ describe("IPC type contract", () => {
     expect(json.shelfId).toBe("shelf-1");
   });
 
+  it("OpenShelfMediaRequest carries the shelf id", () => {
+    const req: import("./types").OpenShelfMediaRequest = { shelfId: "shelf-video" };
+    const json = JSON.parse(JSON.stringify(req));
+    expect(json).toEqual({ shelfId: "shelf-video" });
+  });
+
   it("HoverShelfCardRequest carries the shelf id", () => {
     const req: import("./types").HoverShelfCardRequest = { shelfId: "shelf-2" };
     const json = JSON.parse(JSON.stringify(req));
