@@ -65,7 +65,8 @@ describe("annotationStore", () => {
     expect(annotationStore.badgeCounter).toBe(1);
     expect(annotationStore.canUndo).toBe(false);
     expect(annotationStore.canRedo).toBe(false);
-    expect(annotationStore.tool).toBe("select");
+    // A capture opens ready to draw: the arrow is the most-used mark.
+    expect(annotationStore.tool).toBe("arrow");
     expect(annotationStore.color).toBe("red");
     expect(annotationStore.stroke).toBe("medium");
     expect(annotationStore.selection.size).toBe(0);
@@ -246,42 +247,45 @@ describe("annotationStore", () => {
     expect(annotationStore.badgeCounter).toBe(1);
   });
 
-  it("style changes are undoable: setColor, setStroke, setTool", () => {
-    annotationStore.setColor("red");
-    annotationStore.setStroke("thin");
+  it("tool and style choices are preferences, not undoable actions", () => {
+    annotationStore.setColor("blue");
+    annotationStore.setStroke("thick");
+    annotationStore.setTool("rectangle");
+    expect(annotationStore.canUndo).toBe(false);
+
+    annotationStore.beginDraft("rectangle", { x: 0, y: 0 });
+    annotationStore.updateDraft({ x: 40, y: 40 });
+    annotationStore.commitDraft();
+    annotationStore.setColor("green");
     annotationStore.setTool("arrow");
 
-    annotationStore.setColor("blue");
-    expect(annotationStore.color).toBe("blue");
+    // Undo removes the rectangle and leaves the toolbar alone.
     annotationStore.undo();
-    expect(annotationStore.color).toBe("red");
-
-    annotationStore.setStroke("thick");
-    annotationStore.undo();
-    expect(annotationStore.stroke).toBe("thin");
-
-    annotationStore.setTool("rectangle");
-    annotationStore.undo();
+    expect(annotationStore.annotations).toHaveLength(0);
+    expect(annotationStore.color).toBe("green");
+    expect(annotationStore.stroke).toBe("thick");
     expect(annotationStore.tool).toBe("arrow");
   });
 
-  it("setColor with the same value does not push history", () => {
+  it("the highlighter keeps its own colour, yellow by default", () => {
     annotationStore.setColor("red");
-    annotationStore.setColor("red");
-    expect(annotationStore.canUndo).toBe(false);
-    annotationStore.setColor("blue");
-    expect(annotationStore.canUndo).toBe(true);
-    expect(annotationStore.canRedo).toBe(false);
+    annotationStore.setTool("highlight");
+    expect(annotationStore.color).toBe("yellow");
+    annotationStore.setColor("green");
+    annotationStore.setTool("arrow");
+    // Shapes return to their colour; the marker remembers its own.
+    expect(annotationStore.color).toBe("red");
+    annotationStore.setTool("highlight");
+    expect(annotationStore.color).toBe("green");
   });
 
-  it("undo of a style change discards any pending redo branch", () => {
-    annotationStore.setColor("red");
-    annotationStore.setColor("blue");
+  it("a style change keeps the redo branch", () => {
+    annotationStore.beginDraft("arrow", { x: 0, y: 0 });
+    annotationStore.updateDraft({ x: 40, y: 40 });
+    annotationStore.commitDraft();
     annotationStore.undo();
-    expect(annotationStore.canRedo).toBe(true);
-    // Set color again — must clear the redo branch.
     annotationStore.setColor("yellow");
-    expect(annotationStore.canRedo).toBe(false);
+    expect(annotationStore.canRedo).toBe(true);
   });
 
   it("zero-length rectangles and arrows are discarded on commit", () => {
@@ -298,19 +302,18 @@ describe("annotationStore", () => {
 
   // --- Tracer-05: text + blur ----------------------------------------
 
-  it("begins a text draft with an empty payload and resizes via updateDraft", () => {
+  it("places a text draft with a click; its box comes from the measured text", () => {
     annotationStore.setTool("text");
     annotationStore.beginDraft("text", { x: 10, y: 10 });
     expect(annotationStore.draft?.geometry.kind).toBe("text");
-    if (annotationStore.draft?.geometry.kind === "text") {
-      expect(annotationStore.draft.geometry.text).toBe("");
-      expect(annotationStore.draft.geometry.size.width).toBe(0);
-    }
-    annotationStore.updateDraft({ x: 100, y: 50 });
-    if (annotationStore.draft?.geometry.kind === "text") {
-      expect(annotationStore.draft.geometry.size.width).toBe(90);
-      expect(annotationStore.draft.geometry.size.height).toBe(40);
-    }
+    annotationStore.commitText("hello", { width: 120, height: 36 });
+    const text = annotationStore.annotations[0];
+    expect(text.geometry).toEqual({
+      kind: "text",
+      origin: { x: 10, y: 10 },
+      size: { width: 120, height: 36 },
+      text: "hello",
+    });
   });
 
   it("commitText pushes the typed text and promotes the draft", () => {
@@ -343,11 +346,34 @@ describe("annotationStore", () => {
     expect(annotationStore.canUndo).toBe(undoBefore);
   });
 
-  it("zero-size text drafts are discarded on commit", () => {
-    annotationStore.setTool("text");
-    annotationStore.beginDraft("text", { x: 0, y: 0 });
-    // No updateDraft — the size is 0×0.
-    annotationStore.commitText("x");
+  it("updateText edits in place as one undoable action and deletes when cleared", () => {
+    annotationStore.beginDraft("text", { x: 10, y: 10 });
+    annotationStore.commitText("first", { width: 80, height: 36 });
+    const id = annotationStore.annotations[0].id;
+
+    annotationStore.updateText(id, "second", { width: 100, height: 36 });
+    const edited = annotationStore.annotations[0].geometry;
+    expect(edited.kind === "text" && edited.text).toBe("second");
+    annotationStore.undo();
+    const restored = annotationStore.annotations[0].geometry;
+    expect(restored.kind === "text" && restored.text).toBe("first");
+
+    annotationStore.updateText(id, "   ", { width: 0, height: 0 });
+    expect(annotationStore.annotations).toHaveLength(0);
+    annotationStore.undo();
+    expect(annotationStore.annotations).toHaveLength(1);
+  });
+
+  it("setMeasuredTextSize records the box without touching history", () => {
+    annotationStore.beginDraft("text", { x: 10, y: 10 });
+    annotationStore.commitText("hi", { width: 40, height: 36 });
+    annotationStore.undo();
+    annotationStore.redo();
+    const id = annotationStore.annotations[0].id;
+    annotationStore.setMeasuredTextSize(id, { width: 44, height: 38 });
+    const g = annotationStore.annotations[0].geometry;
+    expect(g.kind === "text" && g.size).toEqual({ width: 44, height: 38 });
+    annotationStore.undo();
     expect(annotationStore.annotations).toHaveLength(0);
   });
 
@@ -591,7 +617,8 @@ describe("annotationStore", () => {
     annotationStore.updateDraft({ x: 50, y: 50 });
     annotationStore.commitText("hi");
     const text = annotationStore.annotations[2];
-    expect(annotationStore.handlesFor(text)).toEqual(["move", "left", "right"]);
+    // Text is sized by its content, so it only moves.
+    expect(annotationStore.handlesFor(text)).toEqual(["move"]);
 
     annotationStore.setTool("numbered_badge");
     annotationStore.beginDraft("numbered_badge", { x: 0, y: 0 });
@@ -693,24 +720,113 @@ describe("annotationStore", () => {
     expect(handles).toEqual(["move"]);
   });
 
-  it("text exposes only horizontal width handles", () => {
-    annotationStore.setTool("text");
-    annotationStore.beginDraft("text", { x: 10, y: 10 });
-    annotationStore.updateDraft({ x: 110, y: 60 });
-    annotationStore.commitText("hello");
-    const text = annotationStore.annotations[0];
-    const id = text.id;
-    annotationStore.selectOnly(id);
-    annotationStore.beginTransform(id, "right", { x: 110, y: 60 });
-    annotationStore.updateTransform({ x: 200, y: 60 });
-    annotationStore.endTransform();
-    const updated = annotationStore.annotations[0];
-    if (updated.geometry.kind === "text") {
-      expect(updated.geometry.size.width).toBe(190);
-      // Vertical extent is anchored by the text content; the
-      // horizontal handle must not touch it.
-      expect(updated.geometry.size.height).toBe(50);
+  it("line, ellipse, highlight and pen expose handles that suit their shape", () => {
+    const box = ["move", "nw", "n", "ne", "e", "se", "s", "sw", "w"];
+    annotationStore.beginDraft("line", { x: 0, y: 0 });
+    annotationStore.updateDraft({ x: 50, y: 50 });
+    annotationStore.commitDraft();
+    annotationStore.beginDraft("ellipse", { x: 0, y: 0 });
+    annotationStore.updateDraft({ x: 50, y: 50 });
+    annotationStore.commitDraft();
+    annotationStore.beginDraft("highlight", { x: 0, y: 0 });
+    annotationStore.updateDraft({ x: 50, y: 20 });
+    annotationStore.commitDraft();
+    annotationStore.beginDraft("freehand", { x: 0, y: 0 });
+    annotationStore.updateDraft({ x: 20, y: 20 });
+    annotationStore.updateDraft({ x: 40, y: 10 });
+    annotationStore.commitDraft();
+    const [line, ellipse, highlight, pen] = annotationStore.annotations;
+    expect(annotationStore.handlesFor(line)).toEqual(["move", "tail", "tip"]);
+    expect(annotationStore.handlesFor(ellipse)).toEqual(box);
+    expect(annotationStore.handlesFor(highlight)).toEqual(box);
+    expect(annotationStore.handlesFor(pen)).toEqual(["move"]);
+  });
+
+  it("box shapes can be dragged up and to the left of where they started", () => {
+    for (const kind of ["rectangle", "ellipse", "highlight", "blur"] as const) {
+      annotationStore.reset();
+      annotationStore.beginDraft(kind, { x: 100, y: 100 });
+      annotationStore.updateDraft({ x: 90, y: 95 });
+      annotationStore.updateDraft({ x: 40, y: 70 });
+      annotationStore.commitDraft();
+      const g = annotationStore.annotations[0].geometry;
+      expect("origin" in g && g.origin).toEqual({ x: 40, y: 70 });
+      expect("size" in g && g.size).toEqual({ width: 60, height: 30 });
     }
+  });
+
+  it("shift constrains segments to 45 degrees and boxes to squares", () => {
+    annotationStore.beginDraft("arrow", { x: 0, y: 0 });
+    annotationStore.updateDraft({ x: 100, y: 8 }, true);
+    annotationStore.commitDraft();
+    const arrow = annotationStore.annotations[0].geometry;
+    expect(arrow.kind === "arrow" && arrow.tip.y).toBe(0);
+
+    annotationStore.beginDraft("rectangle", { x: 0, y: 0 });
+    annotationStore.updateDraft({ x: 80, y: 50 }, true);
+    annotationStore.commitDraft();
+    const rect = annotationStore.annotations[1].geometry;
+    expect(rect.kind === "rectangle" && rect.size.width).toBe(
+      rect.kind === "rectangle" ? rect.size.height : -1,
+    );
+  });
+
+  it("freehand strokes collect points and a single dot is discarded", () => {
+    annotationStore.beginDraft("freehand", { x: 0, y: 0 });
+    annotationStore.commitDraft();
+    expect(annotationStore.annotations).toHaveLength(0);
+
+    annotationStore.beginDraft("freehand", { x: 0, y: 0 });
+    annotationStore.updateDraft({ x: 10, y: 0 });
+    annotationStore.updateDraft({ x: 20, y: 10 });
+    annotationStore.commitDraft();
+    const g = annotationStore.annotations[0].geometry;
+    expect(g.kind === "freehand" && g.points.length).toBe(3);
+  });
+
+  it("nudgeSelection moves the selection by the step as one undoable action", () => {
+    annotationStore.beginDraft("rectangle", { x: 10, y: 10 });
+    annotationStore.updateDraft({ x: 50, y: 50 });
+    annotationStore.commitDraft();
+    annotationStore.selectOnly(annotationStore.annotations[0].id);
+    annotationStore.nudgeSelection(-10, 1);
+    const g = annotationStore.annotations[0].geometry;
+    expect(g.kind === "rectangle" && g.origin).toEqual({ x: 0, y: 11 });
+    annotationStore.undo();
+    const back = annotationStore.annotations[0].geometry;
+    expect(back.kind === "rectangle" && back.origin).toEqual({ x: 10, y: 10 });
+  });
+
+  it("duplicateSelection offsets the copy, selects it, and renumbers badges", () => {
+    annotationStore.beginDraft("numbered_badge", { x: 100, y: 100 });
+    annotationStore.commitDraft();
+    const original = annotationStore.annotations[0];
+    annotationStore.selectOnly(original.id);
+    annotationStore.duplicateSelection();
+    expect(annotationStore.annotations).toHaveLength(2);
+    const copy = annotationStore.annotations[1];
+    expect(copy.id).not.toBe(original.id);
+    expect(copy.number).toBe(2);
+    expect(copy.geometry.kind === "numbered_badge" && copy.geometry.center).toEqual({
+      x: 116,
+      y: 116,
+    });
+    expect([...annotationStore.selection]).toEqual([copy.id]);
+    annotationStore.undo();
+    expect(annotationStore.annotations).toHaveLength(1);
+  });
+
+  it("clicking an annotation without moving it leaves no undo entry", () => {
+    annotationStore.beginDraft("rectangle", { x: 10, y: 10 });
+    annotationStore.updateDraft({ x: 50, y: 50 });
+    annotationStore.commitDraft();
+    const id = annotationStore.annotations[0].id;
+    annotationStore.selectOnly(id);
+    annotationStore.beginTranslateSelection({ x: 10, y: 20 });
+    annotationStore.endTranslateSelection();
+    annotationStore.undo();
+    // The single undo removed the rectangle, not a phantom move.
+    expect(annotationStore.annotations).toHaveLength(0);
   });
 
   it("one completed transform creates one undo entry", () => {
@@ -828,11 +944,19 @@ describe("annotationStore", () => {
     }
   });
 
-  it("applyStrokeToSelection on empty selection falls back to the next-draw style", () => {
+  it("applyStrokeToSelection on empty selection sets the next-draw size", () => {
     annotationStore.applyStrokeToSelection("thick");
     expect(annotationStore.stroke).toBe("thick");
-    annotationStore.undo();
-    expect(annotationStore.stroke).toBe("medium");
+    expect(annotationStore.canUndo).toBe(false);
+  });
+
+  it("the size preset resizes a selected step badge", () => {
+    annotationStore.beginDraft("numbered_badge", { x: 100, y: 100 });
+    annotationStore.commitDraft();
+    annotationStore.selectOnly(annotationStore.annotations[0].id);
+    annotationStore.applyStrokeToSelection("thick");
+    const g = annotationStore.annotations[0].geometry;
+    expect(g.kind === "numbered_badge" && g.radius).toBe(24);
   });
 
   it("deleteSelection removes the selected set and is reversible", () => {

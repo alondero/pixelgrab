@@ -40,6 +40,8 @@ tauri-plugin-clipboard-manager = "2.2"
 # Image processing
 png = "0.17"
 image = { version = "0.25", default-features = false, features = ["png"] }
+# Glyph outlines for text annotations (embedded font, no host fonts).
+ab_glyph = "0.2"
 
 # Local
 pixelgrab-contracts = { path = "crates/pixelgrab-contracts" }

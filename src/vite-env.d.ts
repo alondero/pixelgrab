@@ -15,3 +15,10 @@ declare module "$contracts/data/hotkey_modifiers.json" {
   };
   export default value;
 }
+
+// Code point ranges the embedded annotation font covers, as inclusive
+// `[first, last]` pairs. Rust asserts the table matches the font.
+declare module "$contracts/data/fonts/coverage.json" {
+  const value: Array<[number, number]>;
+  export default value;
+}

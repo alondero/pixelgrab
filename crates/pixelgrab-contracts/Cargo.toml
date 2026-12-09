@@ -14,3 +14,4 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 indexmap = { workspace = true }
 uuid = { workspace = true }
+ab_glyph = { workspace = true }

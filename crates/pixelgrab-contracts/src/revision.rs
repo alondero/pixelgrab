@@ -108,6 +108,14 @@ pub enum AnnotationTool {
     Text,
     /// Blur / redaction (tracer-05).
     Blur,
+    /// Draw a straight line.
+    Line,
+    /// Draw an ellipse.
+    Ellipse,
+    /// Mark an area with the translucent highlighter.
+    Highlight,
+    /// Draw a freehand stroke.
+    Freehand,
 }
 
 impl RevisionMetadata {

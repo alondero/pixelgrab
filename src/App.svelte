@@ -32,7 +32,24 @@
     }
   }
 
+  /// A chord as the user reads it on a Windows keyboard.
+  function chordLabel(chord: string | null | undefined): string | null {
+    if (!chord) return null;
+    return chord
+      .split("+")
+      .map((part) => (part === "CommandOrControl" || part === "Control" ? "Ctrl" : part))
+      .join("+");
+  }
+  // Only advertise a shortcut that will actually fire.
+  let hotkeysLoaded = $state(false);
+  const hotkeysLive = $derived(hotkeysLoaded && hotkeys.status.active && !hotkeys.status.paused);
+  const regionHotkey = $derived(hotkeysLive ? chordLabel(hotkeys.value.regionCapture) : null);
+  const fullScreenHotkey = $derived(
+    hotkeysLive ? chordLabel(hotkeys.value.fullScreenCapture) : null,
+  );
+
   onMount(() => {
+    void hotkeys.refresh().then(() => (hotkeysLoaded = true));
     const subscriptions: Promise<UnlistenFn>[] = [
       listen("pixelgrab://request-capture", () => {
         void capture("region");
@@ -62,7 +79,7 @@
       }),
     ];
     void preferences.refresh();
-    void hotkeys.refresh();
+    void hotkeys.refresh().then(() => (hotkeysLoaded = true));
     return () => {
       for (const subscription of subscriptions) void subscription.then((fn) => fn());
     };
@@ -105,17 +122,28 @@
       <section class="capture-bar" aria-label="Take a screenshot">
         <div>
           <h2>Capture. Drag. Keep working.</h2>
-          <p>Select an area and release to see your screenshot.</p>
+          <p>
+            {#if regionHotkey}
+              Press <kbd class="inline">{regionHotkey}</kbd> anywhere, drag, and release. It is copied
+              and ready to paste.
+            {:else}
+              Select an area and release. It is copied and ready to paste.
+            {/if}
+          </p>
         </div>
         <div class="capture-actions">
           <button
             type="button"
             class="primary"
             onclick={() => capture("region")}
-            disabled={capturing}>Capture area</button
+            disabled={capturing}
+            >Capture area{#if regionHotkey}<kbd data-testid="region-hotkey">{regionHotkey}</kbd
+              >{/if}</button
           >
           <button type="button" onclick={() => capture("full_screen")} disabled={capturing}
-            >Full screen</button
+            >Full screen{#if fullScreenHotkey}<kbd data-testid="full-screen-hotkey"
+                >{fullScreenHotkey}</kbd
+              >{/if}</button
           >
           <button
             type="button"
@@ -127,8 +155,8 @@
       </section>
       <RecentCaptures onEdit={(context) => (revisionScene = context)} />
       <p class="tip">
-        Need to annotate first? Hold Ctrl when releasing your selection, or choose Edit before
-        sharing.
+        Need to mark it up first? Hold <kbd class="inline">Ctrl</kbd> as you release to add arrows, text,
+        highlights, step numbers and blur before it is copied.
       </p>
     {/if}
   </main>
@@ -229,6 +257,19 @@
   button:disabled {
     opacity: 0.55;
     cursor: wait;
+  }
+  kbd {
+    margin-left: 8px;
+    padding: 1px 6px;
+    border: 1px solid currentColor;
+    border-radius: 5px;
+    font: inherit;
+    font-size: 0.78em;
+    opacity: 0.8;
+    white-space: nowrap;
+  }
+  kbd.inline {
+    margin-left: 0;
   }
   .tip {
     color: #626a7b;
