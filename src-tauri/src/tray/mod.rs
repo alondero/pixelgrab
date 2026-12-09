@@ -280,7 +280,7 @@ fn build_menu(app: &AppHandle<Wry>) -> tauri::Result<TrayItems> {
     let region_capture =
         MenuItem::with_id(app, "capture_region", "Capture Region", true, None::<&str>)?;
     let region_recording =
-        MenuItem::with_id(app, "record_region", "Record Region", true, None::<&str>)?;
+        MenuItem::with_id(app, "record_region", "Record Video", true, None::<&str>)?;
     let full_screen_capture = MenuItem::with_id(
         app,
         "capture_full",

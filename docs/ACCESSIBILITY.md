@@ -37,6 +37,11 @@ The primary workflows are:
    open the visual editor; its shortcuts do not intercept title/note input.
 5. **Drag-out** — drag from the focused card to offer the card payload through
    the OLE drag pipeline.
+6. **Video recording** — any region capture → `2` (or `M`, or Tab to the
+   `Screenshot | Video` switch and use the arrow keys) → drag → `Enter` or
+   **Record**. `1` returns to a screenshot. The chosen mode is filled and
+   bold, and Video carries a record dot, so the state is not colour alone.
+   The recording controls then offer Pause/Resume, Stop and Cancel.
 
 ## Accessibility properties of the v1 stack
 

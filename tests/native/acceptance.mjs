@@ -336,10 +336,17 @@ try {
         await overlay.waitForFunction(() => document.body.textContent.includes("Drag to record"), {
           timeout: 20000,
         });
+        assert.equal(
+          await overlay.getByTestId("capture-mode-video").getAttribute("aria-checked"),
+          "true",
+          "Record video must open the overlay with Video chosen in the mode switch",
+        );
         await overlay.mouse.move(120, 160);
         await overlay.mouse.down();
         await overlay.mouse.move(440, 380, { steps: 14 });
         await overlay.mouse.up();
+        // Ready-to-record: the release frames the area; Record starts it.
+        await overlay.getByTestId("start-recording").click();
         const live = () =>
           context.pages().find((p) => p.url().includes("recorder.html") && !p.isClosed());
         try {

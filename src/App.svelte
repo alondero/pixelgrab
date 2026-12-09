@@ -147,11 +147,18 @@
           >
           <button
             type="button"
+            class="record"
             data-testid="record-area"
             onclick={() => capture("region", "video")}
-            disabled={capturing}>Record area</button
+            disabled={capturing}
+            ><span class="rec-dot" aria-hidden="true"></span>Record video</button
           >
         </div>
+        <p class="mode-tip" data-testid="video-tip">
+          Every area capture starts with a <strong>Screenshot</strong> / <strong>Video</strong>
+          switch at the top of the screen. Pick <strong>Video</strong> (or press
+          <kbd class="inline">2</kbd>), drag an area, then press <strong>Record</strong>.
+        </p>
       </section>
       <RecentCaptures onEdit={(context) => (revisionScene = context)} />
       <p class="tip">
@@ -249,6 +256,25 @@
   }
   button.quiet {
     background: transparent;
+  }
+  button.record {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    border-color: #e3a3ac;
+    color: #a3192c;
+    font-weight: 600;
+  }
+  .rec-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #d92f45;
+  }
+  .capture-bar .mode-tip {
+    flex-basis: 100%;
+    margin: 0;
+    font-size: 0.85rem;
   }
   button:focus-visible {
     outline: 3px solid #477fe8;

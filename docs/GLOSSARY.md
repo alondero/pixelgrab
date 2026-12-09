@@ -25,6 +25,9 @@ add them here.
 - **Recording session** — the stateful lifecycle of an active video
   recording from ready-to-record through live recording, optional
   pause/resume, finalization (or cancellation), and cleanup.
+- **Capture mode switch** — the `Screenshot | Video` choice at the top
+  of the region-capture overlay (`1`, `2`, `M`). Entrypoints only choose
+  the starting mode.
 - **Ready-to-record** — the Video-mode overlay state in which a
   single-monitor, even-dimension region is selected and adjustable
   before recording begins.

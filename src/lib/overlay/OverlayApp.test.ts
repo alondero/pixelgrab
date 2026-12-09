@@ -14,12 +14,16 @@
 // that contract.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/svelte";
+import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import type { PhysicalBounds } from "$lib/ipc/types";
 const stageProps = vi.hoisted(() => ({
   current: null as null | {
     assetUrl: string;
+    recordMode?: boolean;
+    onSelectionChange: (bounds: PhysicalBounds | null) => void;
     onSelectionComplete: (bounds: PhysicalBounds, editRequested: boolean) => void;
+    onCommit: (target?: "shelf" | "clipboard") => void;
+    onSaveAs: () => void;
   },
 }));
 
@@ -65,10 +69,44 @@ vi.mock("$lib/overlay/KonvaStage.svelte", () => ({
 }));
 
 import OverlayApp from "./OverlayApp.svelte";
+import { annotationStore } from "$lib/annotation/store.svelte";
+
+const REGION = { origin: { x: 100, y: 60 }, size: { width: 320, height: 240 } };
+
+/// Deliver a native capture-ready event, as a hotkey, tray or companion
+/// capture would.
+function publishCapture(captureId: string, mode?: "image" | "video") {
+  listeners.get("pixelgrab://capture-ready")?.[0]({
+    payload: {
+      capture: {
+        captureId,
+        assetUrl: "data:image/png;base64,AAAA",
+        bounds: { origin: { x: 0, y: 0 }, size: { width: 1920, height: 1080 } },
+        format: "virtual_desktop",
+        capturedAtMs: 0,
+        ...(mode ? { mode } : {}),
+      },
+    },
+  });
+}
+
+async function renderWithCapture(mode?: "image" | "video") {
+  const view = render(OverlayApp);
+  await waitFor(() => expect(getSessionSnapshot).toHaveBeenCalled());
+  publishCapture(`capture-${Math.random()}`, mode);
+  await waitFor(() => expect(stageProps.current).not.toBeNull());
+  return view;
+}
+
+function modeRadio(name: "Screenshot" | "Video") {
+  return screen.getByRole("radio", { name: new RegExp(`^${name}`) });
+}
 
 describe("OverlayApp", () => {
   beforeEach(() => {
     listeners.clear();
+    stageProps.current = null;
+    annotationStore.reset();
     requestOverlay.mockReset();
     getSessionSnapshot.mockReset();
     requestCommit.mockReset();
@@ -192,32 +230,232 @@ describe("OverlayApp", () => {
     await waitFor(() => expect(requestCommit).toHaveBeenCalledTimes(2));
   });
 
-  it("starts a recording instead of committing a still in video mode", async () => {
+  it("frames a region in video mode and records it only when Record is pressed", async () => {
+    await renderWithCapture("video");
+    expect(document.body.textContent).toContain("Drag to record");
+    expect(modeRadio("Video")).toHaveAttribute("aria-checked", "true");
+    expect(stageProps.current!.recordMode).toBe(true);
+
+    stageProps.current!.onSelectionChange(REGION);
+    stageProps.current!.onSelectionComplete(REGION, false);
+    // Ready-to-record: nothing starts on release, the area can still move.
+    const record = await screen.findByTestId("start-recording");
+    expect(startRegionRecording).not.toHaveBeenCalled();
+    expect(screen.queryByRole("toolbar")).not.toBeInTheDocument();
+
+    await fireEvent.click(record);
+    await waitFor(() =>
+      expect(startRegionRecording).toHaveBeenCalledWith({ monitorId: "m1", region: REGION }),
+    );
+    expect(requestCommit).not.toHaveBeenCalled();
+  });
+
+  it("starts a framed recording with Enter but ignores still-only shortcuts", async () => {
+    await renderWithCapture("video");
+    stageProps.current!.onSelectionChange(REGION);
+    stageProps.current!.onSelectionComplete(REGION, true);
+    // Ctrl+C (clipboard) and Ctrl+S (save) have no video meaning.
+    stageProps.current!.onCommit("clipboard");
+    stageProps.current!.onSaveAs();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(startRegionRecording).not.toHaveBeenCalled();
+    expect(saveCaptureAs).not.toHaveBeenCalled();
+    // The stage reports Enter as a shelf commit.
+    stageProps.current!.onCommit("shelf");
+    await waitFor(() => expect(startRegionRecording).toHaveBeenCalledTimes(1));
+    expect(requestCommit).not.toHaveBeenCalled();
+  });
+
+  it("offers a Screenshot / Video switch on every region capture", async () => {
+    await renderWithCapture();
+    const group = screen.getByRole("radiogroup", { name: "What to capture" });
+    expect(group).toBeInTheDocument();
+    expect(modeRadio("Screenshot")).toHaveAttribute("aria-checked", "true");
+    expect(modeRadio("Video")).toHaveAttribute("aria-checked", "false");
+    expect(stageProps.current!.recordMode).toBe(false);
+    // Only the chosen mode is a tab stop; arrows move within the group.
+    expect(modeRadio("Screenshot")).toHaveAttribute("tabindex", "0");
+    expect(modeRadio("Video")).toHaveAttribute("tabindex", "-1");
+
+    await fireEvent.click(modeRadio("Video"));
+    expect(modeRadio("Video")).toHaveAttribute("aria-checked", "true");
+    expect(modeRadio("Video")).toHaveAttribute("tabindex", "0");
+    expect(stageProps.current!.recordMode).toBe(true);
+    expect(document.body.textContent).toContain("Drag to record");
+    // Edit before sharing is a still-only option.
+    expect(screen.queryByRole("button", { name: /Edit before sharing/ })).not.toBeInTheDocument();
+    expect(screen.getByTestId("mode-announcement").textContent).toContain("Video");
+
+    // Releasing after switching frames the area instead of committing a still.
+    stageProps.current!.onSelectionChange(REGION);
+    stageProps.current!.onSelectionComplete(REGION, false);
+    expect(await screen.findByTestId("start-recording")).toBeInTheDocument();
+    expect(requestCommit).not.toHaveBeenCalled();
+  });
+
+  it("switches mode with 1, 2 and M but not while typing or with a modifier", async () => {
+    await renderWithCapture();
+    await fireEvent.keyDown(window, { key: "2" });
+    expect(modeRadio("Video")).toHaveAttribute("aria-checked", "true");
+    await fireEvent.keyDown(window, { key: "1" });
+    expect(modeRadio("Screenshot")).toHaveAttribute("aria-checked", "true");
+    await fireEvent.keyDown(window, { key: "m" });
+    expect(modeRadio("Video")).toHaveAttribute("aria-checked", "true");
+    await fireEvent.keyDown(window, { key: "M" });
+    expect(modeRadio("Screenshot")).toHaveAttribute("aria-checked", "true");
+
+    await fireEvent.keyDown(window, { key: "2", ctrlKey: true });
+    expect(modeRadio("Screenshot")).toHaveAttribute("aria-checked", "true");
+    const field = document.createElement("textarea");
+    document.body.appendChild(field);
+    await fireEvent.keyDown(field, { key: "2" });
+    expect(modeRadio("Screenshot")).toHaveAttribute("aria-checked", "true");
+    field.remove();
+  });
+
+  it("moves between modes with the arrow keys without nudging the area", async () => {
+    await renderWithCapture();
+    const onWindowKey = vi.fn();
+    window.addEventListener("keydown", onWindowKey);
+    modeRadio("Screenshot").focus();
+    await fireEvent.keyDown(modeRadio("Screenshot"), { key: "ArrowRight" });
+    expect(modeRadio("Video")).toHaveAttribute("aria-checked", "true");
+    expect(document.activeElement).toBe(modeRadio("Video"));
+    // The stage listens on the window; the arrow must not reach it.
+    expect(onWindowKey).not.toHaveBeenCalled();
+    window.removeEventListener("keydown", onWindowKey);
+  });
+
+  it("records with Enter while the clicked mode switch still has focus", async () => {
+    await renderWithCapture();
+    stageProps.current!.onSelectionChange(REGION);
+    stageProps.current!.onSelectionComplete(REGION, true);
+    await fireEvent.click(modeRadio("Video"));
+    modeRadio("Video").focus();
+    // The stage ignores Enter on a button, so the switch must handle it.
+    await fireEvent.keyDown(modeRadio("Video"), { key: "Enter" });
+    await waitFor(() =>
+      expect(startRegionRecording).toHaveBeenCalledWith({ monitorId: "m1", region: REGION }),
+    );
+    expect(requestCommit).not.toHaveBeenCalled();
+  });
+
+  it("finishes a screenshot with Enter while the mode switch has focus", async () => {
+    await renderWithCapture("video");
+    stageProps.current!.onSelectionChange(REGION);
+    stageProps.current!.onSelectionComplete(REGION, false);
+    await fireEvent.click(modeRadio("Screenshot"));
+    expect(screen.getByTestId("mode-announcement").textContent).toBe(
+      "Screenshot. Press Enter or Done to copy this area.",
+    );
+    modeRadio("Screenshot").focus();
+    await fireEvent.keyDown(modeRadio("Screenshot"), { key: "Enter" });
+    await waitFor(() => expect(requestCommit).toHaveBeenCalledTimes(1));
+    expect(startRegionRecording).not.toHaveBeenCalled();
+  });
+
+  it("does nothing on Enter or Ctrl+Arrow at the switch without a reason to", async () => {
+    await renderWithCapture();
+    modeRadio("Screenshot").focus();
+    // No area yet: nothing to record or copy.
+    await fireEvent.keyDown(modeRadio("Screenshot"), { key: "Enter" });
+    await fireEvent.keyDown(modeRadio("Screenshot"), { key: "ArrowRight", ctrlKey: true });
+    expect(modeRadio("Screenshot")).toHaveAttribute("aria-checked", "true");
+    expect(requestCommit).not.toHaveBeenCalled();
+    expect(startRegionRecording).not.toHaveBeenCalled();
+  });
+
+  it("warns that reselecting a video area drops the screenshot's hidden annotations", async () => {
+    await renderWithCapture();
+    stageProps.current!.onSelectionChange(REGION);
+    stageProps.current!.onSelectionComplete(REGION, true);
+    annotationStore.beginDraft("rectangle", { x: 4, y: 4 });
+    annotationStore.updateDraft({ x: 40, y: 40 });
+    annotationStore.commitDraft();
+    await fireEvent.keyDown(window, { key: "2" });
+    expect((await screen.findByTestId("reselect-discards")).textContent).toContain(
+      "discards the screenshot's 1 annotation",
+    );
+  });
+
+  it("keeps the selection and annotations when switching to video and back", async () => {
+    await renderWithCapture();
+    stageProps.current!.onSelectionChange(REGION);
+    stageProps.current!.onSelectionComplete(REGION, true);
+    expect(await screen.findByRole("toolbar")).toBeInTheDocument();
+    annotationStore.setTool("rectangle");
+    annotationStore.beginDraft("rectangle", { x: 4, y: 4 });
+    annotationStore.updateDraft({ x: 40, y: 40 });
+    annotationStore.commitDraft();
+    expect(annotationStore.annotations).toHaveLength(1);
+
+    await fireEvent.keyDown(window, { key: "2" });
+    // The selected area is now ready to record; the still's tools are gone
+    // but its annotations are only hidden.
+    expect(await screen.findByTestId("start-recording")).toBeInTheDocument();
+    expect(screen.queryByRole("toolbar")).not.toBeInTheDocument();
+    expect(stageProps.current!.recordMode).toBe(true);
+    expect(annotationStore.annotations).toHaveLength(1);
+
+    await fireEvent.keyDown(window, { key: "1" });
+    expect(await screen.findByRole("toolbar")).toBeInTheDocument();
+    expect(screen.queryByTestId("start-recording")).not.toBeInTheDocument();
+    expect(annotationStore.annotations).toHaveLength(1);
+    expect(requestCommit).not.toHaveBeenCalled();
+    expect(startRegionRecording).not.toHaveBeenCalled();
+  });
+
+  it("starts each new capture in the mode its entrypoint asked for", async () => {
+    await renderWithCapture();
+    await fireEvent.click(modeRadio("Video"));
+    publishCapture("next-hotkey-capture");
+    await waitFor(() => expect(modeRadio("Screenshot")).toHaveAttribute("aria-checked", "true"));
+    publishCapture("tray-record", "video");
+    await waitFor(() => expect(modeRadio("Video")).toHaveAttribute("aria-checked", "true"));
+  });
+
+  it("centres the mode switch on the primary display", async () => {
+    getMonitorLayout.mockResolvedValue({
+      status: "ok",
+      data: {
+        monitors: [
+          {
+            id: "left",
+            label: "left",
+            isPrimary: false,
+            bounds: { origin: { x: -1920, y: 0 }, size: { width: 1920, height: 1080 } },
+            scaleFactor: 1,
+            workArea: { origin: { x: -1920, y: 0 }, size: { width: 1920, height: 1080 } },
+          },
+          {
+            id: "primary",
+            label: "primary",
+            isPrimary: true,
+            bounds: { origin: { x: 0, y: 0 }, size: { width: 1920, height: 1080 } },
+            scaleFactor: 1,
+            workArea: { origin: { x: 0, y: 0 }, size: { width: 1920, height: 1080 } },
+          },
+        ],
+      },
+    });
+    window.innerWidth = 1920;
+    window.innerHeight = 540;
     render(OverlayApp);
     await waitFor(() => expect(getSessionSnapshot).toHaveBeenCalled());
-    const bounds = { origin: { x: 100, y: 60 }, size: { width: 320, height: 240 } };
     listeners.get("pixelgrab://capture-ready")?.[0]({
       payload: {
         capture: {
-          captureId: "video",
+          captureId: "two-monitors",
           assetUrl: "data:image/png;base64,AAAA",
-          bounds,
+          bounds: { origin: { x: -1920, y: 0 }, size: { width: 3840, height: 1080 } },
           format: "virtual_desktop",
           capturedAtMs: 0,
-          mode: "video",
         },
       },
     });
-    await waitFor(() => expect(stageProps.current).not.toBeNull());
-    expect(document.body.textContent).toContain("Drag to record");
-    stageProps.current!.onSelectionComplete(bounds, false);
-    await waitFor(() =>
-      expect(startRegionRecording).toHaveBeenCalledWith({
-        monitorId: "m1",
-        region: bounds,
-      }),
-    );
-    expect(requestCommit).not.toHaveBeenCalled();
+    // The overlay is 1920 CSS px wide over 3840 physical px, so the
+    // primary display's centre is at 1440 CSS px, not the seam at 960.
+    await waitFor(() => expect(screen.getByTestId("mode-bar").style.left).toBe("1440px"));
   });
 
   it("keeps the annotation tools available when Ctrl is held on release", async () => {
