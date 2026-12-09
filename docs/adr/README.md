@@ -49,3 +49,4 @@ What other options were considered? Why were they rejected?
 - [ADR-0012](0012-quick-capture-and-editable-sources.md) — Quick capture, reusable previews, and editable source assets
 - [ADR-0013](0013-video-region-recording.md) — Video region recording
 - [ADR-0014](0014-bundle-identifier-and-data-directory.md) — Bundle identifier and per-app data directory rename
+- [ADR-0015](0015-annotation-rendering-and-tools.md) — Anti-aliased annotation rendering, embedded font, and the wider tool set

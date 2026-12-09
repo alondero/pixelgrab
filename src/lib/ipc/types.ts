@@ -407,11 +407,24 @@ export type AnnotationColor = "red" | "green" | "blue" | "yellow" | "white";
 
 export type AnnotationStroke = "thin" | "medium" | "thick";
 
-export type AnnotationKind = "arrow" | "rectangle" | "numbered_badge" | "text" | "blur";
+export type AnnotationKind =
+  | "arrow"
+  | "line"
+  | "rectangle"
+  | "ellipse"
+  | "highlight"
+  | "freehand"
+  | "numbered_badge"
+  | "text"
+  | "blur";
 
 export type AnnotationGeometry =
   | { kind: "arrow"; tail: PhysicalPoint; tip: PhysicalPoint }
+  | { kind: "line"; tail: PhysicalPoint; tip: PhysicalPoint }
   | { kind: "rectangle"; origin: PhysicalPoint; size: PhysicalSize }
+  | { kind: "ellipse"; origin: PhysicalPoint; size: PhysicalSize }
+  | { kind: "highlight"; origin: PhysicalPoint; size: PhysicalSize }
+  | { kind: "freehand"; points: PhysicalPoint[] }
   | { kind: "numbered_badge"; center: PhysicalPoint; radius: number }
   | { kind: "text"; origin: PhysicalPoint; size: PhysicalSize; text: string }
   | { kind: "blur"; origin: PhysicalPoint; size: PhysicalSize; radius: number };
@@ -425,7 +438,7 @@ export interface Annotation {
   number?: number;
 }
 
-export type AnnotationTool = "select" | "arrow" | "rectangle" | "numbered_badge" | "text" | "blur";
+export type AnnotationTool = "select" | AnnotationKind;
 
 export interface SaveCaptureAsRequest {
   /** Set for a revision save; the backend then exports the whole source and rejects a crop. */

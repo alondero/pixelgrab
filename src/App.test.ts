@@ -199,4 +199,10 @@ describe("App", () => {
     expect(await screen.findByRole("region", { name: "Recent screenshots" })).toBeInTheDocument();
     expect(screen.getByTestId("open-settings")).toBeEnabled();
   });
+
+  it("shows the live capture shortcuts on the capture buttons", async () => {
+    render(App);
+    expect(await screen.findByTestId("region-hotkey")).toHaveTextContent("Ctrl+Shift+S");
+    expect(screen.getByTestId("full-screen-hotkey")).toHaveTextContent("Ctrl+Shift+F");
+  });
 });

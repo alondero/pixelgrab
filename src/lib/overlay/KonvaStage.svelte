@@ -1,27 +1,36 @@
 <script lang="ts">
-  // Konva-driven overlay stage. Hosts three layered UI surfaces:
-  //   1. The frozen-frame image + the dim mask / crosshair / region
-  //      selection rectangle (handles the user's crop — tracer-02).
-  //   2. The annotation layer (tracer-04): renders every committed
-  //      annotation plus the in-flight draft, captures pointer events
-  //      for the drawing tools.
-  //   3. The annotation-selection chrome (tracer-06): per-annotation
-  //      bounding boxes + resolved handles, plus the marquee rectangle
-  //      for shift-drag group selection.
+  // Konva-driven capture and editing stage. One pointer pipeline drives:
+  //   1. The frozen frame, the dim mask, the crosshair and the crop
+  //      selection with its resize handles, live size label and pixel loupe.
+  //   2. The annotation layers: every committed annotation plus the
+  //      in-flight draft, previewed exactly as the export will paint them.
+  //   3. The annotation-selection chrome: bounding boxes, handles and the
+  //      Shift-drag marquee.
   //
-  // The three surfaces share a single pointer pipeline. When the
-  // active tool is `select`, the annotation pipeline takes the pointer
-  // (click on an annotation selects it; shift-click toggles; bare
-  // drag creates a marquee). When the tool is arrow/rectangle/etc.,
-  // the annotation pipeline owns the pointer for a draw gesture.
+  // Annotation geometry is crop-local physical pixels; layers convert to
+  // CSS pixels at their boundary (ADR-0003).
 
   import { onMount } from "svelte";
   import Konva from "konva";
   import { convertFileSrc } from "@tauri-apps/api/core";
-  import type { Annotation, PhysicalBounds, PhysicalPoint } from "$lib/ipc/types";
+  import type { Annotation, AnnotationTool, PhysicalBounds, PhysicalPoint } from "$lib/ipc/types";
   import { stageToPhysicalPoint } from "./coordinates";
   import { annotationStore, type TransformHandle } from "$lib/annotation/store.svelte";
-  import type { AnnotationColor, AnnotationStroke } from "$lib/ipc/types";
+  import {
+    ANNOTATION_FONT_FAMILY,
+    COLOR_HEX,
+    TEXT_FONT_PX,
+    TEXT_HALO_PX,
+    TEXT_LINE_HEIGHT,
+    contrastInk,
+    geometryBounds,
+    hitsAnnotation,
+    isSegmentGeometry,
+    loadAnnotationFont,
+    measureTextBox,
+    textPadding,
+  } from "$lib/annotation/shapes";
+  import { annotationNode, type BlurSource } from "./annotationNodes";
 
   // Issue #63: the capture asset may be a local file path (bounded
   // transport) rather than an inline data URL. Local paths load via
@@ -59,12 +68,27 @@
     onSaveAs,
   }: Props = $props();
 
+  type CssRect = { x: number; y: number; width: number; height: number };
+  type CssPoint = { x: number; y: number };
+  type HandlePosition = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
+  type Gesture =
+    | "crop-create"
+    | "crop-resize"
+    | "crop-move"
+    | "draft"
+    | "annotation"
+    | "marquee"
+    | null;
+
   let container: HTMLDivElement;
+  let loupeCanvas = $state<HTMLCanvasElement | null>(null);
   let imageState = $state<"loading" | "ready" | "error">("loading");
   let stage: Konva.Stage | null = null;
   let imageLayer: Konva.Layer | null = null;
   let imageNode: Konva.Image | null = null;
-  // Crop selection (tracer-02).
+  let sourceImage: HTMLImageElement | null = null;
+  let overlayLayer: Konva.Layer | null = null;
+  // Crop selection.
   let dimMaskTop: Konva.Rect | null = null;
   let dimMaskBottom: Konva.Rect | null = null;
   let dimMaskLeft: Konva.Rect | null = null;
@@ -74,85 +98,90 @@
   let cropSelectionRect: Konva.Rect | null = null;
   let cropSelectionBorder: Konva.Rect | null = null;
   let cropHandles: Konva.Rect[] = [];
-  // Annotation layer.
+  // Annotation layers. Highlights live on their own multiply-blended
+  // layer beneath the others, matching the export's paint order.
+  let highlightLayer: Konva.Layer | null = null;
   let annotationLayer: Konva.Layer | null = null;
-  let annotationNodes = new Map<number, Konva.Group>();
-  let draftNode: Konva.Group | null = null;
-  // Annotation selection chrome (tracer-06).
   let annotationSelectionLayer: Konva.Layer | null = null;
-  let selectionBoxNodes = new Map<number, Konva.Rect>();
-  let selectionHandleNodes = new Map<string, Konva.Rect>();
   let marqueeRect: Konva.Rect | null = null;
-  // Region selection state (tracer-02).
-  let dragging = $state(false);
-  let startPoint: { x: number; y: number } | null = null;
-  let pointerPos = $state<{ x: number; y: number } | null>(null);
+
+  let gesture = $state<Gesture>(null);
+  let startPoint: CssPoint | null = null;
+  let startRect: CssRect | null = null;
   let activeCropHandle: HandlePosition | null = null;
+  let marqueeStart: PhysicalPoint | null = null;
+  /// An annotation under the pointer when a draw gesture began. A click
+  /// (no drag) selects it; a drag draws over it.
+  let pendingSelectId: number | null = null;
+  let pointerPos = $state<CssPoint | null>(null);
   let lastSelection = $state<PhysicalBounds | null>(null);
-  // Region-lock flag: once a selection is committed, drawing tools
-  // take over the pointer until the user cancels or commits.
-  let drawingDraft = $state(false);
-  let draftStart: PhysicalPoint | null = null;
-  // Annotation selection gesture state (tracer-06).
-  let marqueeDragging = $state(false);
-  let marqueeStart: { x: number; y: number } | null = null;
-  let annotationDragging = $state(false);
-  // Text editor overlay visibility. Set true at the end of a text
-  // draft drag; reset when the overlay commits or cancels.
-  let textEditing = $state(false);
-  // IME composition flag. When `true`, the editor is mid-CJK or
-  // candidate selection; Enter / Escape are suppressed so the IME's
-  // own confirmation Enter does not commit prematurely.
+  /// The crop as currently drawn (CSS pixels), including mid-drag.
+  let liveCrop = $state<CssRect | null>(null);
+  let cursor = $state("crosshair");
+  let fontLoaded = $state(false);
+  /// Hex colour under the pointer, when the frozen image is readable.
+  let loupeHex = $state<string | null>(null);
+  let pixelReadsBlocked = false;
+
+  // Inline text editing. `id === null` edits the store's text draft;
+  // otherwise an existing annotation is being re-edited.
+  let textEdit = $state<{ id: number | null; origin: PhysicalPoint } | null>(null);
+  let textValue = $state("");
+  // IME composition flag: Enter / Escape belong to the IME while true.
   let isComposing = $state(false);
 
-  type HandlePosition = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
-
   const CROP_HANDLE_SIZE = 10;
-  const ANNOTATION_HANDLE_SIZE = 8;
+  const ANNOTATION_HANDLE_SIZE = 9;
   const MIN_SELECTION_DIM = 4;
+  const HIT_SLOP_CSS = 6;
+  const LOUPE_CSS = 132;
+  const LOUPE_SAMPLES = 11;
 
-  // Palette mirror: must agree with `crates/pixelgrab-contracts/src/annotation.rs`
-  // `AnnotationColor::rgba` so the Konva preview and the rasterized
-  // export use the same hue.
-  const COLOR_HEX: Record<AnnotationColor, string> = {
-    red: "#e53b3b",
-    green: "#3be55c",
-    blue: "#3b82e5",
-    yellow: "#f6e33b",
-    white: "#ffffff",
-  };
-
-  const STROKE_PX: Record<AnnotationStroke, number> = {
-    thin: 2,
-    medium: 4,
-    thick: 8,
+  const TOOL_KEYS: Record<string, AnnotationTool> = {
+    v: "select",
+    a: "arrow",
+    l: "line",
+    r: "rectangle",
+    o: "ellipse",
+    h: "highlight",
+    p: "freehand",
+    n: "numbered_badge",
+    t: "text",
+    b: "blur",
   };
 
   function clampPositive(value: number) {
     return Math.max(0, Math.round(value));
   }
 
-  function emitPhysicalSelection(
-    rect: { x: number; y: number; width: number; height: number } | null,
-  ) {
-    if (!rect) {
-      lastSelection = null;
-      onSelectionChange(null);
-      return;
-    }
-    const scaleX = bounds.size.width / stageWidth;
-    const scaleY = bounds.size.height / stageHeight;
-    const physical: PhysicalBounds = {
+  function scaleX(): number {
+    return stageWidth / bounds.size.width;
+  }
+
+  function scaleY(): number {
+    return stageHeight / bounds.size.height;
+  }
+
+  function cssToPhysicalRect(rect: CssRect): PhysicalBounds {
+    return {
       origin: {
-        x: bounds.origin.x + Math.round(rect.x * scaleX),
-        y: bounds.origin.y + Math.round(rect.y * scaleY),
+        x: bounds.origin.x + Math.round(rect.x / scaleX()),
+        y: bounds.origin.y + Math.round(rect.y / scaleY()),
       },
       size: {
-        width: Math.round(rect.width * scaleX),
-        height: Math.round(rect.height * scaleY),
+        width: Math.round(rect.width / scaleX()),
+        height: Math.round(rect.height / scaleY()),
       },
     };
-    if (physical.size.width < 4 || physical.size.height < 4) {
+  }
+
+  function emitPhysicalSelection(rect: CssRect | null) {
+    const physical = rect ? cssToPhysicalRect(rect) : null;
+    if (
+      !physical ||
+      physical.size.width < MIN_SELECTION_DIM ||
+      physical.size.height < MIN_SELECTION_DIM
+    ) {
       lastSelection = null;
       onSelectionChange(null);
       return;
@@ -163,40 +192,44 @@
 
   /// Convert a CSS-pixel pointer position inside the stage to a
   /// physical-pixel position inside the active crop. Returns `null`
-  /// when the pointer is outside the crop rectangle (so a draft cannot
-  /// be created off-canvas).
-  function pointerToCropLocal(
-    pos: { x: number; y: number },
-    crop: { x: number; y: number; width: number; height: number },
-  ): PhysicalPoint | null {
-    if (
-      pos.x < crop.x ||
-      pos.x > crop.x + crop.width ||
-      pos.y < crop.y ||
-      pos.y > crop.y + crop.height
-    ) {
-      return null;
-    }
-    const local = stageToPhysicalPoint({ x: pos.x - crop.x, y: pos.y - crop.y }, bounds.size, {
+  /// when the pointer is outside the crop rectangle.
+  function pointerToCropLocal(pos: CssPoint, crop: CssRect): PhysicalPoint | null {
+    if (!insideRect(pos, crop)) return null;
+    return clampedCropLocal(pos, crop);
+  }
+
+  /// Like `pointerToCropLocal`, but clamps an outside pointer to the crop
+  /// edge so a drag that leaves the crop keeps tracking.
+  function clampedCropLocal(pos: CssPoint, crop: CssRect): PhysicalPoint {
+    const x = Math.min(Math.max(pos.x, crop.x), crop.x + crop.width);
+    const y = Math.min(Math.max(pos.y, crop.y), crop.y + crop.height);
+    const local = stageToPhysicalPoint({ x: x - crop.x, y: y - crop.y }, bounds.size, {
       width: stageWidth,
       height: stageHeight,
     });
     return { x: clampPositive(local.x), y: clampPositive(local.y) };
   }
 
-  function cropCssRect(): { x: number; y: number; width: number; height: number } | null {
+  function insideRect(pos: CssPoint, rect: CssRect): boolean {
+    return (
+      pos.x >= rect.x &&
+      pos.x <= rect.x + rect.width &&
+      pos.y >= rect.y &&
+      pos.y <= rect.y + rect.height
+    );
+  }
+
+  function cropCssRect(): CssRect | null {
     if (!lastSelection) return null;
-    const scaleX = stageWidth / bounds.size.width;
-    const scaleY = stageHeight / bounds.size.height;
     return {
-      x: (lastSelection.origin.x - bounds.origin.x) * scaleX,
-      y: (lastSelection.origin.y - bounds.origin.y) * scaleY,
-      width: lastSelection.size.width * scaleX,
-      height: lastSelection.size.height * scaleY,
+      x: (lastSelection.origin.x - bounds.origin.x) * scaleX(),
+      y: (lastSelection.origin.y - bounds.origin.y) * scaleY(),
+      width: lastSelection.size.width * scaleX(),
+      height: lastSelection.size.height * scaleY(),
     };
   }
 
-  function updateDimMask(rect: { x: number; y: number; width: number; height: number } | null) {
+  function updateDimMask(rect: CssRect | null) {
     if (!dimMaskTop || !dimMaskBottom || !dimMaskLeft || !dimMaskRight || !stage) {
       return;
     }
@@ -363,9 +396,11 @@
     return rect.width > 0 && rect.height > 0 ? rect : null;
   }
 
-  function redrawCropOverlay(rect: { x: number; y: number; width: number; height: number } | null) {
+  function redrawCropOverlay(rect: CssRect | null) {
+    liveCrop = rect && rect.width > 0 && rect.height > 0 ? rect : null;
     if (!cropSelectionRect || !cropSelectionBorder || !stage) return;
     if (!rect) {
+      cropSelectionRect.size({ width: 0, height: 0 });
       cropSelectionRect.visible(false);
       cropSelectionBorder.visible(false);
       updateDimMask(null);
@@ -379,11 +414,14 @@
     cropSelectionBorder.size({ width: rect.width, height: rect.height });
     cropSelectionBorder.visible(!fixedSelection);
     updateDimMask(rect);
-    positionCropHandles(rect);
+    positionCropHandles(gesture === "crop-create" ? null : rect);
   }
 
   function updateCrosshair() {
-    if (fixedSelection || !crosshairH || !crosshairV || !stage || !pointerPos) {
+    // The crosshair guides the first drag; once a crop exists it would
+    // only clutter the annotation work.
+    const show = !fixedSelection && !!pointerPos && (!lastSelection || gesture === "crop-create");
+    if (!show || !crosshairH || !crosshairV || !stage || !pointerPos) {
       crosshairH?.visible(false);
       crosshairV?.visible(false);
       return;
@@ -394,341 +432,210 @@
     crosshairV.visible(true);
   }
 
+  // ---- Pixel loupe --------------------------------------------------
+
+  let loupeVisible = $derived(
+    !fixedSelection &&
+      imageState === "ready" &&
+      pointerPos !== null &&
+      (lastSelection === null || gesture === "crop-create" || gesture === "crop-resize"),
+  );
+
+  /// Physical desktop coordinate under the pointer.
+  let pointerPhysical = $derived(
+    pointerPos
+      ? {
+          x: bounds.origin.x + Math.floor(pointerPos.x / scaleX()),
+          y: bounds.origin.y + Math.floor(pointerPos.y / scaleY()),
+        }
+      : null,
+  );
+
+  let loupePosition = $derived.by(() => {
+    if (!pointerPos) return { left: 0, top: 0 };
+    const gap = 22;
+    const height = LOUPE_CSS + 30;
+    const left =
+      pointerPos.x + gap + LOUPE_CSS > stageWidth
+        ? pointerPos.x - gap - LOUPE_CSS
+        : pointerPos.x + gap;
+    const top =
+      pointerPos.y + gap + height > stageHeight ? pointerPos.y - gap - height : pointerPos.y + gap;
+    return { left: Math.max(4, left), top: Math.max(4, top) };
+  });
+
+  function drawLoupe() {
+    if (!loupeVisible || !loupeCanvas || !sourceImage || !pointerPos) return;
+    let context: CanvasRenderingContext2D | null = null;
+    try {
+      context = loupeCanvas.getContext("2d");
+    } catch {
+      context = null;
+    }
+    if (!context) return;
+    const imageScaleX = sourceImage.naturalWidth / stageWidth;
+    const imageScaleY = sourceImage.naturalHeight / stageHeight;
+    const centreX = Math.floor(pointerPos.x * imageScaleX);
+    const centreY = Math.floor(pointerPos.y * imageScaleY);
+    const half = Math.floor(LOUPE_SAMPLES / 2);
+    const size = loupeCanvas.width;
+    const cell = size / LOUPE_SAMPLES;
+    context.imageSmoothingEnabled = false;
+    context.fillStyle = "#0e1016";
+    context.fillRect(0, 0, size, size);
+    context.drawImage(
+      sourceImage,
+      centreX - half,
+      centreY - half,
+      LOUPE_SAMPLES,
+      LOUPE_SAMPLES,
+      0,
+      0,
+      size,
+      size,
+    );
+    // Outline the exact pixel under the pointer.
+    context.strokeStyle = "rgba(0, 0, 0, 0.85)";
+    context.lineWidth = 3;
+    context.strokeRect(half * cell, half * cell, cell, cell);
+    context.strokeStyle = "#ffffff";
+    context.lineWidth = 1.5;
+    context.strokeRect(half * cell, half * cell, cell, cell);
+    if (pixelReadsBlocked) return;
+    try {
+      // Sample from the middle of the centre cell we just drew.
+      const data = context.getImageData(
+        Math.floor(half * cell + cell / 2),
+        Math.floor(half * cell + cell / 2),
+        1,
+        1,
+      ).data;
+      loupeHex =
+        "#" + [data[0], data[1], data[2]].map((v) => v.toString(16).padStart(2, "0")).join("");
+    } catch {
+      // The frozen frame came from another origin without CORS, so the
+      // canvas cannot be read. The magnifier still works; skip the hex.
+      pixelReadsBlocked = true;
+      loupeHex = null;
+    }
+  }
+
   // ---- Annotation rendering ----------------------------------------
 
-  /// Map an annotation to a Konva node tree. The geometry lives in
-  /// crop-local physical pixels; the layer translates by the crop's
-  /// CSS offset so the drawn shape aligns with the user's pointer.
-  function annotationNode(annotation: Annotation, isDraft: boolean): Konva.Group {
-    const strokeWidth = STROKE_PX[annotation.stroke];
-    const color = COLOR_HEX[annotation.color];
-    const opacity = isDraft ? 0.6 : 1;
-    const listening = !isDraft;
-    if (annotation.geometry.kind === "arrow") {
-      const group = new Konva.Group({ listening, opacity });
-      const { tail, tip } = annotation.geometry;
-      group.add(
-        new Konva.Line({
-          points: [tail.x, tail.y, tip.x, tip.y],
-          stroke: color,
-          strokeWidth,
-          lineCap: "round",
-          lineJoin: "round",
-          listening: false,
-        }),
-      );
-      // Head triangle.
-      const dx = tail.x - tip.x;
-      const dy = tail.y - tip.y;
-      const len = Math.hypot(dx, dy);
-      if (len > 0) {
-        const ux = dx / len;
-        const uy = dy / len;
-        const headLen = Math.min(strokeWidth * 4, 32);
-        const halfWidth = headLen * 0.6;
-        const baseX = tip.x + ux * headLen;
-        const baseY = tip.y + uy * headLen;
-        const perpX = -uy;
-        const perpY = ux;
-        group.add(
-          new Konva.Line({
-            points: [
-              tip.x,
-              tip.y,
-              baseX + perpX * halfWidth,
-              baseY + perpY * halfWidth,
-              baseX - perpX * halfWidth,
-              baseY - perpY * halfWidth,
-            ],
-            closed: true,
-            fill: color,
-            stroke: color,
-            strokeWidth: 1,
-            listening: false,
-          }),
-        );
-      }
-      // The hit area is a thick stroked line so a thin arrow is
-      // still clickable without ballooning the visible stroke.
-      group.add(
-        new Konva.Line({
-          points: [tail.x, tail.y, tip.x, tip.y],
-          stroke: "rgba(0,0,0,0.001)",
-          strokeWidth: Math.max(strokeWidth + 8, 12),
-          listening: true,
-        }),
-      );
-      return group;
-    }
-    if (annotation.geometry.kind === "rectangle") {
-      const { origin, size } = annotation.geometry;
-      const group = new Konva.Group({ listening, opacity });
-      group.add(
-        new Konva.Rect({
-          x: origin.x,
-          y: origin.y,
-          width: size.width,
-          height: size.height,
-          stroke: color,
-          strokeWidth,
-          listening: false,
-        }),
-      );
-      // Invisible hit area for the body-drag.
-      group.add(
-        new Konva.Rect({
-          x: origin.x,
-          y: origin.y,
-          width: Math.max(size.width, 4),
-          height: Math.max(size.height, 4),
-          fill: "rgba(0,0,0,0.001)",
-          listening: true,
-        }),
-      );
-      return group;
-    }
-    if (annotation.geometry.kind === "numbered_badge") {
-      const { center, radius } = annotation.geometry;
-      const group = new Konva.Group({ listening, opacity });
-      group.add(
-        new Konva.Circle({
-          x: center.x,
-          y: center.y,
-          radius,
-          fill: color,
-          stroke: "#1a1a1a",
-          strokeWidth: Math.max(1, strokeWidth / 2),
-          listening: false,
-        }),
-      );
-      if (annotation.number !== undefined) {
-        const digits = String(annotation.number);
-        group.add(
-          new Konva.Text({
-            x: center.x - radius,
-            y: center.y - radius * 0.4,
-            width: radius * 2,
-            text: digits,
-            fontSize: radius * 0.9,
-            fontStyle: "bold",
-            align: "center",
-            fill: digitFillForColor(color),
-            listening: false,
-          }),
-        );
-      }
-      // Hit area: a circle slightly larger than the visible badge.
-      group.add(
-        new Konva.Circle({
-          x: center.x,
-          y: center.y,
-          radius: radius + 4,
-          fill: "rgba(0,0,0,0.001)",
-          listening: true,
-        }),
-      );
-      return group;
-    }
-    if (annotation.geometry.kind === "text") {
-      const { origin, size, text } = annotation.geometry;
-      const group = new Konva.Group({ listening, opacity });
-      group.add(
-        new Konva.Rect({
-          x: origin.x,
-          y: origin.y,
-          width: Math.max(size.width, 4),
-          height: Math.max(size.height, 4),
-          fill: "rgba(255, 255, 255, 0.85)",
-          stroke: "#4f46e5",
-          strokeWidth: 1,
-          dash: [4, 3],
-          listening: false,
-        }),
-      );
-      if (text) {
-        group.add(
-          new Konva.Text({
-            x: origin.x + 4,
-            y: origin.y + 4,
-            width: Math.max(size.width - 8, 0),
-            height: Math.max(size.height - 8, 0),
-            text,
-            fontSize: 14,
-            fontFamily: "system-ui, sans-serif",
-            fill: "#141414",
-            listening: false,
-          }),
-        );
-      }
-      group.add(
-        new Konva.Rect({
-          x: origin.x,
-          y: origin.y,
-          width: Math.max(size.width, 4),
-          height: Math.max(size.height, 4),
-          fill: "rgba(0,0,0,0.001)",
-          listening: true,
-        }),
-      );
-      return group;
-    }
-    if (annotation.geometry.kind === "blur") {
-      const { origin, size } = annotation.geometry;
-      const group = new Konva.Group({ listening, opacity });
-      group.add(
-        new Konva.Rect({
-          x: origin.x,
-          y: origin.y,
-          width: Math.max(size.width, 4),
-          height: Math.max(size.height, 4),
-          fill: "rgba(0, 0, 0, 0.4)",
-          stroke: "#4f46e5",
-          strokeWidth: 1,
-          dash: [4, 3],
-          listening: false,
-        }),
-      );
-      group.add(
-        new Konva.Rect({
-          x: origin.x,
-          y: origin.y,
-          width: Math.max(size.width, 4),
-          height: Math.max(size.height, 4),
-          fill: "rgba(0,0,0,0.001)",
-          listening: true,
-        }),
-      );
-      return group;
-    }
-    return new Konva.Group({ listening: false });
+  function blurSource(): BlurSource | null {
+    if (!sourceImage || !lastSelection || imageState !== "ready") return null;
+    const imageScaleX = sourceImage.naturalWidth / bounds.size.width;
+    const imageScaleY = sourceImage.naturalHeight / bounds.size.height;
+    return {
+      image: sourceImage,
+      cropX: (lastSelection.origin.x - bounds.origin.x) * imageScaleX,
+      cropY: (lastSelection.origin.y - bounds.origin.y) * imageScaleY,
+      scaleX: imageScaleX,
+      scaleY: imageScaleY,
+    };
   }
 
-  /// Compute the badge digit colour that contrasts with the badge
-  /// fill. Mirrors `digit_color_for_luminance` in the Rust rasterizer
-  /// so the Konva preview and the flattened PNG agree.
-  function digitFillForColor(hex: string): string {
-    const h = hex.replace("#", "");
-    const r = parseInt(h.slice(0, 2), 16) / 255;
-    const g = parseInt(h.slice(2, 4), 16) / 255;
-    const b = parseInt(h.slice(4, 6), 16) / 255;
-    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    return lum < 0.5 ? "#ffffff" : "#141414";
-  }
-
-  /// Find the annotation under a CSS pointer position. The check uses
-  /// the per-geometry hit rules (line-distance for arrows, rectangle
-  /// containment for box geometries, distance for badges). Returns
-  /// `null` when no annotation contains the pointer.
-  function annotationHitTest(pos: { x: number; y: number }): Annotation | null {
+  /// Find the topmost annotation under a CSS pointer position.
+  function annotationHitTest(pos: CssPoint): Annotation | null {
     const crop = cropCssRect();
     if (!crop) return null;
     const local = pointerToCropLocal(pos, crop);
     if (!local) return null;
-    // Iterate top-down so the highest-z-order annotation wins.
+    const tolerance = HIT_SLOP_CSS / scaleX();
     const sorted = [...annotationStore.annotations].sort((a, b) => b.zOrder - a.zOrder);
     for (const ann of sorted) {
-      if (annotationContainsLocal(ann, local)) return ann;
+      if (hitsAnnotation(ann, local, tolerance)) return ann;
     }
     return null;
   }
 
-  function annotationContainsLocal(ann: Annotation, p: PhysicalPoint): boolean {
-    const g = ann.geometry;
-    if (g.kind === "arrow") {
-      return distanceToSegment(p, g.tail, g.tip) <= Math.max(8, STROKE_PX[ann.stroke] + 4);
+  /// Whether the pointer is inside the bounding box of a selected
+  /// annotation, which grabs the selection for a move.
+  function insideSelectedBounds(pos: CssPoint): boolean {
+    const crop = cropCssRect();
+    if (!crop) return false;
+    const local = pointerToCropLocal(pos, crop);
+    if (!local) return false;
+    for (const ann of annotationStore.annotations) {
+      if (!annotationStore.isSelected(ann.id)) continue;
+      const b = geometryBounds(ann.geometry);
+      if (
+        local.x >= b.origin.x &&
+        local.x <= b.origin.x + b.size.width &&
+        local.y >= b.origin.y &&
+        local.y <= b.origin.y + b.size.height
+      ) {
+        return true;
+      }
     }
-    if (g.kind === "rectangle" || g.kind === "text" || g.kind === "blur") {
-      return (
-        p.x >= g.origin.x &&
-        p.x <= g.origin.x + g.size.width &&
-        p.y >= g.origin.y &&
-        p.y <= g.origin.y + g.size.height
-      );
-    }
-    // Numbered badge: distance to the centre ≤ radius.
-    const dx = p.x - g.center.x;
-    const dy = p.y - g.center.y;
-    return Math.hypot(dx, dy) <= g.radius + 4;
+    return false;
   }
 
-  function distanceToSegment(p: PhysicalPoint, a: PhysicalPoint, b: PhysicalPoint): number {
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const len2 = dx * dx + dy * dy;
-    if (len2 === 0) return Math.hypot(p.x - a.x, p.y - a.y);
-    const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
-    const proj = { x: a.x + t * dx, y: a.y + t * dy };
-    return Math.hypot(p.x - proj.x, p.y - proj.y);
+  function placeLayer(layer: Konva.Layer | null, crop: CssRect | null) {
+    if (!layer) return;
+    layer.position(crop ? { x: crop.x, y: crop.y } : { x: 0, y: 0 });
+    // Annotation geometry is stored in physical framebuffer pixels while
+    // Konva draws in stage CSS pixels. Convert at the layer boundary.
+    layer.scale({ x: scaleX(), y: scaleY() });
   }
 
   function rerenderAnnotations() {
     if (!annotationLayer) return;
     annotationLayer.destroyChildren();
-    annotationNodes = new Map();
+    highlightLayer?.destroyChildren();
     const crop = cropCssRect();
-    if (crop) {
-      annotationLayer.position({ x: crop.x, y: crop.y });
-    } else {
-      annotationLayer.position({ x: 0, y: 0 });
-    }
-    // Annotation geometry is stored in physical framebuffer pixels while
-    // Konva draws in stage CSS pixels. Keep this conversion at the layer
-    // boundary so arrows, boxes, badges, text, blur, and drafts all align.
-    annotationLayer.scale({
-      x: stageWidth / bounds.size.width,
-      y: stageHeight / bounds.size.height,
-    });
-    for (const annotation of annotationStore.annotations) {
-      const node = annotationNode(annotation, false);
-      const id = annotation.id;
-      // Attach the annotation id so a click handler can resolve the
-      // underlying entity without a separate lookup.
-      (node as unknown as { __annotationId?: number }).__annotationId = id;
-      annotationLayer.add(node);
-      annotationNodes.set(id, node);
-    }
+    placeLayer(annotationLayer, crop);
+    placeLayer(highlightLayer, crop);
+    const source = blurSource();
+    const editingId = textEdit?.id ?? null;
+    const ordered = [...annotationStore.annotations].sort(
+      (a, b) => a.zOrder - b.zOrder || a.id - b.id,
+    );
     const draft = annotationStore.draft;
-    if (draft) {
-      draftNode = annotationNode(draft, true);
-      annotationLayer.add(draftNode);
-    } else {
-      draftNode = null;
+    const all = draft ? [...ordered, draft] : ordered;
+    for (const annotation of all) {
+      // The annotation being re-edited is shown by the text editor.
+      if (annotation.id === editingId) continue;
+      const node = annotationNode(annotation, annotation === draft, source);
+      const target =
+        annotation.geometry.kind === "highlight"
+          ? (highlightLayer ?? annotationLayer)
+          : annotationLayer;
+      target.add(node);
     }
+    highlightLayer?.draw();
     annotationLayer.draw();
   }
 
-  // Svelte action: focus the bound element on mount. Used by the
-  // text-editor textarea so the keyboard lands on the editor
-  // immediately after a drag-to-size commit. Avoids the
-  // `a11y-autofocus` lint that the raw `autofocus` attribute
-  // triggers.
+  // Svelte action: focus the bound element on mount so the keyboard
+  // lands in the text editor immediately.
   function focusOnMount(node: HTMLTextAreaElement) {
     node.focus();
+    // Re-editing continues the existing text rather than replacing it.
+    // The double-click that opened the field would otherwise leave the
+    // browser's word selection on it, so the first key replaced the text.
+    const caretToEnd = () => node.setSelectionRange(node.value.length, node.value.length);
+    caretToEnd();
+    requestAnimationFrame(caretToEnd);
     return {};
   }
 
-  // ---- Annotation selection chrome (tracer-06) ---------------------
+  // ---- Annotation selection chrome ---------------------------------
 
-  /// Refresh the selection chrome (bounding box + handles) for every
-  /// selected annotation. Called whenever the selection set, the
-  /// annotations, or the crop rect changes.
   function rerenderSelection() {
     if (!annotationSelectionLayer) return;
     annotationSelectionLayer.destroyChildren();
-    selectionBoxNodes = new Map();
-    selectionHandleNodes = new Map();
-    // `destroyChildren()` also destroys the marquee node created during
-    // mount. Recreate it on every redraw or the first selection click makes
-    // subsequent Shift-marquee gestures inert.
+    // `destroyChildren()` also destroys the marquee node. Recreate it on
+    // every redraw or later Shift-marquee gestures become inert.
     marqueeRect = new Konva.Rect({
       x: 0,
       y: 0,
       width: 0,
       height: 0,
-      stroke: "#4f46e5",
+      stroke: "#7f83ff",
       strokeWidth: 1,
       dash: [3, 3],
-      fill: "rgba(79, 70, 229, 0.08)",
+      fill: "rgba(94, 98, 245, 0.12)",
       visible: false,
       listening: false,
     });
@@ -738,94 +645,52 @@
       annotationSelectionLayer.draw();
       return;
     }
-    const scaleX = stageWidth / bounds.size.width;
-    const scaleY = stageHeight / bounds.size.height;
-    // Selection geometry shares the physical-pixel annotation coordinate
-    // system. Scale at the layer boundary; the marquee is converted to
-    // physical coordinates before it is drawn as well.
-    annotationSelectionLayer.position({ x: crop.x, y: crop.y });
-    annotationSelectionLayer.scale({ x: scaleX, y: scaleY });
+    const sx = scaleX();
+    const sy = scaleY();
+    placeLayer(annotationSelectionLayer, crop);
     for (const ann of annotationStore.annotations) {
-      if (!annotationStore.isSelected(ann.id)) continue;
-      const rect = annotationBoundsLocal(ann);
-      if (!rect) continue;
-      const box = new Konva.Rect({
-        x: rect.origin.x,
-        y: rect.origin.y,
-        width: rect.size.width,
-        height: rect.size.height,
-        stroke: "#4f46e5",
-        strokeWidth: 1,
-        dash: [4, 3],
-        listening: false,
-      });
-      annotationSelectionLayer.add(box);
-      selectionBoxNodes.set(ann.id, box);
-      // Per-geometry handles.
+      if (!annotationStore.isSelected(ann.id) || ann.id === textEdit?.id) continue;
+      const rect = geometryBounds(ann.geometry);
+      if (!isSegmentGeometry(ann.geometry)) {
+        // A bounding box around a segment is noise; its two endpoint
+        // handles already show what is selected.
+        const grow = 3 / sx;
+        annotationSelectionLayer.add(
+          new Konva.Rect({
+            x: rect.origin.x - grow,
+            y: rect.origin.y - grow,
+            width: rect.size.width + grow * 2,
+            height: rect.size.height + grow * 2,
+            stroke: "#7f83ff",
+            strokeWidth: 1.25 / sx,
+            dash: [4 / sx, 3 / sx],
+            listening: false,
+          }),
+        );
+      }
       for (const handle of annotationStore.handlesFor(ann)) {
-        const handleRect = createAnnotationHandle(ann.id, handle, rect, scaleX, scaleY);
-        if (handleRect) {
-          annotationSelectionLayer.add(handleRect);
-          selectionHandleNodes.set(handleKey(ann.id, handle), handleRect);
-        }
+        if (handle === "move") continue;
+        const at = annotationHandlePosition(ann.id, handle, rect);
+        if (!at) continue;
+        const sizeX = ANNOTATION_HANDLE_SIZE / sx;
+        const sizeY = ANNOTATION_HANDLE_SIZE / sy;
+        annotationSelectionLayer.add(
+          new Konva.Rect({
+            x: at.x - sizeX / 2,
+            y: at.y - sizeY / 2,
+            width: sizeX,
+            height: sizeY,
+            // Endpoint handles are round, box handles square.
+            cornerRadius: isSegmentGeometry(ann.geometry) ? sizeX / 2 : 1.5 / sx,
+            fill: "white",
+            stroke: "#5b5ef6",
+            strokeWidth: 1.5 / sx,
+            listening: false,
+          }),
+        );
       }
     }
     annotationSelectionLayer.draw();
-  }
-
-  function handleKey(id: number, handle: TransformHandle): string {
-    return `${id}:${handle}`;
-  }
-
-  function createAnnotationHandle(
-    id: number,
-    handle: TransformHandle,
-    rect: { origin: { x: number; y: number }; size: { width: number; height: number } },
-    scaleX: number,
-    scaleY: number,
-  ): Konva.Rect | null {
-    if (handle === "move") return null; // The body itself is the move handle.
-    let x: number;
-    let y: number;
-    if (handle === "tail") {
-      // We don't know tail without geometry; the caller passes the
-      // bounding rect, so use the closest corner as a stub for the
-      // tail handle. The exact handle position is computed by
-      // `annotationHandlePosition` below.
-      return null;
-    }
-    if (handle === "tip") {
-      return null;
-    }
-    if (handle === "left") {
-      x = rect.origin.x;
-      y = rect.origin.y + rect.size.height / 2;
-    } else if (handle === "right") {
-      x = rect.origin.x + rect.size.width;
-      y = rect.origin.y + rect.size.height / 2;
-    } else {
-      const r = annotationHandlePosition(id, handle, rect);
-      if (!r) return null;
-      x = r.x;
-      y = r.y;
-    }
-    // Convert from physical to CSS pixels so the handle size stays
-    // constant on screen regardless of the crop scale.
-    const sizeX = ANNOTATION_HANDLE_SIZE / scaleX;
-    const sizeY = ANNOTATION_HANDLE_SIZE / scaleY;
-    const handleRect = new Konva.Rect({
-      x: x - sizeX / 2,
-      y: y - sizeY / 2,
-      width: sizeX,
-      height: sizeY,
-      fill: "white",
-      stroke: "#4f46e5",
-      strokeWidth: 1.5,
-      listening: true,
-    });
-    (handleRect as unknown as { __annotationId?: number }).__annotationId = id;
-    (handleRect as unknown as { __annotationHandle?: TransformHandle }).__annotationHandle = handle;
-    return handleRect;
   }
 
   /// Compute the physical-pixel position of an annotation handle
@@ -867,40 +732,8 @@
     return null;
   }
 
-  /// Compute the bounding box of an annotation in physical pixels.
-  /// Mirrors the store's `annotationBounds` (kept duplicated here so
-  /// the overlay can render the chrome without traversing the store
-  /// on every refresh).
-  function annotationBoundsLocal(ann: Annotation): {
-    origin: { x: number; y: number };
-    size: { width: number; height: number };
-  } | null {
-    const g = ann.geometry;
-    if (g.kind === "arrow") {
-      const x = Math.min(g.tail.x, g.tip.x);
-      const y = Math.min(g.tail.y, g.tip.y);
-      const right = Math.max(g.tail.x, g.tip.x);
-      const bottom = Math.max(g.tail.y, g.tip.y);
-      return {
-        origin: { x, y },
-        size: { width: Math.max(0, right - x), height: Math.max(0, bottom - y) },
-      };
-    }
-    if (g.kind === "rectangle" || g.kind === "text" || g.kind === "blur") {
-      return {
-        origin: { x: g.origin.x, y: g.origin.y },
-        size: { width: g.size.width, height: g.size.height },
-      };
-    }
-    return {
-      origin: { x: g.center.x - g.radius, y: g.center.y - g.radius },
-      size: { width: g.radius * 2, height: g.radius * 2 },
-    };
-  }
-
-  /// Hit-test for the annotation selection chrome. Returns the
-  /// `(id, handle)` of the matching handle, or `null` when none.
-  function annotationHandleHitTest(pos: { x: number; y: number }): {
+  /// Hit-test the handles of the selected annotations.
+  function annotationHandleHitTest(pos: CssPoint): {
     id: number;
     handle: TransformHandle;
   } | null {
@@ -908,19 +741,16 @@
     if (!crop) return null;
     const local = pointerToCropLocal(pos, crop);
     if (!local) return null;
-    const scaleX = stageWidth / bounds.size.width;
-    const scaleY = stageHeight / bounds.size.height;
-    const toleranceX = ANNOTATION_HANDLE_SIZE / scaleX;
-    const toleranceY = ANNOTATION_HANDLE_SIZE / scaleY;
+    const toleranceX = ANNOTATION_HANDLE_SIZE / scaleX();
+    const toleranceY = ANNOTATION_HANDLE_SIZE / scaleY();
     for (const ann of annotationStore.annotations) {
       if (!annotationStore.isSelected(ann.id)) continue;
-      const rect = annotationBoundsLocal(ann);
-      if (!rect) continue;
+      const rect = geometryBounds(ann.geometry);
       for (const handle of annotationStore.handlesFor(ann)) {
         if (handle === "move") continue;
-        const pos2 = annotationHandlePosition(ann.id, handle, rect);
-        if (!pos2) continue;
-        if (Math.abs(pos2.x - local.x) <= toleranceX && Math.abs(pos2.y - local.y) <= toleranceY) {
+        const at = annotationHandlePosition(ann.id, handle, rect);
+        if (!at) continue;
+        if (Math.abs(at.x - local.x) <= toleranceX && Math.abs(at.y - local.y) <= toleranceY) {
           return { id: ann.id, handle };
         }
       }
@@ -928,97 +758,184 @@
     return null;
   }
 
+  // ---- Text editing --------------------------------------------------
+
+  function beginTextDraft(local: PhysicalPoint) {
+    const stroke = annotationStore.stroke;
+    const pad = textPadding(stroke);
+    const lineHeight = TEXT_FONT_PX[stroke] * TEXT_LINE_HEIGHT;
+    // Put the first line's vertical centre where the user clicked.
+    const origin = { x: local.x - pad, y: Math.round(local.y - pad - lineHeight / 2) };
+    annotationStore.beginDraft("text", origin);
+    textValue = "";
+    textEdit = { id: null, origin };
+  }
+
+  function beginTextEdit(annotation: Annotation) {
+    if (annotation.geometry.kind !== "text") return;
+    annotationStore.selectOnly(annotation.id);
+    textValue = annotation.geometry.text;
+    textEdit = { id: annotation.id, origin: { ...annotation.geometry.origin } };
+    rerenderAnnotations();
+    rerenderSelection();
+  }
+
+  function commitTextEdit() {
+    const edit = textEdit;
+    if (!edit) return;
+    textEdit = null;
+    const text = textValue.replace(/\s+$/u, "");
+    if (edit.id === null) {
+      const stroke = annotationStore.draft?.stroke ?? annotationStore.stroke;
+      annotationStore.commitText(text, measureTextBox(text, stroke));
+    } else {
+      const ann = annotationStore.annotations.find((a) => a.id === edit.id);
+      if (ann) annotationStore.updateText(edit.id, text, measureTextBox(text, ann.stroke));
+    }
+    textValue = "";
+    rerenderAnnotations();
+    rerenderSelection();
+  }
+
+  function cancelTextEdit() {
+    const edit = textEdit;
+    if (!edit) return;
+    textEdit = null;
+    textValue = "";
+    if (edit.id === null) annotationStore.cancelDraft();
+    rerenderAnnotations();
+    rerenderSelection();
+  }
+
+  /// Style of the annotation being typed: the draft's, or the edited one's.
+  let textEditStyle = $derived.by(() => {
+    if (!textEdit) return null;
+    const ann =
+      textEdit.id === null
+        ? annotationStore.draft
+        : (annotationStore.annotations.find((a) => a.id === textEdit!.id) ?? null);
+    if (!ann) return null;
+    const crop = cropCssRect();
+    if (!crop) return null;
+    const pad = textPadding(ann.stroke);
+    const fontPx = TEXT_FONT_PX[ann.stroke] * scaleY();
+    const color = COLOR_HEX[ann.color];
+    // Re-measure as the user types so the field grows with the text.
+    void fontLoaded;
+    const box = measureTextBox(textValue || " ", ann.stroke);
+    return {
+      left: crop.x + (textEdit.origin.x + pad) * scaleX(),
+      top: crop.y + (textEdit.origin.y + pad) * scaleY(),
+      width: (box.width - pad * 2) * scaleX() + fontPx,
+      height: (box.height - pad * 2) * scaleY(),
+      fontPx,
+      color,
+      outline: contrastInk(color),
+      outlinePx: TEXT_HALO_PX[ann.stroke] * 2 * scaleY(),
+    };
+  });
+
+  /// Keep every text annotation's stored box in step with what its text
+  /// measures at the current font and size preset.
+  function syncTextSizes() {
+    for (const ann of annotationStore.annotations) {
+      if (ann.geometry.kind !== "text") continue;
+      annotationStore.setMeasuredTextSize(ann.id, measureTextBox(ann.geometry.text, ann.stroke));
+    }
+  }
+
+  // ---- Crop gestures -------------------------------------------------
+
+  function startCropCreate(pos: CssPoint) {
+    startPoint = pos;
+    activeCropHandle = null;
+    gesture = "crop-create";
+    cropSelectionRect?.position(pos);
+    cropSelectionRect?.size({ width: 0, height: 0 });
+    cropSelectionRect?.visible(true);
+    redrawCropOverlay({ x: pos.x, y: pos.y, width: 0, height: 0 });
+  }
+
+  function clampCropToStage(rect: CssRect): CssRect {
+    return {
+      ...rect,
+      x: Math.min(Math.max(0, rect.x), Math.max(0, stageWidth - rect.width)),
+      y: Math.min(Math.max(0, rect.y), Math.max(0, stageHeight - rect.height)),
+    };
+  }
+
+  /// Move or resize the crop from the keyboard, in physical pixels.
+  function nudgeCrop(dx: number, dy: number, resize: boolean) {
+    if (!lastSelection || fixedSelection) return;
+    const maxX = bounds.origin.x + bounds.size.width;
+    const maxY = bounds.origin.y + bounds.size.height;
+    let { x, y } = lastSelection.origin;
+    let { width, height } = lastSelection.size;
+    if (resize) {
+      width = Math.min(Math.max(MIN_SELECTION_DIM, width + dx), maxX - x);
+      height = Math.min(Math.max(MIN_SELECTION_DIM, height + dy), maxY - y);
+    } else {
+      x = Math.min(Math.max(bounds.origin.x, x + dx), maxX - width);
+      y = Math.min(Math.max(bounds.origin.y, y + dy), maxY - height);
+    }
+    lastSelection = { origin: { x, y }, size: { width, height } };
+    onSelectionChange(lastSelection);
+    redrawCropOverlay(cropCssRect());
+    overlayLayer?.draw();
+  }
+
   // ---- Pointer / keyboard handlers ---------------------------------
 
-  function isDrawingTool(): boolean {
-    return (
-      annotationStore.tool === "arrow" ||
-      annotationStore.tool === "rectangle" ||
-      annotationStore.tool === "numbered_badge" ||
-      annotationStore.tool === "text" ||
-      annotationStore.tool === "blur"
-    );
-  }
-
-  function isSelectTool(): boolean {
-    return annotationStore.tool === "select";
-  }
-
-  function startDraft(pos: { x: number; y: number }) {
-    if (!isDrawingTool()) return;
-    const crop = cropCssRect();
-    if (!crop) return;
-    const local = pointerToCropLocal(pos, crop);
-    if (!local) return;
-    // Tracer-06: direct focus from drawing modes. If the user clicks
-    // an existing annotation while a drawing tool is active, treat
-    // the click as a select instead of starting a fresh draw.
-    const hit = annotationHitTest(pos);
-    if (hit) {
-      annotationStore.selectOnly(hit.id);
+  /// One step of "back out": the innermost in-flight thing is cancelled
+  /// first, and only an idle stage asks the owner to close. Shared by
+  /// Escape and right-click.
+  function backOut() {
+    if (textEdit) {
+      cancelTextEdit();
+      return;
+    }
+    if (annotationStore.transform) {
+      gesture = null;
+      annotationStore.cancelTransform();
+      rerenderAnnotations();
       rerenderSelection();
       return;
     }
-    drawingDraft = true;
-    draftStart = local;
-    const tool = annotationStore.tool;
-    if (tool === "select") return;
-    annotationStore.beginDraft(tool, local);
-    rerenderAnnotations();
-  }
-
-  function continueDraft(pos: { x: number; y: number }) {
-    if (!drawingDraft || !draftStart) return;
-    const crop = cropCssRect();
-    if (!crop) return;
-    const local = pointerToCropLocal(pos, crop) ?? draftStart;
-    annotationStore.updateDraft(local);
-    rerenderAnnotations();
-  }
-
-  function endDraft() {
-    if (!drawingDraft) return;
-    drawingDraft = false;
-    draftStart = null;
-    const draft = annotationStore.draft;
-    if (!draft) return;
-    if (draft.geometry.kind === "arrow") {
-      const dx = draft.geometry.tip.x - draft.geometry.tail.x;
-      const dy = draft.geometry.tip.y - draft.geometry.tail.y;
-      if (Math.hypot(dx, dy) < 4) {
-        annotationStore.cancelDraft();
-        rerenderAnnotations();
-        return;
-      }
-    } else if (draft.geometry.kind === "rectangle") {
-      if (draft.geometry.size.width < 4 || draft.geometry.size.height < 4) {
-        annotationStore.cancelDraft();
-        rerenderAnnotations();
-        return;
-      }
-    } else if (draft.geometry.kind === "blur") {
-      if (draft.geometry.size.width < 4 || draft.geometry.size.height < 4) {
-        annotationStore.cancelDraft();
-        rerenderAnnotations();
-        return;
-      }
-    } else if (draft.geometry.kind === "text") {
-      if (draft.geometry.size.width < 4 || draft.geometry.size.height < 4) {
-        annotationStore.cancelDraft();
-        rerenderAnnotations();
-        return;
-      }
-      textEditing = true;
+    if (annotationStore.draft) {
+      gesture = null;
+      annotationStore.cancelDraft();
       rerenderAnnotations();
       return;
     }
-    annotationStore.commitDraft();
-    rerenderAnnotations();
+    if (gesture === "crop-create") {
+      gesture = null;
+      startPoint = null;
+      redrawCropOverlay(cropCssRect());
+      overlayLayer?.draw();
+      return;
+    }
+    if (annotationStore.selection.size > 0) {
+      annotationStore.clearSelection();
+      rerenderSelection();
+      return;
+    }
+    // The crop lives in this component, not in the Rust orchestrator.
+    // Clear it locally first; only a further step with no crop asks the
+    // backend to cancel and hide the capture session.
+    if (lastSelection && !fixedSelection) {
+      annotationStore.clearForRecrop();
+      redrawCropOverlay(null);
+      emitPhysicalSelection(null);
+      rerenderSelection();
+      overlayLayer?.draw();
+      return;
+    }
+    onCancel?.();
   }
 
   function handleKeyDown(event: KeyboardEvent) {
-    // Text editing owns Enter/Escape. Let the textarea handler process the
-    // key instead of allowing the window-level commit shortcut to fire too.
+    // Text editing owns its keys. Let the textarea handler process them
+    // instead of allowing the window-level shortcuts to fire too.
     if (
       event.target instanceof HTMLTextAreaElement ||
       event.target instanceof HTMLInputElement ||
@@ -1026,19 +943,16 @@
     )
       return;
     const key = event.key.toLowerCase();
-    if (event.ctrlKey || event.metaKey) {
+    const mod = event.ctrlKey || event.metaKey;
+    if (mod) {
       if (key === "z" && !event.shiftKey) {
         event.preventDefault();
         annotationStore.undo();
-        rerenderAnnotations();
-        rerenderSelection();
         return;
       }
       if ((key === "z" && event.shiftKey) || key === "y") {
         event.preventDefault();
         annotationStore.redo();
-        rerenderAnnotations();
-        rerenderSelection();
         return;
       }
       if (key === "s") {
@@ -1049,120 +963,322 @@
       if (key === "a") {
         event.preventDefault();
         annotationStore.selectAll();
-        rerenderSelection();
         return;
       }
-      // Tracer-06: z-order shortcuts. Ctrl+[ / Ctrl+] raise / lower;
-      // Ctrl+Shift+[ / Ctrl+Shift+] bring to front / send to back.
-      if (key === "[") {
+      if (key === "d") {
         event.preventDefault();
-        if (event.shiftKey) {
-          annotationStore.sendToBackSelection();
-        } else {
-          annotationStore.lowerSelection();
-        }
-        rerenderAnnotations();
+        annotationStore.duplicateSelection();
         return;
       }
-      if (key === "]") {
+      // Ctrl+[ / Ctrl+] lower / raise; with Shift, send to back / bring
+      // to front.
+      if (key === "[" || key === "{") {
         event.preventDefault();
-        if (event.shiftKey) {
-          annotationStore.bringToFrontSelection();
-        } else {
-          annotationStore.raiseSelection();
-        }
-        rerenderAnnotations();
+        if (event.shiftKey) annotationStore.sendToBackSelection();
+        else annotationStore.lowerSelection();
         return;
       }
-    }
-    if (!event.ctrlKey && !event.metaKey && !event.altKey) {
-      switch (key) {
-        case "a":
-          event.preventDefault();
-          annotationStore.setTool("arrow");
-          return;
-        case "r":
-          event.preventDefault();
-          annotationStore.setTool("rectangle");
-          return;
-        case "n":
-          event.preventDefault();
-          annotationStore.setTool("numbered_badge");
-          return;
-        case "v":
-          event.preventDefault();
-          annotationStore.setTool("select");
-          return;
-        case "t":
-          event.preventDefault();
-          annotationStore.setTool("text");
-          return;
-        case "b":
-          event.preventDefault();
-          annotationStore.setTool("blur");
-          return;
+      if (key === "]" || key === "}") {
+        event.preventDefault();
+        if (event.shiftKey) annotationStore.bringToFrontSelection();
+        else annotationStore.raiseSelection();
+        return;
       }
-      // Tracer-06: Delete / Backspace removes the selected set.
-      if (event.key === "Delete" || event.key === "Backspace") {
-        if (annotationStore.selection.size > 0) {
-          event.preventDefault();
-          annotationStore.deleteSelection();
-          rerenderAnnotations();
-          rerenderSelection();
-        }
-      }
-    }
-    // Enter publishes the normal shelf + clipboard result. Ctrl+C is the
-    // fast clipboard-only path and must not leave a shelf card behind.
-    if ((event.ctrlKey || event.metaKey) && key === "c") {
-      if (lastSelection) {
+      // Ctrl+C is the fast clipboard-only path and must not leave a
+      // shelf card behind.
+      if (key === "c" && lastSelection) {
         event.preventDefault();
         onCommit?.("clipboard");
       }
-    } else if (
-      event.key === "Enter" &&
-      lastSelection &&
-      !(event.target instanceof HTMLButtonElement)
-    ) {
-      event.preventDefault();
-      onCommit?.("shelf");
+      return;
     }
-    if (event.key === "Escape") {
-      // First Escape: cancel an in-flight transform, drop the draft,
-      // then clear the selection.
-      if (annotationStore.transform) {
-        event.preventDefault();
-        annotationStore.cancelTransform();
-        rerenderAnnotations();
-        rerenderSelection();
-        return;
-      }
-      if (annotationStore.draft || textEditing) {
-        event.preventDefault();
-        annotationStore.cancelDraft();
-        textEditing = false;
-        rerenderAnnotations();
-        return;
-      }
+    if (event.altKey && !event.key.startsWith("Arrow")) return;
+    if (event.key.startsWith("Arrow")) {
+      const step = event.shiftKey ? 10 : 1;
+      const dx = event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0;
+      const dy = event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0;
       if (annotationStore.selection.size > 0) {
         event.preventDefault();
-        annotationStore.clearSelection();
-        rerenderSelection();
-        return;
-      }
-      // The crop lives in this component, not in the Rust orchestrator.
-      // Clear it locally on the first Escape; only a second Escape with no
-      // crop asks the backend to cancel and hide the capture session.
-      if (lastSelection && !fixedSelection) {
+        annotationStore.nudgeSelection(dx, dy);
+      } else if (lastSelection && !fixedSelection) {
+        // Arrows move the capture area; Alt+arrows resize it.
         event.preventDefault();
-        annotationStore.clearForRecrop();
-        redrawCropOverlay(null);
-        emitPhysicalSelection(null);
-        rerenderSelection();
+        nudgeCrop(dx, dy, event.altKey);
+      }
+      return;
+    }
+    const tool = TOOL_KEYS[key];
+    if (tool && !event.shiftKey) {
+      event.preventDefault();
+      annotationStore.setTool(tool);
+      return;
+    }
+    if (event.key === "Delete" || event.key === "Backspace") {
+      if (annotationStore.selection.size > 0) {
+        event.preventDefault();
+        annotationStore.deleteSelection();
+      }
+      return;
+    }
+    // Enter publishes the normal shelf + clipboard result.
+    if (event.key === "Enter" && lastSelection && !(event.target instanceof HTMLButtonElement)) {
+      event.preventDefault();
+      onCommit?.("shelf");
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      backOut();
+    }
+  }
+
+  const HANDLE_CURSORS: Record<HandlePosition, string> = {
+    nw: "nwse-resize",
+    se: "nwse-resize",
+    ne: "nesw-resize",
+    sw: "nesw-resize",
+    n: "ns-resize",
+    s: "ns-resize",
+    e: "ew-resize",
+    w: "ew-resize",
+  };
+
+  /// Pick the cursor that tells the user what a press here would do.
+  function cursorFor(pos: CssPoint): string {
+    const crop = cropSelectionGeometry();
+    if (!crop) return "crosshair";
+    if (!fixedSelection) {
+      const handle = cropHandleHit(pos, crop);
+      if (handle) return HANDLE_CURSORS[handle];
+    }
+    if (!insideRect(pos, crop)) {
+      return fixedSelection || annotationStore.annotations.length > 0 ? "default" : "crosshair";
+    }
+    const tool = annotationStore.tool;
+    if (tool === "select") {
+      const handle = annotationHandleHitTest(pos);
+      if (handle) {
+        return handle.handle in HANDLE_CURSORS
+          ? HANDLE_CURSORS[handle.handle as HandlePosition]
+          : "pointer";
+      }
+      if (annotationHitTest(pos) || insideSelectedBounds(pos)) return "move";
+      return fixedSelection ? "default" : "grab";
+    }
+    return tool === "text" ? "text" : "crosshair";
+  }
+
+  function onPointerDown(shiftKey: boolean) {
+    const pos = stage?.getPointerPosition();
+    if (!pos) return;
+    if (textEdit) {
+      // A press outside the editor finishes typing; it does not also
+      // start another shape.
+      commitTextEdit();
+      return;
+    }
+    const crop = cropSelectionGeometry();
+    if (!crop) {
+      if (!fixedSelection) startCropCreate(pos);
+      return;
+    }
+    // Crop handles win over everything else so all eight stay draggable.
+    if (!fixedSelection) {
+      const hit = cropHandleHit(pos, crop);
+      if (hit) {
+        activeCropHandle = hit;
+        gesture = "crop-resize";
+        startPoint = pos;
         return;
       }
-      event.preventDefault();
-      onCancel?.();
+    }
+    const local = pointerToCropLocal(pos, crop);
+    if (!local) {
+      // Outside the crop: start over, unless that would silently detach
+      // existing annotations from the pixels they point at.
+      if (!fixedSelection && annotationStore.annotations.length === 0) startCropCreate(pos);
+      return;
+    }
+    const tool = annotationStore.tool;
+    if (tool === "select") {
+      const handleHit = annotationHandleHitTest(pos);
+      if (handleHit) {
+        annotationStore.beginTransform(handleHit.id, handleHit.handle, local);
+        gesture = "annotation";
+        return;
+      }
+      const hit = annotationHitTest(pos);
+      if (hit && shiftKey) {
+        annotationStore.selectToggle(hit.id);
+        return;
+      }
+      if (hit && !annotationStore.isSelected(hit.id)) {
+        annotationStore.selectOnly(hit.id);
+      }
+      if (hit || insideSelectedBounds(pos)) {
+        // Press-and-drag moves the selection in one gesture.
+        annotationStore.beginTranslateSelection(local);
+        gesture = "annotation";
+        return;
+      }
+      if (shiftKey) {
+        marqueeStart = local;
+        marqueeRect?.position(local);
+        marqueeRect?.size({ width: 0, height: 0 });
+        marqueeRect?.visible(true);
+        gesture = "marquee";
+        return;
+      }
+      annotationStore.clearSelection();
+      if (!fixedSelection) {
+        // Dragging empty space repositions the capture area.
+        gesture = "crop-move";
+        startPoint = pos;
+        startRect = crop;
+      }
+      return;
+    }
+    const hit = annotationHitTest(pos);
+    if (tool === "text") {
+      if (hit?.geometry.kind === "text") beginTextEdit(hit);
+      else beginTextDraft(local);
+      return;
+    }
+    if (tool === "numbered_badge" && hit?.geometry.kind === "numbered_badge") {
+      annotationStore.selectOnly(hit.id);
+      return;
+    }
+    pendingSelectId = hit?.id ?? null;
+    annotationStore.beginDraft(tool, local);
+    gesture = "draft";
+  }
+
+  function onPointerMove(shiftKey: boolean) {
+    const pos = stage?.getPointerPosition();
+    if (!pos) return;
+    pointerPos = pos;
+    updateCrosshair();
+    if (gesture === null) cursor = cursorFor(pos);
+    const crop = cropCssRect();
+    if (gesture === "draft") {
+      if (crop) annotationStore.updateDraft(clampedCropLocal(pos, crop), shiftKey);
+      rerenderAnnotations();
+    } else if (gesture === "annotation") {
+      if (!crop) return;
+      const local = clampedCropLocal(pos, crop);
+      if (annotationStore.transform?.kind === "transform") {
+        annotationStore.updateTransform(local);
+      } else if (annotationStore.transform?.kind === "translate") {
+        annotationStore.updateTranslateSelection(local);
+      }
+      rerenderAnnotations();
+      rerenderSelection();
+    } else if (gesture === "marquee" && marqueeStart && marqueeRect && crop) {
+      const local = clampedCropLocal(pos, crop);
+      marqueeRect.position({
+        x: Math.min(marqueeStart.x, local.x),
+        y: Math.min(marqueeStart.y, local.y),
+      });
+      marqueeRect.size({
+        width: Math.abs(local.x - marqueeStart.x),
+        height: Math.abs(local.y - marqueeStart.y),
+      });
+      annotationSelectionLayer?.draw();
+    } else if (gesture === "crop-resize" && activeCropHandle) {
+      const existing = cropSelectionGeometry();
+      if (existing) redrawCropOverlay(applyCropHandleDrag(existing, activeCropHandle, pos));
+    } else if (gesture === "crop-create" && startPoint) {
+      redrawCropOverlay({
+        x: Math.min(startPoint.x, pos.x),
+        y: Math.min(startPoint.y, pos.y),
+        width: Math.abs(pos.x - startPoint.x),
+        height: Math.abs(pos.y - startPoint.y),
+      });
+    } else if (gesture === "crop-move" && startPoint && startRect) {
+      cursor = "grabbing";
+      redrawCropOverlay(
+        clampCropToStage({
+          ...startRect,
+          x: startRect.x + pos.x - startPoint.x,
+          y: startRect.y + pos.y - startPoint.y,
+        }),
+      );
+      // Annotations are crop-local, so they travel with the crop.
+      const moved = cropSelectionGeometry();
+      placeLayer(annotationLayer, moved);
+      placeLayer(highlightLayer, moved);
+      placeLayer(annotationSelectionLayer, moved);
+      annotationLayer?.draw();
+      highlightLayer?.draw();
+      annotationSelectionLayer?.draw();
+    }
+    overlayLayer?.draw();
+    drawLoupe();
+  }
+
+  function onPointerUp(editModifier: boolean) {
+    const finished = gesture;
+    if (finished === null) return;
+    gesture = null;
+    if (finished === "draft") {
+      const draft = annotationStore.draft;
+      const before = annotationStore.annotations.length;
+      annotationStore.commitDraft();
+      // A click with a drawing tool on an existing annotation selects it
+      // rather than leaving a stray dot.
+      if (draft && annotationStore.annotations.length === before && pendingSelectId !== null) {
+        annotationStore.selectOnly(pendingSelectId);
+      }
+      pendingSelectId = null;
+      rerenderAnnotations();
+      rerenderSelection();
+      return;
+    }
+    if (finished === "annotation") {
+      if (annotationStore.transform?.kind === "transform") annotationStore.endTransform();
+      else if (annotationStore.transform?.kind === "translate") {
+        annotationStore.endTranslateSelection();
+      }
+      rerenderAnnotations();
+      rerenderSelection();
+      return;
+    }
+    if (finished === "marquee") {
+      if (marqueeRect) {
+        const rect = {
+          origin: { x: clampPositive(marqueeRect.x()), y: clampPositive(marqueeRect.y()) },
+          size: {
+            width: clampPositive(marqueeRect.width()),
+            height: clampPositive(marqueeRect.height()),
+          },
+        };
+        marqueeRect.visible(false);
+        if (rect.size.width >= MIN_SELECTION_DIM && rect.size.height >= MIN_SELECTION_DIM) {
+          annotationStore.selectMarquee(rect, "add");
+        }
+      }
+      marqueeStart = null;
+      rerenderSelection();
+      return;
+    }
+    // Crop gestures.
+    activeCropHandle = null;
+    startPoint = null;
+    startRect = null;
+    const rect = cropSelectionGeometry();
+    if (!rect || rect.width < MIN_SELECTION_DIM || rect.height < MIN_SELECTION_DIM) {
+      // A stray click must not discard an existing selection.
+      const previous = finished === "crop-create" ? null : cropCssRect();
+      redrawCropOverlay(previous);
+      if (!previous) emitPhysicalSelection(null);
+      overlayLayer?.draw();
+      return;
+    }
+    redrawCropOverlay(rect);
+    emitPhysicalSelection(rect);
+    overlayLayer?.draw();
+    if (finished === "crop-create" && lastSelection) {
+      onSelectionComplete?.(lastSelection, editModifier);
     }
   }
 
@@ -1174,16 +1290,23 @@
     });
 
     imageLayer = new Konva.Layer();
-    const overlayLayer = new Konva.Layer();
-    annotationLayer = new Konva.Layer({ listening: true });
-    annotationSelectionLayer = new Konva.Layer({ listening: true });
+    highlightLayer = new Konva.Layer({ listening: false });
+    overlayLayer = new Konva.Layer();
+    annotationLayer = new Konva.Layer({ listening: false });
+    annotationSelectionLayer = new Konva.Layer({ listening: false });
     stage.add(imageLayer);
+    stage.add(highlightLayer);
     stage.add(overlayLayer);
     stage.add(annotationLayer);
     stage.add(annotationSelectionLayer);
+    // Multiply the highlight layer into the frozen frame so the preview
+    // matches the exported marker.
+    const highlightCanvas = highlightLayer.getNativeCanvasElement?.();
+    if (highlightCanvas) highlightCanvas.style.mixBlendMode = "multiply";
 
     const img = new Image();
     img.onload = () => {
+      sourceImage = img;
       imageState = "ready";
       imageNode = new Konva.Image({
         image: img,
@@ -1205,7 +1328,7 @@
     }
 
     const dimAttrs = {
-      fill: "rgba(0, 0, 0, 0.55)",
+      fill: "rgba(0, 0, 0, 0.5)",
       listening: false,
       visible: false,
     };
@@ -1219,7 +1342,7 @@
     overlayLayer.add(dimMaskRight);
 
     const crosshairAttrs = {
-      stroke: "rgba(255, 255, 255, 0.6)",
+      stroke: "rgba(255, 255, 255, 0.55)",
       strokeWidth: 1,
       listening: false,
       visible: false,
@@ -1230,15 +1353,16 @@
     overlayLayer.add(crosshairH);
     overlayLayer.add(crosshairV);
 
+    // The crop outline is a dark hairline under a white one so it reads
+    // on any background without tinting the captured pixels.
     cropSelectionRect = new Konva.Rect({
       x: 0,
       y: 0,
       width: 0,
       height: 0,
-      stroke: "#4f46e5",
-      strokeWidth: 2,
-      dash: [6, 4],
-      fill: "rgba(79, 70, 229, 0.15)",
+      stroke: "rgba(0, 0, 0, 0.55)",
+      strokeWidth: 3,
+      listening: false,
       visible: false,
     });
     cropSelectionBorder = new Konva.Rect({
@@ -1260,272 +1384,98 @@
         y: 0,
         width: CROP_HANDLE_SIZE,
         height: CROP_HANDLE_SIZE,
+        cornerRadius: 2,
         fill: "white",
-        stroke: "#4f46e5",
-        strokeWidth: 1.5,
+        stroke: "rgba(0, 0, 0, 0.6)",
+        strokeWidth: 1,
         visible: false,
-        listening: true,
+        listening: false,
       });
-      overlayLayer.add(handle);
+      overlayLayer!.add(handle);
       return handle;
     });
 
-    marqueeRect = new Konva.Rect({
-      x: 0,
-      y: 0,
-      width: 0,
-      height: 0,
-      stroke: "#4f46e5",
-      strokeWidth: 1,
-      dash: [3, 3],
-      fill: "rgba(79, 70, 229, 0.08)",
-      visible: false,
-      listening: false,
-    });
-    annotationSelectionLayer.add(marqueeRect);
-
     stage.on("mousedown", (event) => {
-      const pos = stage!.getPointerPosition();
-      if (!pos) return;
-      // Crop handles are real Konva nodes, so `event.target` is the handle
-      // rather than the image. Test them before the Select-tool empty-canvas
-      // branch, which otherwise returns early and makes all eight handles
-      // visible but impossible to drag.
-      const existing = cropSelectionGeometry();
-      if (existing && !fixedSelection) {
-        const hit = cropHandleHit(pos, existing);
-        if (hit) {
-          activeCropHandle = hit;
-          dragging = true;
-          startPoint = pos;
-          return;
-        }
-      }
-      // Drawing tools intercept the pointer once a crop exists.
-      if (isDrawingTool()) {
-        startDraft(pos);
-        return;
-      }
-      // Select tool: handle annotation handles, body-drag, marquee.
-      if (isSelectTool()) {
-        // Handle drag first.
-        const handleHit = annotationHandleHitTest(pos);
-        if (handleHit) {
-          const crop = cropCssRect();
-          if (!crop) return;
-          const local = pointerToCropLocal(pos, crop);
-          if (!local) return;
-          annotationStore.beginTransform(handleHit.id, handleHit.handle, local);
-          annotationDragging = true;
-          return;
-        }
-        // Click on an annotation: select it (shift-click toggles).
-        const hit = annotationHitTest(pos);
-        if (hit) {
-          // If the click is on a selected annotation, default to a
-          // translate gesture so the user can drag the selection.
-          if (annotationStore.isSelected(hit.id)) {
-            const crop = cropCssRect();
-            if (crop) {
-              const local = pointerToCropLocal(pos, crop);
-              if (local) {
-                annotationStore.beginTranslateSelection(local);
-                annotationDragging = true;
-              }
-            }
-            return;
-          }
-          if (event.evt.shiftKey) {
-            annotationStore.selectAdd(hit.id);
-          } else {
-            annotationStore.selectOnly(hit.id);
-          }
-          rerenderSelection();
-          return;
-        }
-        // Empty-canvas click: clear the selection (or, if shift is
-        // held, begin a marquee that adds to the current selection).
-        if (event.evt.shiftKey) {
-          const crop = cropCssRect();
-          const local = crop ? pointerToCropLocal(pos, crop) : null;
-          if (!local) return;
-          marqueeStart = local;
-          marqueeRect!.position(local);
-          marqueeRect!.size({ width: 0, height: 0 });
-          marqueeRect!.visible(true);
-          marqueeDragging = true;
-        } else {
-          annotationStore.clearSelection();
-          rerenderSelection();
-          // Fall through to the crop-region drag if the crop is
-          // missing (the user might still be drawing the crop).
-          if (event.target !== imageNode) return;
-        }
-      }
-      if (fixedSelection || event.target !== imageNode) return;
-      startPoint = pos;
-      cropSelectionRect!.position(pos);
-      cropSelectionRect!.size({ width: 0, height: 0 });
-      cropSelectionRect!.visible(true);
-      dragging = true;
-      activeCropHandle = null;
-      redrawCropOverlay({ x: pos.x, y: pos.y, width: 0, height: 0 });
+      // Only the primary button draws; right-click backs out.
+      if ((event.evt.button ?? 0) !== 0) return;
+      onPointerDown(!!event.evt.shiftKey);
+      // The press that opens the text field must not also move focus
+      // back to the page, or the field would close before a key lands.
+      if (textEdit) event.evt.preventDefault?.();
     });
-
-    stage.on("mousemove", () => {
-      const pos = stage!.getPointerPosition();
-      if (!pos) return;
-      pointerPos = pos;
-      updateCrosshair();
-      overlayLayer?.draw();
-      if (drawingDraft) {
-        continueDraft(pos);
-        return;
-      }
-      if (annotationDragging) {
-        const crop = cropCssRect();
-        if (!crop) return;
-        const local = pointerToCropLocal(pos, crop);
-        if (!local) return;
-        if (annotationStore.transform?.kind === "transform") {
-          annotationStore.updateTransform(local);
-        } else if (annotationStore.transform?.kind === "translate") {
-          annotationStore.updateTranslateSelection(local);
-        }
-        rerenderAnnotations();
-        rerenderSelection();
-        return;
-      }
-      if (marqueeDragging && marqueeStart && marqueeRect) {
-        const crop = cropCssRect();
-        const local = crop ? pointerToCropLocal(pos, crop) : null;
-        if (!local) return;
-        const x = Math.min(marqueeStart.x, local.x);
-        const y = Math.min(marqueeStart.y, local.y);
-        const width = Math.abs(local.x - marqueeStart.x);
-        const height = Math.abs(local.y - marqueeStart.y);
-        marqueeRect.position({ x, y });
-        marqueeRect.size({ width, height });
-        annotationSelectionLayer?.draw();
-        return;
-      }
-      if (!dragging || !startPoint) return;
-      if (activeCropHandle) {
-        const existing = cropSelectionGeometry();
-        if (!existing) return;
-        const next = applyCropHandleDrag(existing, activeCropHandle, pos);
-        redrawCropOverlay(next);
-      } else {
-        const x = Math.min(startPoint.x, pos.x);
-        const y = Math.min(startPoint.y, pos.y);
-        const width = Math.abs(pos.x - startPoint.x);
-        const height = Math.abs(pos.y - startPoint.y);
-        redrawCropOverlay({ x, y, width, height });
-      }
+    stage.on("mousemove", (event) => onPointerMove(!!event.evt.shiftKey));
+    stage.on("mouseup", (event) => onPointerUp(!!(event.evt.ctrlKey || event.evt.metaKey)));
+    stage.on("dblclick", () => {
+      const pos = stage?.getPointerPosition();
+      if (!pos || textEdit) return;
+      const hit = annotationHitTest(pos);
+      if (hit?.geometry.kind === "text") beginTextEdit(hit);
     });
-
-    stage.on("mouseup", (event) => {
-      if (drawingDraft) {
-        endDraft();
-        return;
-      }
-      if (annotationDragging) {
-        annotationDragging = false;
-        if (annotationStore.transform?.kind === "transform") {
-          annotationStore.endTransform();
-        } else if (annotationStore.transform?.kind === "translate") {
-          annotationStore.endTranslateSelection();
-        }
-        rerenderAnnotations();
-        rerenderSelection();
-        return;
-      }
-      if (marqueeDragging && marqueeStart && marqueeRect) {
-        const rect = {
-          x: marqueeRect.x(),
-          y: marqueeRect.y(),
-          width: marqueeRect.width(),
-          height: marqueeRect.height(),
-        };
-        marqueeDragging = false;
-        marqueeStart = null;
-        marqueeRect.visible(false);
-        if (rect.width >= MIN_SELECTION_DIM && rect.height >= MIN_SELECTION_DIM) {
-          const physicalRect = {
-            origin: { x: clampPositive(rect.x), y: clampPositive(rect.y) },
-            size: {
-              width: clampPositive(rect.width),
-              height: clampPositive(rect.height),
-            },
-          };
-          annotationStore.selectMarquee(physicalRect, "add");
-          rerenderSelection();
-        } else {
-          annotationSelectionLayer?.draw();
-        }
-        return;
-      }
-      if (!dragging) return;
-      const wasResizing = activeCropHandle !== null;
-      dragging = false;
-      activeCropHandle = null;
-      const rect = cropSelectionGeometry();
-      if (!rect || rect.width < MIN_SELECTION_DIM || rect.height < MIN_SELECTION_DIM) {
-        redrawCropOverlay(null);
-        emitPhysicalSelection(null);
-        return;
-      }
-      redrawCropOverlay(rect);
-      emitPhysicalSelection(rect);
-      if (!wasResizing && lastSelection) {
-        onSelectionComplete?.(lastSelection, event.evt.ctrlKey || event.evt.metaKey);
-      }
-    });
-
     stage.on("mouseleave", () => {
       pointerPos = null;
-      crosshairH?.visible(false);
-      crosshairV?.visible(false);
+      updateCrosshair();
       overlayLayer?.draw();
     });
 
+    // A release outside the canvas (editor window) must still end the
+    // gesture, or the next move would keep dragging with no button held.
+    const onWindowMouseUp = (event: MouseEvent) => onPointerUp(event.ctrlKey || event.metaKey);
+    const onContextMenu = (event: MouseEvent) => {
+      event.preventDefault();
+      backOut();
+    };
+    window.addEventListener("mouseup", onWindowMouseUp);
     window.addEventListener("keydown", handleKeyDown);
+    container.addEventListener("contextmenu", onContextMenu);
+    void loadAnnotationFont().then((loaded) => {
+      fontLoaded = loaded;
+    });
     return () => {
       img.onload = null;
       img.onerror = null;
+      window.removeEventListener("mouseup", onWindowMouseUp);
       window.removeEventListener("keydown", handleKeyDown);
+      container.removeEventListener("contextmenu", onContextMenu);
       stage?.destroy();
     };
   });
 
-  // Refresh the annotation + selection chrome whenever the store
-  // changes (after a draw, undo, batch style, etc.).
+  // Refresh the annotation + selection chrome whenever the store, the
+  // crop, the viewport, the image or the font changes.
   $effect(() => {
     if (fixedSelection && stage && !lastSelection) {
       lastSelection = bounds;
       onSelectionChange(bounds);
       redrawCropOverlay(cropCssRect());
     }
-    // Touch every reactive dependency so the effect re-runs when any
-    // of them changes.
     void annotationStore.tool;
     void annotationStore.color;
     void annotationStore.stroke;
     void annotationStore.annotations;
     void annotationStore.draft;
     void annotationStore.selection;
+    void annotationStore.selection.size;
     void lastSelection;
+    void imageState;
+    void textEdit;
     const width = stageWidth;
     const height = stageHeight;
+    if (fontLoaded) syncTextSizes();
     if (stage) {
       imageNode?.size({ width, height });
       stage.size({ width, height });
       imageLayer?.batchDraw();
       const crop = cropCssRect();
-      if (crop) redrawCropOverlay(crop);
+      if (crop && gesture === null) redrawCropOverlay(crop);
     }
     rerenderAnnotations();
     rerenderSelection();
+  });
+
+  $effect(() => {
+    void pointerPos;
+    void loupeCanvas;
+    if (loupeVisible) drawLoupe();
   });
 </script>
 
@@ -1540,6 +1490,7 @@
   data-annotation-selection={annotationStore.selection.size}
   style:width="{stageWidth}px"
   style:height="{stageHeight}px"
+  style:cursor
 ></div>
 
 {#if imageState !== "ready"}
@@ -1553,37 +1504,74 @@
   </div>
 {/if}
 
-{#if textEditing && annotationStore.draft && annotationStore.draft.geometry.kind === "text" && cropCssRect()}
-  {@const crop = cropCssRect()!}
-  {@const draftText = annotationStore.draft.geometry}
-  {@const scaleX = stageWidth / bounds.size.width}
-  {@const scaleY = stageHeight / bounds.size.height}
-  {@const left = draftText.origin.x * scaleX + crop.x}
-  {@const top = draftText.origin.y * scaleY + crop.y}
-  {@const width = draftText.size.width * scaleX}
-  {@const height = draftText.size.height * scaleY}
+{#if liveCrop && !fixedSelection}
+  {@const physical = cssToPhysicalRect(liveCrop)}
+  <div
+    class="size-label"
+    data-testid="selection-size"
+    style:left="{liveCrop.x}px"
+    style:top="{liveCrop.y >= 30 ? liveCrop.y - 28 : liveCrop.y + 6}px"
+    class:inside={liveCrop.y < 30}
+  >
+    {physical.size.width} × {physical.size.height}
+  </div>
+{/if}
+
+{#if loupeVisible && pointerPhysical}
+  <div
+    class="loupe"
+    data-testid="loupe"
+    aria-hidden="true"
+    style:left="{loupePosition.left}px"
+    style:top="{loupePosition.top}px"
+    style:width="{LOUPE_CSS}px"
+  >
+    <canvas
+      bind:this={loupeCanvas}
+      width={LOUPE_CSS * 2}
+      height={LOUPE_CSS * 2}
+      style:width="{LOUPE_CSS}px"
+      style:height="{LOUPE_CSS}px"
+    ></canvas>
+    <div class="loupe-readout">
+      <span>{pointerPhysical.x}, {pointerPhysical.y}</span>
+      {#if loupeHex}
+        <span class="loupe-hex">
+          <span class="loupe-swatch" style:background={loupeHex}></span>{loupeHex}
+        </span>
+      {/if}
+    </div>
+  </div>
+{/if}
+
+{#if textEdit && textEditStyle}
   <textarea
     class="text-editor"
     data-testid="text-editor"
+    aria-label="Annotation text"
+    spellcheck="false"
     use:focusOnMount
-    style:left="{left}px"
-    style:top="{top}px"
-    style:width="{Math.max(width, 80)}px"
-    style:height="{Math.max(height, 24)}px"
+    bind:value={textValue}
+    style:left="{textEditStyle.left}px"
+    style:top="{textEditStyle.top}px"
+    style:width="{Math.max(textEditStyle.width, 24)}px"
+    style:height="{textEditStyle.height}px"
+    style:font-size="{textEditStyle.fontPx}px"
+    style:font-family={`"${ANNOTATION_FONT_FAMILY}", Arial, sans-serif`}
+    style:line-height={TEXT_LINE_HEIGHT}
+    style:color={textEditStyle.color}
+    style:-webkit-text-stroke="{textEditStyle.outlinePx}px {textEditStyle.outline}"
     onkeydown={(event) => {
       if (event.key === "Enter" && !event.shiftKey && !isComposing) {
         event.preventDefault();
-        const target = event.currentTarget as HTMLTextAreaElement;
-        annotationStore.commitText(target.value);
-        textEditing = false;
-        rerenderAnnotations();
+        commitTextEdit();
       } else if (event.key === "Escape" && !isComposing) {
         event.preventDefault();
-        annotationStore.cancelDraft();
-        textEditing = false;
-        rerenderAnnotations();
+        event.stopPropagation();
+        cancelTextEdit();
       }
     }}
+    onblur={() => commitTextEdit()}
     oncompositionstart={() => {
       isComposing = true;
     }}
@@ -1624,28 +1612,83 @@
     position: relative;
     width: 100%;
     height: 100%;
-    cursor: crosshair;
   }
-  .stage-container[data-has-selection="true"][data-active-tool="select"] {
-    cursor: default;
+  .size-label {
+    position: absolute;
+    z-index: 12;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: rgba(18, 20, 26, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #f3f5fb;
+    font:
+      600 12px/1.4 "Segoe UI",
+      system-ui,
+      sans-serif;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    pointer-events: none;
   }
-  .stage-container[data-has-selection="true"][data-active-tool="text"] {
-    cursor: text;
+  .size-label.inside {
+    margin-left: 6px;
+  }
+  .loupe {
+    position: absolute;
+    z-index: 14;
+    overflow: hidden;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    background: #0e1016;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+    pointer-events: none;
+  }
+  .loupe canvas {
+    display: block;
+    image-rendering: pixelated;
+  }
+  .loupe-readout {
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 4px 7px 5px;
+    color: #e6e9f2;
+    font:
+      600 11px/1.4 "Cascadia Mono",
+      Consolas,
+      ui-monospace,
+      monospace;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .loupe-hex {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    text-transform: uppercase;
+  }
+  .loupe-swatch {
+    width: 9px;
+    height: 9px;
+    border-radius: 2px;
+    border: 1px solid rgba(255, 255, 255, 0.5);
   }
   .text-editor {
     position: absolute;
     z-index: 10;
-    background: rgba(255, 255, 255, 0.95);
-    color: #141414;
-    border: 1px solid #4f46e5;
+    margin: 0;
+    padding: 0;
+    border: none;
+    outline: 1px dashed rgba(255, 255, 255, 0.75);
+    outline-offset: 4px;
     border-radius: 2px;
-    padding: 4px;
-    font-family: system-ui, sans-serif;
-    font-size: 14px;
-    line-height: 1.2;
+    background: transparent;
+    font-weight: 700;
+    paint-order: stroke fill;
+    caret-color: #ffffff;
+    white-space: pre;
+    overflow: hidden;
     resize: none;
-    outline: none;
-    box-sizing: border-box;
+    box-sizing: content-box;
     pointer-events: auto;
   }
 </style>

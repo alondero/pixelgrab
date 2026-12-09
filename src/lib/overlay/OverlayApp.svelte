@@ -42,6 +42,50 @@
   // pixels.
   let stageWidth = $state(1920);
   let stageHeight = $state(1080);
+  // Measured size of the floating edit bar, so it can be kept on screen.
+  let barWidth = $state(0);
+  let barHeight = $state(0);
+
+  /// The selection in WebView (CSS) pixels.
+  const selectionCss = $derived.by(() => {
+    if (!selection || !capture) return null;
+    const sx = stageWidth / capture.bounds.size.width;
+    const sy = stageHeight / capture.bounds.size.height;
+    return {
+      x: (selection.origin.x - capture.bounds.origin.x) * sx,
+      y: (selection.origin.y - capture.bounds.origin.y) * sy,
+      width: selection.size.width * sx,
+      height: selection.size.height * sy,
+    };
+  });
+
+  // The tools belong next to the area being edited, not at the far edge
+  // of a multi-monitor desktop. Prefer below the selection, then above
+  // it, then inside its bottom edge; always stay on screen.
+  const barPosition = $derived.by(() => {
+    const rect = selectionCss;
+    if (!rect) return null;
+    const gap = 12;
+    const margin = 8;
+    const sizeLabel = 30;
+    const width = barWidth || 560;
+    const height = barHeight || 44;
+    let top = rect.y + rect.height + gap;
+    if (top + height > stageHeight - margin) {
+      const above = rect.y - gap - sizeLabel - height;
+      top = above >= margin ? above : Math.max(margin, rect.y + rect.height - gap - height);
+    }
+    const centred = rect.x + rect.width / 2 - width / 2;
+    const left = Math.max(margin, Math.min(centred, stageWidth - width - margin));
+    return { left, top };
+  });
+
+  // A quick capture commits the moment the mouse is released; flashing
+  // the editing tools for that instant would only be noise.
+  const showEditBar = $derived(
+    selection !== null && captureMode !== "video" && (editBeforeSharing || !committing),
+  );
+  const annotationCount = $derived(annotationStore.annotations.length);
 
   function loadCapture(next: CaptureResolutionDto | null) {
     if (next?.captureId === capture?.captureId) return;
@@ -259,21 +303,22 @@
 
 <section class="overlay" data-testid="overlay" data-capture-id={capture?.captureId}>
   {#if !selection}
-    <header class="header">
-      <span class="muted">
-        {captureMode === "video"
-          ? "Drag to record · Esc to cancel"
-          : "Drag to capture · Esc to cancel"}
+    <header class="hint">
+      <span class="hint-text">
+        {captureMode === "video" ? "Drag to record" : "Drag to capture"}
+        <span class="sep" aria-hidden="true">·</span>
+        <kbd>Esc</kbd> to cancel
       </span>
       {#if captureMode !== "video"}
         <button
           type="button"
           aria-pressed={editBeforeSharing}
+          title="Keep the capture open to annotate it. You can also hold Ctrl as you release."
           onclick={() => (editBeforeSharing = !editBeforeSharing)}
         >
           {editBeforeSharing ? "Edit before sharing: on" : "Edit before sharing"}
         </button>
-        <span class="muted">or hold Ctrl as you release</span>
+        <span class="hint-text muted">or hold <kbd>Ctrl</kbd> as you release</span>
       {/if}
     </header>
   {/if}
@@ -292,58 +337,66 @@
           {onSaveAs}
         />
       {/key}
-      <div class="toolbar-slot" data-testid="toolbar-slot">
-        <AnnotationToolbar visible={selection !== null && captureMode !== "video"} />
-      </div>
     </div>
   {:else}
     <div class="placeholder" role="status">Preparing screenshot… Press Esc to cancel.</div>
   {/if}
+  {#if showEditBar && barPosition}
+    <div
+      class="edit-bar"
+      data-testid="toolbar-slot"
+      style:left="{barPosition.left}px"
+      style:top="{barPosition.top}px"
+      bind:clientWidth={barWidth}
+      bind:clientHeight={barHeight}
+    >
+      <AnnotationToolbar visible embedded />
+      <div class="bar-divider" aria-hidden="true"></div>
+      <div class="commit-actions" role="group" aria-label="Capture actions">
+        <button
+          type="button"
+          title="Save as a file (Ctrl+S)"
+          onclick={onSaveAs}
+          disabled={committing}
+        >
+          Save… <kbd>Ctrl+S</kbd>
+        </button>
+        <button
+          type="button"
+          class="primary"
+          title="Copy to the clipboard and keep a draggable preview (Enter)"
+          onclick={() => onCommit("shelf")}
+          disabled={committing}
+        >
+          {committing ? "Finishing…" : "Done"} <kbd>Enter</kbd>
+        </button>
+      </div>
+    </div>
+  {/if}
   {#if selection}
-    <footer class="footer" data-testid="selection">
+    <p class="sr-only" data-testid="selection" aria-live="polite">
       Selection: {selection.size.width} x {selection.size.height}
-      {#if annotationStore.annotations.length > 0}
-        · {annotationStore.annotations.length} annotation{annotationStore.annotations.length === 1
-          ? ""
-          : "s"}
+      {#if annotationCount > 0}
+        · {annotationCount} annotation{annotationCount === 1 ? "" : "s"}
       {/if}
       {#if captureMode === "video"}
-        <div class="commit-actions" aria-label="Recording actions">
-          <span class="muted">
-            {recording ? "Starting recording…" : "Release to start recording"}
-          </span>
-        </div>
-      {:else}
-        <div class="commit-actions" aria-label="Capture actions">
-          <button type="button" onclick={() => onCommit("clipboard")} disabled={committing}>
-            Copy <kbd>Ctrl+C</kbd>
-          </button>
-          <button type="button" onclick={onSaveAs} disabled={committing}>
-            Save <kbd>Ctrl+S</kbd>
-          </button>
-          <button
-            type="button"
-            class="primary"
-            onclick={() => onCommit("shelf")}
-            disabled={committing}
-          >
-            {committing ? "Finishing..." : "Done"} <kbd>Enter</kbd>
-          </button>
-        </div>
+        · {recording ? "Starting recording…" : "Release to start recording"}
       {/if}
-    </footer>
+    </p>
   {/if}
   {#if recordingError}
-    <footer class="error" data-testid="recording-error">{recordingError}</footer>
+    <footer class="error" role="alert" data-testid="recording-error">{recordingError}</footer>
   {/if}
   {#if commitError}
-    <footer class="error" data-testid="commit-error">{commitError}</footer>
+    <footer class="error" role="alert" data-testid="commit-error">{commitError}</footer>
   {/if}
   {#if saveAsError}
-    <footer class="error" data-testid="save-as-error">{saveAsError}</footer>
+    <footer class="error" role="alert" data-testid="save-as-error">{saveAsError}</footer>
   {/if}
   {#if lastSaveAsPath}
-    <footer class="success" data-testid="save-as-success" aria-live="polite">Saved.</footer>
+    <footer class="success" data-testid="save-as-success" aria-live="polite">
+      Saved. Press Enter to finish or keep editing.
+    </footer>
   {/if}
 </section>
 
@@ -351,33 +404,55 @@
   .overlay {
     position: fixed;
     inset: 0;
-    display: flex;
-    flex-direction: column;
     height: 100vh;
     width: 100vw;
     overflow: hidden;
     background: #11131a;
     color: white;
-    font-family: system-ui, sans-serif;
+    font-family: "Segoe UI", system-ui, sans-serif;
   }
-  .header {
+  .hint,
+  .edit-bar {
     position: absolute;
     z-index: 20;
-    top: 0.75rem;
-    left: 0.75rem;
-    padding: 5px 10px;
     display: flex;
-    gap: 10px;
     align-items: center;
-    border-radius: 999px;
-    background: rgba(24, 26, 33, 0.88);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    background: rgba(24, 26, 33, 0.9);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
     border: 1px solid rgba(255, 255, 255, 0.11);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    box-shadow:
+      0 10px 30px rgba(0, 0, 0, 0.45),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08);
     pointer-events: auto;
   }
-  .header button {
+  .hint {
+    top: 0.75rem;
+    left: 0.75rem;
+    gap: 10px;
+    padding: 5px 10px;
+    border-radius: 999px;
+  }
+  .hint-text {
+    font-size: 0.78rem;
+    opacity: 0.9;
+  }
+  .hint-text.muted {
+    opacity: 0.7;
+  }
+  .sep {
+    margin: 0 2px;
+    opacity: 0.6;
+  }
+  kbd {
+    font: inherit;
+    font-size: 0.68rem;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+  }
+  .hint button {
     color: #eceff7;
     background: rgba(255, 255, 255, 0.08);
     border: 1px solid rgba(255, 255, 255, 0.16);
@@ -390,35 +465,39 @@
       background-color 110ms ease,
       border-color 110ms ease;
   }
-  .header button:hover {
+  .hint button:hover {
     background: rgba(255, 255, 255, 0.14);
   }
-  .header button[aria-pressed="true"] {
+  .hint button[aria-pressed="true"] {
     background: #5b5ef6;
     border-color: rgba(164, 168, 255, 0.55);
     color: #ffffff;
   }
-  .header button:focus-visible {
+  .hint button:focus-visible,
+  .commit-actions button:focus-visible {
     outline: 2px solid #7fb3ff;
     outline-offset: 2px;
-  }
-  .muted {
-    opacity: 0.75;
-    font-size: 0.78rem;
   }
   .stage-wrap {
     position: absolute;
     inset: 0;
     overflow: hidden;
   }
-  .toolbar-slot {
-    position: absolute;
-    bottom: 1rem;
-    max-width: calc(100vw - 2rem);
+  .edit-bar {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+    padding: 5px 6px 5px 8px;
+    max-width: calc(100vw - 16px);
     width: max-content;
-    left: 50%;
-    transform: translateX(-50%);
-    pointer-events: auto;
+    box-sizing: border-box;
+    border-radius: 11px;
+  }
+  .bar-divider {
+    width: 1px;
+    height: 20px;
+    background: rgba(255, 255, 255, 0.14);
+    flex-shrink: 0;
   }
   .placeholder {
     position: absolute;
@@ -427,32 +506,9 @@
     place-items: center;
     opacity: 0.6;
   }
-  .footer {
-    position: absolute;
-    z-index: 20;
-    right: 0.75rem;
-    top: 0.75rem;
-    max-width: calc(100vw - 1.5rem);
-    flex-wrap: wrap;
-    padding: 6px 10px 6px 12px;
-    border-radius: 11px;
-    background: rgba(24, 26, 33, 0.9);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-    border: 1px solid rgba(255, 255, 255, 0.11);
-    box-shadow:
-      0 10px 30px rgba(0, 0, 0, 0.45),
-      inset 0 1px 0 rgba(255, 255, 255, 0.08);
-    font-size: 0.8rem;
-    font-variant-numeric: tabular-nums;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
   .commit-actions {
     display: flex;
     gap: 5px;
-    margin-left: 4px;
   }
   .commit-actions button {
     border: 1px solid rgba(255, 255, 255, 0.14);
@@ -462,6 +518,7 @@
     color: #f3f5fb;
     font-size: 0.78rem;
     font-weight: 500;
+    white-space: nowrap;
     cursor: pointer;
     transition:
       background-color 110ms ease,
@@ -479,42 +536,47 @@
   .commit-actions button.primary:hover:not(:disabled) {
     background: #6a6df8;
   }
-  .commit-actions button:focus-visible {
-    outline: 2px solid #7fb3ff;
-    outline-offset: 2px;
-  }
   .commit-actions button:disabled {
     opacity: 0.45;
     cursor: wait;
   }
   .commit-actions kbd {
     margin-left: 4px;
-    font-size: 0.66rem;
-    opacity: 0.72;
+    opacity: 0.8;
   }
-  .error {
+  .sr-only {
     position: absolute;
-    z-index: 21;
-    left: 0.75rem;
-    right: 0.75rem;
-    bottom: 0.75rem;
-    background: rgba(80, 20, 20, 0.92);
-    border-radius: 6px;
-    color: #ffb3b3;
-    padding: 0.5rem 1rem;
-    border-top: 1px solid rgba(255, 80, 80, 0.4);
-    font-size: 0.85rem;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
   }
+  .error,
   .success {
     position: absolute;
     z-index: 21;
-    left: 0.75rem;
-    bottom: 0.75rem;
-    background: rgba(20, 70, 35, 0.92);
-    border-radius: 6px;
-    color: #b6f0c8;
+    left: 50%;
+    bottom: 1rem;
+    transform: translateX(-50%);
+    max-width: calc(100vw - 2rem);
+    margin: 0;
     padding: 0.5rem 1rem;
-    border-top: 1px solid rgba(80, 200, 120, 0.4);
+    border-radius: 8px;
     font-size: 0.85rem;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  }
+  .error {
+    background: rgba(80, 20, 20, 0.95);
+    border: 1px solid rgba(255, 80, 80, 0.4);
+    color: #ffb3b3;
+  }
+  .success {
+    background: rgba(20, 70, 35, 0.95);
+    border: 1px solid rgba(80, 200, 120, 0.4);
+    color: #b6f0c8;
   }
 </style>

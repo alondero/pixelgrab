@@ -87,10 +87,18 @@ add them here.
 - **Annotation** — a vector entity drawn on top of the frozen frame.
 - **Region-first** — the interaction model: the user selects a region
   first, then annotation tools become active.
-- **Annotation tools** — Arrow, Rectangle, Text, Blur, Numbered Badge,
-  Select. Each has a keyboard shortcut.
-- **Style palette** — Red, Green, Blue, Yellow, White. Plus 2 px, 4 px,
-  and 8 px stroke widths.
+- **Annotation tools** — Select, Arrow, Line, Rectangle, Ellipse, Pen
+  (freehand), Highlighter, Text, Step number (numbered badge), Blur. Each
+  has a keyboard shortcut.
+- **Highlight** — a translucent marker rectangle that multiplies into the
+  image and always flattens beneath every other annotation (ADR-0015).
+- **Style palette** — Red, Green, Blue, Yellow, White. Plus a Small /
+  Medium / Large size that sets stroke width (2, 4, 8 px), text size, and
+  step-number size. The highlighter keeps its own colour, yellow by default.
+- **Edit bar** — the floating toolbar and Save / Done actions anchored to
+  the selected area in the capture overlay.
+- **Loupe** — the magnifier shown beside the pointer while choosing an
+  area, with the pointer's physical coordinates and pixel colour.
 
 ## Shelf
 

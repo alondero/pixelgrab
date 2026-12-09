@@ -18,11 +18,15 @@
 
   type ToolDef = { id: AnnotationTool; label: string; key: string };
   const TOOLS: ToolDef[] = [
-    { id: "select", label: "Select", key: "V" },
+    { id: "select", label: "Select and move", key: "V" },
     { id: "arrow", label: "Arrow", key: "A" },
+    { id: "line", label: "Line", key: "L" },
     { id: "rectangle", label: "Rectangle", key: "R" },
-    { id: "numbered_badge", label: "Badge", key: "N" },
+    { id: "ellipse", label: "Ellipse", key: "O" },
+    { id: "freehand", label: "Pen", key: "P" },
+    { id: "highlight", label: "Highlighter", key: "H" },
     { id: "text", label: "Text", key: "T" },
+    { id: "numbered_badge", label: "Step number", key: "N" },
     { id: "blur", label: "Blur", key: "B" },
   ];
 
@@ -37,9 +41,9 @@
 
   type StrokeDef = { id: AnnotationStroke; label: string; px: number };
   const STROKES: StrokeDef[] = [
-    { id: "thin", label: "Thin", px: 2 },
+    { id: "thin", label: "Small", px: 2 },
     { id: "medium", label: "Medium", px: 4 },
-    { id: "thick", label: "Thick", px: 8 },
+    { id: "thick", label: "Large", px: 8 },
   ];
 
   // Resolved toolbar state sourced from the selection. With an empty
@@ -104,8 +108,19 @@
             {:else if tool.id === "arrow"}
               <path d="M4.25 13.75L13.75 4.25" />
               <path d="M7.25 4.25H13.75V10.75" />
+            {:else if tool.id === "line"}
+              <path d="M4 14L14 4" />
             {:else if tool.id === "rectangle"}
               <rect x="3.25" y="4.25" width="11.5" height="9.5" rx="2" />
+            {:else if tool.id === "ellipse"}
+              <ellipse cx="9" cy="9" rx="6" ry="4.75" />
+            {:else if tool.id === "freehand"}
+              <path
+                d="M3.5 12.5C5 8.5 6.6 7.3 7.9 9.2C9.1 11 10.4 11.4 11.3 9.4C12 7.8 12.9 6.4 14.5 5.5"
+              />
+            {:else if tool.id === "highlight"}
+              <path d="M10.6 3.6L14.4 7.4L8.4 13.4H4.6V9.6L10.6 3.6Z" />
+              <path d="M3.5 15.25H14.5" />
             {:else if tool.id === "numbered_badge"}
               <circle cx="9" cy="9" r="6" />
               <path d="M7.9 7.1L9.2 6.1V12" />
@@ -250,7 +265,7 @@
 
     <div class="divider" aria-hidden="true"></div>
 
-    <div class="group stroke-group" data-testid="stroke-group" aria-label="Stroke width">
+    <div class="group stroke-group" data-testid="stroke-group" aria-label="Size">
       <span
         class="state-pill"
         class:sr-only={selectionStroke === null}
@@ -270,8 +285,8 @@
           class:active={activeStroke === stroke.id}
           class:indeterminate={selectionStroke === "mixed"}
           aria-pressed={activeStroke === stroke.id}
-          aria-label="{stroke.label} ({stroke.px} pixels)"
-          title="{stroke.label} stroke ({stroke.px}px)"
+          aria-label="{stroke.label} size"
+          title="{stroke.label} — line width, text and number size"
           data-testid="stroke-{stroke.id}"
           data-active={selectionStroke === "mixed"
             ? "mixed"

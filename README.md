@@ -45,7 +45,10 @@ Capture an area from the tray or its configured shortcut, then release the
 mouse to copy it and show its preview. Drag the preview directly into another
 app, or click it to open the visual editor. **Recent screenshots** in the tray
 opens the gallery. Hold Ctrl when releasing a selection, or choose **Edit before
-sharing**, to annotate before delivery. New defaults keep previews until you
+sharing**, to annotate before delivery: arrows, lines, rectangles, ellipses, pen,
+highlighter, text, step numbers, and blur, each with a single-key shortcut. The
+selection shows its size as you drag, a magnifier shows the pixel under the
+pointer, and the tools sit beside the area you selected. New defaults keep previews until you
 dismiss them; existing auto-dismiss preferences can be changed in Settings.
 
 ```powershell

@@ -5,9 +5,12 @@
 // frozen framebuffer (see `crates/pixelgrab-contracts/src/annotation.rs`).
 //
 // History semantics:
-//   - Every "completed" user action — drawing pointerup, style change,
-//     tool switch, delete, selection, transform, z-order — pushes the
-//     *pre-mutation* snapshot onto `past`.
+//   - Every completed change to the *document* — a drawn shape, a
+//     restyled or deleted annotation, a transform, a z-order change —
+//     pushes the pre-mutation snapshot onto `past`.
+//   - Choosing a tool or the next-draw colour/size is not a document
+//     change, so Ctrl+Z always undoes the last visible edit instead of
+//     silently stepping back through toolbar clicks.
 //   - `undo()` pops `past`, pushes the current state onto `future`,
 //     and restores the popped snapshot. `redo()` is the mirror.
 //   - Any new mutation while `future` is non-empty clears `future`.
@@ -15,8 +18,7 @@
 //     obsolete redo branch."
 //   - Pointer-move frames do not enter history because they only
 //     mutate the in-flight `draft`, never the committed `annotations`
-//     array. The history is only mutated when a finalized shape is
-//     promoted or when the toolbar style changes.
+//     array.
 //   - Transform gestures follow the same pattern: `beginTransform`
 //     snapshots once, every `updateTransform` mutates the live entity
 //     without history, and `endTransform` pushes the single
@@ -34,6 +36,18 @@ import type {
   PhysicalSize,
   RevisionMetadata,
 } from "$lib/ipc/types";
+import {
+  BADGE_RADIUS_BY_STROKE,
+  constrainToOctant,
+  constrainToSquare,
+  geometryBounds,
+  isBoxGeometry,
+  isSegmentGeometry,
+  translateGeometry,
+  type PhysicalRect,
+} from "./shapes";
+
+export type { PhysicalRect } from "./shapes";
 
 /// Default badge radius in physical pixels. Mirrors the
 /// `BADGE_RADIUS_PX` constant in the contracts crate; both must agree
@@ -41,11 +55,13 @@ import type {
 /// coincident.
 export const BADGE_RADIUS_PX = 18;
 
-/// Default blur radius (half-extent of the box-blur kernel). The
-/// Rust rasterizer uses `radius = 4` (9×9 kernel) for a strong but
-/// cheap redaction. Mirrored here so the editor's preview and the
-/// flattened PNG agree.
-export const DEFAULT_BLUR_RADIUS = 4;
+/// Default blur radius (half-extent of one box-blur pass). The Rust
+/// rasterizer runs three passes, so 12 removes text even on high-DPI
+/// captures. The editor preview blurs by the same amount.
+export const DEFAULT_BLUR_RADIUS = 12;
+
+/// Minimum distance (physical pixels) between recorded freehand points.
+const FREEHAND_MIN_STEP = 2;
 
 /// Minimum handle delta (physical pixels) used during 8-handle
 /// rectangle / blur resize so a transform cannot collapse the box
@@ -58,12 +74,11 @@ const MIN_BOX_DIMENSION = 4;
 ///   - Arrow → `tail` + `tip` (the two endpoints). The 8-handle
 ///     contract does not apply because the arrow has no axis-aligned
 ///     bounding box to maintain during a resize.
-///   - Rectangle / Blur → the conventional 8 handles (`nw..w`).
-///   - Text → `left` + `right` only. The vertical extent is governed
-///     by the text content at render time, so a vertical handle would
-///     silently produce a misaligned plate after the next wrap.
-///   - Numbered badge → translate-only (`move`). The radius is a
-///     fixed session constant, so resize handles would be misleading.
+///   - Line → `tail` + `tip`, like an arrow.
+///   - Rectangle / Ellipse / Highlight / Blur → the conventional 8
+///     handles (`nw..w`).
+///   - Text, numbered badge, freehand → translate-only (`move`). Text
+///     and badge size follow the size preset instead.
 ///   - `move` is also the universal translate handle used by every
 ///     geometry for body-drag translation.
 export type TransformHandle =
@@ -81,16 +96,6 @@ export type TransformHandle =
   | "right"
   | "move";
 
-/// Axis-aligned bounding box in physical pixels. The store
-/// computes the union of selected annotations so the overlay can
-/// render a single selection rectangle instead of one per item.
-export interface PhysicalRect {
-  /** Top-left corner. */
-  origin: PhysicalPoint;
-  /** Width / height in physical pixels. */
-  size: PhysicalSize;
-}
-
 /// The resolved colour + stroke state for the current selection.
 /// `null` for either field means "no selection" (the toolbar falls
 /// back to the next-draw style). The literal `"mixed"` value means
@@ -100,17 +105,13 @@ export interface PhysicalRect {
 export type SelectionColorState = AnnotationColor | "mixed" | null;
 export type SelectionStrokeState = AnnotationStroke | "mixed" | null;
 
-/// Snapshot of the user-controlled editor state. The history captures
-/// exactly this shape so undo / redo restore every aspect of the
-/// editor that a user can change: the annotation list, the active
-/// tool, the active colour, the active stroke, and the selection set.
-/// The badge counter is session-scoped — it survives undo / redo so
-/// a redrawn badge can keep its place in the sequence.
+/// Snapshot of the document state. Undo / redo restore the annotation
+/// list and the selection set; the active tool and next-draw style are
+/// toolbar state and are left alone. The badge counter is
+/// session-scoped — it survives undo / redo so a redrawn badge can keep
+/// its place in the sequence.
 interface Snapshot {
   annotations: Annotation[];
-  tool: AnnotationTool;
-  color: AnnotationColor;
-  stroke: AnnotationStroke;
   selectedIds: number[];
 }
 
@@ -154,6 +155,14 @@ interface AnnotationStore {
   stroke: AnnotationStroke;
   annotations: Annotation[];
   draft: Annotation | null;
+  /// Where the in-flight draft's drag started. Box drafts are rebuilt
+  /// from this fixed corner on every frame so dragging up or left works.
+  draftAnchor: PhysicalPoint | null;
+  /// The marker keeps its own colour: a highlighter is almost always
+  /// yellow even when shapes are drawn in red.
+  highlightColor: AnnotationColor;
+  /// The shape colour to return to when the highlighter is put down.
+  shapeColor: AnnotationColor | null;
   nextId: number;
   badgeCounter: number;
   selection: Set<number>;
@@ -169,11 +178,14 @@ interface AnnotationStore {
 
 function defaultState(): AnnotationStore {
   return {
-    tool: "select",
+    tool: "arrow",
     color: "red",
     stroke: "medium",
     annotations: [],
     draft: null,
+    draftAnchor: null,
+    highlightColor: "yellow",
+    shapeColor: null,
     nextId: 1,
     badgeCounter: 1,
     selection: new Set<number>(),
@@ -189,9 +201,6 @@ function snapshotOf(state: AnnotationStore): Snapshot {
   // Svelte's deep-clone semantics give every entry its own copy.
   return {
     annotations: $state.snapshot(state.annotations) as Annotation[],
-    tool: state.tool,
-    color: state.color,
-    stroke: state.stroke,
     selectedIds: Array.from(state.selection),
   };
 }
@@ -229,6 +238,7 @@ function createAnnotationStore() {
       inner.annotations.push(inner.draft);
     }
     inner.draft = null;
+    inner.draftAnchor = null;
   }
 
   /// Validate that the draft is not degenerate (a zero-length arrow /
@@ -237,26 +247,34 @@ function createAnnotationStore() {
   function isDraftDegenerate(): boolean {
     const draft = inner.draft;
     if (!draft) return true;
-    if (draft.geometry.kind === "arrow") {
-      const dx = draft.geometry.tip.x - draft.geometry.tail.x;
-      const dy = draft.geometry.tip.y - draft.geometry.tail.y;
-      return Math.hypot(dx, dy) < 4;
+    const g = draft.geometry;
+    if (isSegmentGeometry(g)) {
+      return Math.hypot(g.tip.x - g.tail.x, g.tip.y - g.tail.y) < 4;
     }
-    if (draft.geometry.kind === "rectangle") {
-      return draft.geometry.size.width < 4 || draft.geometry.size.height < 4;
+    if (g.kind === "text") {
+      // Text without content is degenerate. `commitText` sets the text
+      // and its measured box together.
+      return g.text.trim().length === 0;
     }
-    if (draft.geometry.kind === "text") {
-      // Text without content is degenerate; the box must also have
-      // area so the plate is visible. The overlay commits via
-      // `commitText` which sets the text payload; if the user cancels
-      // without typing, `cancelDraft` discards the in-flight box.
-      if (!draft.geometry.text) return true;
-      return draft.geometry.size.width < 4 || draft.geometry.size.height < 4;
+    if (isBoxGeometry(g)) {
+      return g.size.width < 4 || g.size.height < 4;
     }
-    if (draft.geometry.kind === "blur") {
-      return draft.geometry.size.width < 4 || draft.geometry.size.height < 4;
+    if (g.kind === "freehand") {
+      const bounds = geometryBounds(g);
+      return g.points.length < 2 || (bounds.size.width < 3 && bounds.size.height < 3);
     }
     return false;
+  }
+
+  /// A press that never moved (a plain click on an annotation) is not an
+  /// edit: discard the history entry its gesture opened so undo does not
+  /// appear to do nothing.
+  function dropHistoryIfUnchanged() {
+    const t = inner.transform;
+    if (!t) return;
+    const before = JSON.stringify(t.snapshot.annotations);
+    const after = JSON.stringify($state.snapshot(inner.annotations));
+    if (before === after) inner.history.past.pop();
   }
 
   /// Find an annotation by id. Returns the live (proxy) reference so
@@ -271,28 +289,7 @@ function createAnnotationStore() {
   /// overlay to render a single selection rectangle and to compute the
   /// marquee-intersection test.
   function annotationBounds(annotation: Annotation): PhysicalRect {
-    const g = annotation.geometry;
-    if (g.kind === "arrow") {
-      const x = Math.min(g.tail.x, g.tip.x);
-      const y = Math.min(g.tail.y, g.tip.y);
-      const right = Math.max(g.tail.x, g.tip.x);
-      const bottom = Math.max(g.tail.y, g.tip.y);
-      return {
-        origin: { x, y },
-        size: { width: Math.max(0, right - x), height: Math.max(0, bottom - y) },
-      };
-    }
-    if (g.kind === "rectangle" || g.kind === "text" || g.kind === "blur") {
-      return {
-        origin: { x: g.origin.x, y: g.origin.y },
-        size: { width: g.size.width, height: g.size.height },
-      };
-    }
-    // Numbered badge: a circle around `center` with `radius`.
-    return {
-      origin: { x: g.center.x - g.radius, y: g.center.y - g.radius },
-      size: { width: g.radius * 2, height: g.radius * 2 },
-    };
+    return geometryBounds(annotation.geometry);
   }
 
   /// Format-agnostic axis-aligned bounding box intersection. Two
@@ -329,9 +326,6 @@ function createAnnotationStore() {
   /// replaced wholesale so the proxy triggers reactivity.
   function restoreSnapshot(snap: Snapshot) {
     inner.annotations = snap.annotations;
-    inner.tool = snap.tool;
-    inner.color = snap.color;
-    inner.stroke = snap.stroke;
     inner.selection.clear();
     for (const id of snap.selectedIds) {
       inner.selection.add(id);
@@ -378,29 +372,33 @@ function createAnnotationStore() {
       return inner.transform;
     },
 
-    /// Switch tools. Style changes count as completed actions in the
-    /// history so a tool change followed by an undo restores the
-    /// previous tool (per the spec's "semantic undo ... for completed
-    /// drawing and style actions").
+    /// Switch tools. Tool and style choices are preferences, not
+    /// actions: they never enter the undo history.
     setTool(tool: AnnotationTool) {
       if (inner.tool === tool) return;
-      pushHistory();
+      const leavingHighlight = inner.tool === "highlight";
       inner.tool = tool;
-      // Switching to a drawing tool implies attention to a fresh
-      // shape; clear the selection so the user does not accidentally
-      // apply a batch style to an existing annotation.
       if (tool !== "select") {
         inner.selection.clear();
       }
+      if (leavingHighlight) {
+        // Put the marker down: remember its colour, pick the shape
+        // colour back up.
+        inner.highlightColor = inner.color;
+        if (inner.shapeColor) inner.color = inner.shapeColor;
+        inner.shapeColor = null;
+      }
+      if (tool === "highlight") {
+        // A white highlighter multiplies to nothing, so it is never the
+        // remembered marker colour.
+        inner.shapeColor = inner.color;
+        inner.color = inner.highlightColor === "white" ? "yellow" : inner.highlightColor;
+      }
     },
     setColor(color: AnnotationColor) {
-      if (inner.color === color) return;
-      pushHistory();
       inner.color = color;
     },
     setStroke(stroke: AnnotationStroke) {
-      if (inner.stroke === stroke) return;
-      pushHistory();
       inner.stroke = stroke;
     },
 
@@ -413,13 +411,23 @@ function createAnnotationStore() {
       let geometry: AnnotationGeometry;
       switch (kind) {
         case "arrow":
-          geometry = { kind: "arrow", tail: point, tip: point };
+        case "line":
+          geometry = { kind, tail: point, tip: point };
           break;
         case "rectangle":
-          geometry = { kind: "rectangle", origin: point, size: { width: 0, height: 0 } };
+        case "ellipse":
+        case "highlight":
+          geometry = { kind, origin: point, size: { width: 0, height: 0 } };
+          break;
+        case "freehand":
+          geometry = { kind: "freehand", points: [point] };
           break;
         case "numbered_badge":
-          geometry = { kind: "numbered_badge", center: point, radius: BADGE_RADIUS_PX };
+          geometry = {
+            kind: "numbered_badge",
+            center: point,
+            radius: BADGE_RADIUS_BY_STROKE[inner.stroke],
+          };
           break;
         case "text":
           geometry = {
@@ -437,12 +445,6 @@ function createAnnotationStore() {
             radius: DEFAULT_BLUR_RADIUS,
           };
           break;
-        default:
-          // Exhaustiveness — TypeScript's discriminated union ensures
-          // every variant is handled. Fallback to a rectangle so a
-          // misconfigured tool still produces a visible shape rather
-          // than panicking.
-          geometry = { kind: "rectangle", origin: point, size: { width: 0, height: 0 } };
       }
       const annotation: Annotation = {
         id,
@@ -453,6 +455,7 @@ function createAnnotationStore() {
         ...(kind === "numbered_badge" ? { number: inner.badgeCounter } : {}),
       };
       inner.draft = annotation;
+      inner.draftAnchor = { ...point };
       if (kind === "numbered_badge") {
         inner.badgeCounter += 1;
       }
@@ -460,46 +463,35 @@ function createAnnotationStore() {
 
     /// Update the in-flight draft. No history entry — pointer-move
     /// frames do not enter history.
-    updateDraft(point: { x: number; y: number }) {
+    updateDraft(point: { x: number; y: number }, constrain = false) {
       const draft = inner.draft;
-      if (!draft) return;
-      if (draft.geometry.kind === "arrow") {
-        draft.geometry.tip = point;
-      } else if (draft.geometry.kind === "rectangle") {
-        draft.geometry.size = {
-          width: Math.abs(point.x - draft.geometry.origin.x),
-          height: Math.abs(point.y - draft.geometry.origin.y),
+      const anchor = inner.draftAnchor;
+      if (!draft || !anchor) return;
+      const g = draft.geometry;
+      if (isSegmentGeometry(g)) {
+        // Shift snaps a segment to 45° increments.
+        g.tip = constrain ? constrainToOctant(anchor, point) : point;
+      } else if (g.kind === "text") {
+        // Text is placed by a click; its box is measured on commit.
+        g.origin = point;
+        inner.draftAnchor = { ...point };
+      } else if (isBoxGeometry(g)) {
+        // Rebuild from the fixed anchor so dragging up or left works.
+        // Shift keeps rectangles and ellipses square.
+        const corner =
+          constrain && g.kind !== "highlight" ? constrainToSquare(anchor, point) : point;
+        g.origin = { x: Math.min(anchor.x, corner.x), y: Math.min(anchor.y, corner.y) };
+        g.size = {
+          width: Math.abs(corner.x - anchor.x),
+          height: Math.abs(corner.y - anchor.y),
         };
-        if (point.x < draft.geometry.origin.x) {
-          draft.geometry.origin = { x: point.x, y: draft.geometry.origin.y };
-        }
-        if (point.y < draft.geometry.origin.y) {
-          draft.geometry.origin = { x: draft.geometry.origin.x, y: point.y };
-        }
-      } else if (draft.geometry.kind === "text") {
-        draft.geometry.size = {
-          width: Math.abs(point.x - draft.geometry.origin.x),
-          height: Math.abs(point.y - draft.geometry.origin.y),
-        };
-        if (point.x < draft.geometry.origin.x) {
-          draft.geometry.origin = { x: point.x, y: draft.geometry.origin.y };
-        }
-        if (point.y < draft.geometry.origin.y) {
-          draft.geometry.origin = { x: draft.geometry.origin.x, y: point.y };
-        }
-      } else if (draft.geometry.kind === "blur") {
-        draft.geometry.size = {
-          width: Math.abs(point.x - draft.geometry.origin.x),
-          height: Math.abs(point.y - draft.geometry.origin.y),
-        };
-        if (point.x < draft.geometry.origin.x) {
-          draft.geometry.origin = { x: point.x, y: draft.geometry.origin.y };
-        }
-        if (point.y < draft.geometry.origin.y) {
-          draft.geometry.origin = { x: draft.geometry.origin.x, y: point.y };
+      } else if (g.kind === "freehand") {
+        const last = g.points[g.points.length - 1];
+        if (Math.hypot(point.x - last.x, point.y - last.y) >= FREEHAND_MIN_STEP) {
+          g.points.push({ x: point.x, y: point.y });
         }
       } else {
-        draft.geometry.center = point;
+        g.center = point;
       }
     },
 
@@ -508,16 +500,45 @@ function createAnnotationStore() {
     /// clicks outside the overlay. Pushes the pre-mutation snapshot
     /// so the commit is undoable, then promotes the draft.
     /// An empty text payload is treated as a cancel.
-    commitText(text: string): void {
+    commitText(text: string, size?: PhysicalSize): void {
       const draft = inner.draft;
       if (!draft || draft.geometry.kind !== "text") return;
       draft.geometry.text = text;
+      if (size) draft.geometry.size = size;
       if (isDraftDegenerate()) {
         inner.draft = null;
+        inner.draftAnchor = null;
         return;
       }
       pushHistory();
       promoteDraft();
+    },
+
+    /// Replace the content of an existing text annotation. Clearing the
+    /// text removes the annotation. One undoable action either way.
+    updateText(id: number, text: string, size: PhysicalSize): void {
+      const ann = findById(id);
+      if (!ann || ann.geometry.kind !== "text") return;
+      if (ann.geometry.text === text) return;
+      pushHistory();
+      if (text.trim().length === 0) {
+        inner.annotations = inner.annotations.filter((a) => a.id !== id);
+        inner.selection.delete(id);
+        return;
+      }
+      ann.geometry = { ...ann.geometry, text, size };
+    },
+
+    /// Record a text annotation's measured box without touching history.
+    /// The canvas calls this when the font or size preset changes what
+    /// the same text occupies.
+    setMeasuredTextSize(id: number, size: PhysicalSize): void {
+      const ann = findById(id);
+      if (!ann || ann.geometry.kind !== "text") return;
+      if (ann.geometry.size.width === size.width && ann.geometry.size.height === size.height) {
+        return;
+      }
+      ann.geometry = { ...ann.geometry, size };
     },
 
     /// Finalize the draft annotation. Pushes a history entry covering
@@ -529,6 +550,7 @@ function createAnnotationStore() {
       if (!draft) return;
       if (isDraftDegenerate()) {
         inner.draft = null;
+        inner.draftAnchor = null;
         return;
       }
       pushHistory();
@@ -539,6 +561,7 @@ function createAnnotationStore() {
     /// or Escape pressed mid-draw).
     cancelDraft() {
       inner.draft = null;
+      inner.draftAnchor = null;
     },
 
     // --- Selection -------------------------------------------------
@@ -550,12 +573,7 @@ function createAnnotationStore() {
         inner.selection.clear();
         return;
       }
-      // Selecting an annotation implicitly switches to the select
-      // tool so the next pointermove does not start a fresh draw.
-      if (inner.tool !== "select") {
-        pushHistory();
-        inner.tool = "select";
-      }
+      inner.tool = "select";
       inner.selection.clear();
       inner.selection.add(id);
     },
@@ -591,7 +609,7 @@ function createAnnotationStore() {
     /// Select every annotation on the canvas.
     selectAll() {
       if (inner.annotations.length === 0) return;
-      pushHistory();
+      inner.tool = "select";
       for (const ann of inner.annotations) {
         inner.selection.add(ann.id);
       }
@@ -662,20 +680,17 @@ function createAnnotationStore() {
       const g = annotation.geometry;
       switch (g.kind) {
         case "arrow":
+        case "line":
           return ["move", "tail", "tip"];
         case "rectangle":
-          return ["move", "nw", "n", "ne", "e", "se", "s", "sw", "w"];
-        case "text":
-          // Vertical extent is fixed by text content; only horizontal
-          // resize applies. The left/right handles adjust the box
-          // width without touching the text baseline.
-          return ["move", "left", "right"];
-        case "numbered_badge":
-          // Rigid badge: translate-only. The radius is a fixed
-          // session constant.
-          return ["move"];
+        case "ellipse":
+        case "highlight":
         case "blur":
           return ["move", "nw", "n", "ne", "e", "se", "s", "sw", "w"];
+        case "text":
+        case "numbered_badge":
+        case "freehand":
+          return ["move"];
       }
     },
 
@@ -718,33 +733,19 @@ function createAnnotationStore() {
       const dy = c.y - t.startCursor.y;
       const g = t.initialGeometry;
       const handle = t.handle;
-      if (g.kind === "arrow") {
-        if (handle === "tail") {
-          ann.geometry = { kind: "arrow", tail: c, tip: g.tip };
-        } else if (handle === "tip") {
-          ann.geometry = { kind: "arrow", tail: g.tail, tip: c };
-        } else if (handle === "move") {
-          ann.geometry = {
-            kind: "arrow",
-            tail: { x: g.tail.x + dx, y: g.tail.y + dy },
-            tip: { x: g.tip.x + dx, y: g.tip.y + dy },
-          };
-        }
+      if (handle === "move") {
+        ann.geometry = translateGeometry(g, dx, dy);
         return;
       }
-      if (g.kind === "rectangle" || g.kind === "blur") {
+      if (isSegmentGeometry(g)) {
+        if (handle === "tail") ann.geometry = { ...g, tail: c };
+        else if (handle === "tip") ann.geometry = { ...g, tip: c };
+        return;
+      }
+      if (isBoxGeometry(g) && g.kind !== "text" && handle) {
         const origin = { ...g.origin };
         const size = { ...g.size };
-        if (handle === "move") {
-          ann.geometry = {
-            ...g,
-            origin: { x: g.origin.x + dx, y: g.origin.y + dy },
-          } as AnnotationGeometry;
-          return;
-        }
-        if (handle) {
-          apply8Handle(origin, size, handle, c);
-        }
+        apply8Handle(origin, size, handle, c);
         ann.geometry = {
           ...g,
           origin,
@@ -752,40 +753,7 @@ function createAnnotationStore() {
             width: Math.max(MIN_BOX_DIMENSION, size.width),
             height: Math.max(MIN_BOX_DIMENSION, size.height),
           },
-        } as AnnotationGeometry;
-        return;
-      }
-      if (g.kind === "text") {
-        if (handle === "move") {
-          ann.geometry = {
-            ...g,
-            origin: { x: g.origin.x + dx, y: g.origin.y + dy },
-          };
-          return;
-        }
-        // Horizontal-only resize. The vertical extent is determined
-        // by the text content at flatten time, so vertical handles
-        // are not exposed.
-        const origin = { ...g.origin };
-        const size = { ...g.size };
-        if (handle === "left") {
-          const newX = Math.min(c.x, g.origin.x + g.size.width - MIN_BOX_DIMENSION);
-          const newWidth = g.origin.x + g.size.width - newX;
-          origin.x = newX;
-          size.width = Math.max(MIN_BOX_DIMENSION, newWidth);
-        } else if (handle === "right") {
-          size.width = Math.max(MIN_BOX_DIMENSION, c.x - g.origin.x);
-        }
-        ann.geometry = { ...g, origin, size };
-        return;
-      }
-      if (g.kind === "numbered_badge") {
-        if (handle === "move") {
-          ann.geometry = {
-            ...g,
-            center: { x: g.center.x + dx, y: g.center.y + dy },
-          };
-        }
+        };
       }
     },
     /// Commit the in-flight transform. The pre-mutation snapshot was
@@ -793,6 +761,7 @@ function createAnnotationStore() {
     /// one history entry — `endTransform` is a no-op for history. It
     /// clears the active state so the next gesture can begin.
     endTransform() {
+      dropHistoryIfUnchanged();
       inner.transform = null;
     },
     /// Abort the in-flight transform. The pre-mutation snapshot was
@@ -851,26 +820,11 @@ function createAnnotationStore() {
         if (!ann) continue;
         const g = t.initialGeometryMap.get(id);
         if (!g) continue;
-        if (g.kind === "arrow") {
-          ann.geometry = {
-            kind: "arrow",
-            tail: { x: g.tail.x + dx, y: g.tail.y + dy },
-            tip: { x: g.tip.x + dx, y: g.tip.y + dy },
-          };
-        } else if (g.kind === "rectangle" || g.kind === "text" || g.kind === "blur") {
-          ann.geometry = {
-            ...g,
-            origin: { x: g.origin.x + dx, y: g.origin.y + dy },
-          };
-        } else if (g.kind === "numbered_badge") {
-          ann.geometry = {
-            ...g,
-            center: { x: g.center.x + dx, y: g.center.y + dy },
-          };
-        }
+        ann.geometry = translateGeometry(g, dx, dy);
       }
     },
     endTranslateSelection() {
+      dropHistoryIfUnchanged();
       inner.transform = null;
     },
 
@@ -885,13 +839,10 @@ function createAnnotationStore() {
     applyColorToSelection(color: AnnotationColor) {
       const anns = selectedAnnotations();
       if (anns.length === 0) {
-        // Empty selection: fall back to the next-draw style so the
-        // toolbar shortcut behaves the same with or without a
-        // selection.
-        pushHistory();
         inner.color = color;
         return;
       }
+      if (anns.every((ann) => ann.color === color)) return;
       pushHistory();
       for (const ann of anns) {
         ann.color = color;
@@ -901,14 +852,58 @@ function createAnnotationStore() {
     applyStrokeToSelection(stroke: AnnotationStroke) {
       const anns = selectedAnnotations();
       if (anns.length === 0) {
-        pushHistory();
         inner.stroke = stroke;
         return;
       }
+      if (anns.every((ann) => ann.stroke === stroke)) return;
       pushHistory();
       for (const ann of anns) {
         ann.stroke = stroke;
+        // The size preset is also the badge size.
+        if (ann.geometry.kind === "numbered_badge") {
+          ann.geometry = { ...ann.geometry, radius: BADGE_RADIUS_BY_STROKE[stroke] };
+        }
       }
+    },
+
+    /// Move the selected annotations by a fixed step (arrow keys).
+    nudgeSelection(dx: number, dy: number) {
+      const anns = selectedAnnotations();
+      if (anns.length === 0) return;
+      pushHistory();
+      for (const ann of anns) {
+        ann.geometry = translateGeometry(
+          $state.snapshot(ann.geometry) as AnnotationGeometry,
+          dx,
+          dy,
+        );
+      }
+    },
+
+    /// Duplicate the selected annotations, offset so the copies are
+    /// visible, and select the copies.
+    duplicateSelection() {
+      const anns = selectedAnnotations();
+      if (anns.length === 0) return;
+      pushHistory();
+      const copies: Annotation[] = [];
+      for (const ann of anns) {
+        const copy: Annotation = {
+          id: nextId(),
+          geometry: translateGeometry($state.snapshot(ann.geometry) as AnnotationGeometry, 16, 16),
+          color: ann.color,
+          stroke: ann.stroke,
+          zOrder: inner.annotations.length + copies.length + 1,
+        };
+        if (ann.number !== undefined) {
+          copy.number = inner.badgeCounter;
+          inner.badgeCounter += 1;
+        }
+        copies.push(copy);
+      }
+      inner.annotations.push(...copies);
+      inner.selection.clear();
+      for (const copy of copies) inner.selection.add(copy.id);
     },
 
     // --- Deletion + z-order ----------------------------------------
@@ -994,6 +989,7 @@ function createAnnotationStore() {
       inner.history.past.push(snapshotOf(inner));
       restoreSnapshot(next);
       inner.draft = null;
+      inner.draftAnchor = null;
       return true;
     },
 
@@ -1025,6 +1021,7 @@ function createAnnotationStore() {
     clearForRecrop(): void {
       inner.annotations = [];
       inner.draft = null;
+      inner.draftAnchor = null;
       inner.selection.clear();
       inner.history = { past: [], future: [] };
       inner.transform = null;

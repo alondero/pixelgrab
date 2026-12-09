@@ -31,3 +31,4 @@
 # core.symlinks=false placeholders byte-identical to the link target.
 AGENTS.md                       -text
 .agents/skills                  -text
+*.ttf           binary

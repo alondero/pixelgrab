@@ -21,6 +21,7 @@ pub mod hotkey;
 pub mod ipc;
 pub mod monitor;
 pub mod pin;
+pub mod raster;
 pub mod recording;
 pub mod revision;
 pub mod session;

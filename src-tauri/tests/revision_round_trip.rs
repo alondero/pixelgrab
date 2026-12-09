@@ -348,14 +348,49 @@ fn revision_round_trip_multi_selection_preserves_all_ids() {
             2,
             4,
         ),
+        Annotation::line(
+            AnnotationId(6),
+            PhysicalPoint::new(0, 0),
+            PhysicalPoint::new(-30, 40),
+            AnnotationColor::Green,
+            AnnotationStroke::Thick,
+            5,
+        ),
+        Annotation::ellipse(
+            AnnotationId(7),
+            PhysicalPoint::new(5, 5),
+            PhysicalSize::new(30, 20),
+            AnnotationColor::Red,
+            AnnotationStroke::Medium,
+            6,
+        ),
+        Annotation::highlight(
+            AnnotationId(8),
+            PhysicalPoint::new(0, 10),
+            PhysicalSize::new(60, 18),
+            AnnotationColor::Yellow,
+            7,
+        ),
+        Annotation::freehand(
+            AnnotationId(9),
+            vec![
+                PhysicalPoint::new(0, 0),
+                PhysicalPoint::new(8, 12),
+                PhysicalPoint::new(20, 4),
+            ],
+            AnnotationColor::Blue,
+            AnnotationStroke::Thin,
+            8,
+        ),
     ];
     cache
         .write_revision(&result.entry.shelf_id, &revision)
         .expect("write");
     let read = cache.read_revision(&result.entry.shelf_id).expect("read");
-    assert_eq!(read.annotations.len(), 5);
+    assert_eq!(read.annotations, revision.annotations);
+    assert_eq!(read.annotations.len(), 9);
     let ids: Vec<u64> = read.annotations.iter().map(|a| a.id.0).collect();
-    assert_eq!(ids, vec![1, 2, 3, 4, 5]);
+    assert_eq!(ids, vec![1, 2, 3, 4, 5, 6, 7, 8, 9]);
     let kinds: Vec<&str> = read
         .annotations
         .iter()
@@ -365,9 +400,26 @@ fn revision_round_trip_multi_selection_preserves_all_ids() {
             AnnotationGeometry::NumberedBadge { .. } => "badge",
             AnnotationGeometry::Text { .. } => "text",
             AnnotationGeometry::Blur { .. } => "blur",
+            AnnotationGeometry::Line { .. } => "line",
+            AnnotationGeometry::Ellipse { .. } => "ellipse",
+            AnnotationGeometry::Highlight { .. } => "highlight",
+            AnnotationGeometry::Freehand { .. } => "freehand",
         })
         .collect();
-    assert_eq!(kinds, vec!["arrow", "rectangle", "badge", "text", "blur"]);
+    assert_eq!(
+        kinds,
+        vec![
+            "arrow",
+            "rectangle",
+            "badge",
+            "text",
+            "blur",
+            "line",
+            "ellipse",
+            "highlight",
+            "freehand"
+        ]
+    );
     fs::remove_dir_all(&tmp).ok();
 }
 

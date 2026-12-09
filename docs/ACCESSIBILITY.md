@@ -24,8 +24,13 @@ The primary workflows are:
    (commit), or hold Ctrl at release / choose Edit before sharing to annotate.
    Escape clears a crop or cancels the session.
 2. **Full-screen capture** — tray or shortcut → immediate clipboard and shelf.
-3. **Annotation** — toolbar shortcut selection (`A`, `R`, `T`, `B`, `N`,
-   `V`) → drag → Enter.
+3. **Annotation** — toolbar shortcut selection (`V` select, `A` arrow,
+   `L` line, `R` rectangle, `O` ellipse, `P` pen, `H` highlighter, `T` text,
+   `N` step number, `B` blur) → drag → Enter. Arrow keys nudge the selected
+   annotation, or the capture area when nothing is selected (Shift moves by
+   10, Alt resizes the area). `Ctrl+D` duplicates, `Delete` removes,
+   `Ctrl+Z` / `Ctrl+Shift+Z` undo and redo. Each tool button shows its
+   key. Drawing itself needs a pointer.
 4. **Shelf** — keyboard focus traversal to a card → `C` (copy) /
    `Ctrl+S` (save) / `P` (pin) / `Delete` (dismiss) / Enter or `E` (edit).
    Recent screenshots in the tray opens the companion gallery. Image buttons

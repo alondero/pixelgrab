@@ -2,7 +2,10 @@
 
 ## Status
 
-Accepted (tracer-05).
+Accepted (tracer-05). The text plate, bitmap glyphs, and single-pass box blur
+described below are superseded by
+[ADR-0015](0015-annotation-rendering-and-tools.md); the leak guard and Save As
+decisions stand.
 
 ## Context
 
