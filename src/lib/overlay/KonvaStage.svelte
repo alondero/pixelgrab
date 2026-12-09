@@ -53,6 +53,11 @@
     onCommit?: (target?: "shelf" | "clipboard") => void;
     onCancel?: () => void;
     onSaveAs?: () => void;
+    /// Frame a region to record instead of editing a still. The stage then
+    /// only creates, moves and resizes the area: annotation gestures and
+    /// shortcuts are off, existing annotations are hidden (not discarded),
+    /// and the frame is drawn in the recording colour.
+    recordMode?: boolean;
   }
 
   let {
@@ -66,7 +71,12 @@
     onCommit,
     onCancel,
     onSaveAs,
+    recordMode = false,
   }: Props = $props();
+
+  /// The crop frame's colour: white for a still, red for a recording.
+  const FRAME_STROKE = "white";
+  const RECORD_FRAME_STROKE = "#ff4d5e";
 
   type CssRect = { x: number; y: number; width: number; height: number };
   type CssPoint = { x: number; y: number };
@@ -914,7 +924,9 @@
       overlayLayer?.draw();
       return;
     }
-    if (annotationStore.selection.size > 0) {
+    // Annotations are hidden while framing a recording, so clearing their
+    // selection there would be an Escape with no visible effect.
+    if (annotationStore.selection.size > 0 && !recordMode) {
       annotationStore.clearSelection();
       rerenderSelection();
       return;
@@ -944,6 +956,10 @@
       return;
     const key = event.key.toLowerCase();
     const mod = event.ctrlKey || event.metaKey;
+    if (recordMode) {
+      handleRecordKeyDown(event, mod);
+      return;
+    }
     if (mod) {
       if (key === "z" && !event.shiftKey) {
         event.preventDefault();
@@ -1032,6 +1048,33 @@
     }
   }
 
+  /// Keys while framing a recording: arrows adjust the area, Enter starts
+  /// the recording, Escape backs out. Annotation and export shortcuts do
+  /// not apply to a video.
+  function handleRecordKeyDown(event: KeyboardEvent, mod: boolean) {
+    if (mod) return;
+    if (event.key.startsWith("Arrow")) {
+      if (lastSelection && !fixedSelection) {
+        event.preventDefault();
+        const step = event.shiftKey ? 10 : 1;
+        const dx = event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0;
+        const dy = event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0;
+        nudgeCrop(dx, dy, event.altKey);
+      }
+      return;
+    }
+    if (event.altKey) return;
+    if (event.key === "Enter" && lastSelection && !(event.target instanceof HTMLButtonElement)) {
+      event.preventDefault();
+      onCommit?.("shelf");
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      backOut();
+    }
+  }
+
   const HANDLE_CURSORS: Record<HandlePosition, string> = {
     nw: "nwse-resize",
     se: "nwse-resize",
@@ -1054,6 +1097,7 @@
     if (!insideRect(pos, crop)) {
       return fixedSelection || annotationStore.annotations.length > 0 ? "default" : "crosshair";
     }
+    if (recordMode) return fixedSelection ? "default" : "grab";
     const tool = annotationStore.tool;
     if (tool === "select") {
       const handle = annotationHandleHitTest(pos);
@@ -1097,6 +1141,16 @@
       // Outside the crop: start over, unless that would silently detach
       // existing annotations from the pixels they point at.
       if (!fixedSelection && annotationStore.annotations.length === 0) startCropCreate(pos);
+      return;
+    }
+    if (recordMode) {
+      // A recording has no annotations to edit: any press inside the
+      // area moves it.
+      if (!fixedSelection) {
+        gesture = "crop-move";
+        startPoint = pos;
+        startRect = crop;
+      }
       return;
     }
     const tool = annotationStore.tool;
@@ -1370,7 +1424,7 @@
       y: 0,
       width: 0,
       height: 0,
-      stroke: "white",
+      stroke: recordMode ? RECORD_FRAME_STROKE : FRAME_STROKE,
       strokeWidth: 1,
       listening: false,
       visible: false,
@@ -1407,7 +1461,7 @@
     stage.on("mouseup", (event) => onPointerUp(!!(event.evt.ctrlKey || event.evt.metaKey)));
     stage.on("dblclick", () => {
       const pos = stage?.getPointerPosition();
-      if (!pos || textEdit) return;
+      if (!pos || textEdit || recordMode) return;
       const hit = annotationHitTest(pos);
       if (hit?.geometry.kind === "text") beginTextEdit(hit);
     });
@@ -1470,6 +1524,21 @@
     }
     rerenderAnnotations();
     rerenderSelection();
+  });
+
+  // Switching between a still and a recording restyles the frame and
+  // hides the still's annotations without touching the store, so
+  // switching back restores them exactly.
+  $effect(() => {
+    const record = recordMode;
+    cropSelectionBorder?.stroke(record ? RECORD_FRAME_STROKE : FRAME_STROKE);
+    cropSelectionBorder?.strokeWidth(record ? 2 : 1);
+    annotationLayer?.visible(!record);
+    highlightLayer?.visible(!record);
+    annotationSelectionLayer?.visible(!record);
+    // Re-apply once the layers exist and the image has loaded.
+    void imageState;
+    stage?.batchDraw();
   });
 
   $effect(() => {

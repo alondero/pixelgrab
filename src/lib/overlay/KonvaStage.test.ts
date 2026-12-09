@@ -10,6 +10,11 @@ const callOrder = vi.hoisted(() => [] as string[]);
 const drawnImageSizes = vi.hoisted(() => [] as Array<{ width: number; height: number }>);
 const pointer = vi.hoisted(() => ({ x: 0, y: 0 }));
 const fakeImage = vi.hoisted(() => ({ current: null as unknown }));
+// Every rectangle and layer the stage builds, in creation order.
+const rects = vi.hoisted(
+  () => [] as Array<{ attrs: { stroke?: string }; shown: boolean; strokeColor: string }>,
+);
+const layers = vi.hoisted(() => [] as Array<{ shown: boolean }>);
 const stageEvents = vi.hoisted(
   () =>
     new Map<
@@ -63,9 +68,18 @@ vi.mock("konva", () => {
     getPointerPosition() {
       return { ...pointer };
     }
+    batchDraw() {}
   }
   class FakeLayer {
     children: unknown[] = [];
+    shown = true;
+    constructor() {
+      layers.push(this);
+    }
+    visible(value?: boolean) {
+      if (value !== undefined) this.shown = value;
+      return this.shown;
+    }
     add(child: unknown) {
       this.children.push(child);
     }
@@ -108,6 +122,18 @@ vi.mock("konva", () => {
   class FakeRect {
     rect = { x: 0, y: 0, width: 0, height: 0 };
     shown = false;
+    attrs: { stroke?: string };
+    strokeColor: string;
+    constructor(config?: { stroke?: string }) {
+      this.attrs = { ...config };
+      this.strokeColor = config?.stroke ?? "";
+      rects.push(this);
+    }
+    stroke(value?: string) {
+      if (value !== undefined) this.strokeColor = value;
+      return this.strokeColor;
+    }
+    strokeWidth(_v?: number) {}
     x(_v?: number) {
       return this.rect.x;
     }
@@ -165,6 +191,8 @@ describe("KonvaStage", () => {
     callOrder.length = 0;
     drawnImageSizes.length = 0;
     fakeImage.current = null;
+    rects.length = 0;
+    layers.length = 0;
     annotationStore.reset();
   });
   it("offers a way out when the frozen image cannot load", async () => {
@@ -281,4 +309,119 @@ describe("KonvaStage", () => {
       );
     },
   );
+  describe("record mode", () => {
+    const bounds = { origin: { x: 0, y: 0 }, size: { width: 100, height: 100 } };
+
+    /// Drag out a 70×50 area from (10, 10).
+    function dragArea() {
+      Object.assign(pointer, { x: 10, y: 10 });
+      stageEvents.get("mousedown")!({ target: fakeImage.current, evt: {} });
+      Object.assign(pointer, { x: 80, y: 60 });
+      stageEvents.get("mousemove")!({ evt: {} });
+      stageEvents.get("mouseup")!({ evt: {} });
+    }
+
+    /// The crop frame is the only rectangle drawn in white for a still.
+    const frame = () =>
+      rects.find((r) => r.attrs.stroke === "white" || r.attrs.stroke === "#ff4d5e");
+
+    it("moves the area instead of drawing when pressed inside it", () => {
+      const onSelectionChange = vi.fn();
+      render(KonvaStage, {
+        assetUrl: "data:image/png;base64,AAAA",
+        bounds,
+        stageWidth: 100,
+        stageHeight: 100,
+        onSelectionChange,
+        recordMode: true,
+      });
+      annotationStore.setTool("rectangle");
+      dragArea();
+      expect(onSelectionChange).toHaveBeenLastCalledWith({
+        origin: { x: 10, y: 10 },
+        size: { width: 70, height: 50 },
+      });
+      Object.assign(pointer, { x: 40, y: 30 });
+      stageEvents.get("mousedown")!({ target: fakeImage.current, evt: {} });
+      expect(annotationStore.draft).toBeNull();
+      Object.assign(pointer, { x: 45, y: 35 });
+      stageEvents.get("mousemove")!({ evt: {} });
+      stageEvents.get("mouseup")!({ evt: {} });
+      expect(annotationStore.annotations).toHaveLength(0);
+      expect(onSelectionChange).toHaveBeenLastCalledWith({
+        origin: { x: 15, y: 15 },
+        size: { width: 70, height: 50 },
+      });
+    });
+
+    it("starts the recording with Enter and ignores annotation shortcuts", async () => {
+      const onCommit = vi.fn();
+      const onSaveAs = vi.fn();
+      render(KonvaStage, {
+        assetUrl: "data:image/png;base64,AAAA",
+        bounds,
+        stageWidth: 100,
+        stageHeight: 100,
+        onSelectionChange: vi.fn(),
+        onCommit,
+        onSaveAs,
+        recordMode: true,
+      });
+      dragArea();
+      await fireEvent.keyDown(window, { key: "r" });
+      expect(annotationStore.tool).not.toBe("rectangle");
+      await fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+      await fireEvent.keyDown(window, { key: "c", ctrlKey: true });
+      expect(onSaveAs).not.toHaveBeenCalled();
+      expect(onCommit).not.toHaveBeenCalled();
+      await fireEvent.keyDown(window, { key: "Enter" });
+      expect(onCommit).toHaveBeenCalledExactlyOnceWith("shelf");
+    });
+
+    it("clears the framed area on the first Escape even with a hidden annotation selected", async () => {
+      const onSelectionChange = vi.fn();
+      const onCancel = vi.fn();
+      render(KonvaStage, {
+        assetUrl: "data:image/png;base64,AAAA",
+        bounds,
+        stageWidth: 100,
+        stageHeight: 100,
+        onSelectionChange,
+        onCancel,
+        recordMode: true,
+      });
+      dragArea();
+      annotationStore.beginDraft("rectangle", { x: 2, y: 2 });
+      annotationStore.updateDraft({ x: 20, y: 20 });
+      annotationStore.commitDraft();
+      annotationStore.selectAll();
+      await fireEvent.keyDown(window, { key: "Escape" });
+      expect(onSelectionChange).toHaveBeenLastCalledWith(null);
+      expect(onCancel).not.toHaveBeenCalled();
+    });
+
+    it("draws a red frame and hides a still's annotations until switched back", async () => {
+      const props = {
+        assetUrl: "data:image/png;base64,AAAA",
+        bounds,
+        stageWidth: 100,
+        stageHeight: 100,
+        onSelectionChange: vi.fn(),
+        recordMode: false,
+      };
+      const { rerender } = render(KonvaStage, { props });
+      expect(frame()?.strokeColor).toBe("white");
+      // Layers: image, highlight, overlay (frame), annotations, selection.
+      const annotationLayers = [layers[1], layers[3], layers[4]];
+      expect(annotationLayers.every((l) => l.shown)).toBe(true);
+
+      await rerender({ ...props, recordMode: true });
+      expect(frame()?.strokeColor).toBe("#ff4d5e");
+      expect(annotationLayers.some((l) => l.shown)).toBe(false);
+
+      await rerender({ ...props, recordMode: false });
+      expect(frame()?.strokeColor).toBe("white");
+      expect(annotationLayers.every((l) => l.shown)).toBe(true);
+    });
+  });
 });
