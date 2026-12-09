@@ -155,9 +155,9 @@
           >
         </div>
         <p class="mode-tip" data-testid="video-tip">
-          Every capture starts with a <strong>Screenshot</strong> / <strong>Video</strong> switch at
-          the top of the screen. Pick <strong>Video</strong> (or press <kbd class="inline">2</kbd>),
-          drag an area, then press <strong>Record</strong>.
+          Every area capture starts with a <strong>Screenshot</strong> / <strong>Video</strong>
+          switch at the top of the screen. Pick <strong>Video</strong> (or press
+          <kbd class="inline">2</kbd>), drag an area, then press <strong>Record</strong>.
         </p>
       </section>
       <RecentCaptures onEdit={(context) => (revisionScene = context)} />

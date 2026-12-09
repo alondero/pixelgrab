@@ -95,6 +95,13 @@
   // and nothing is recorded until the user presses Record or Enter.
   const showRecordBar = $derived(selection !== null && captureMode === "video");
   const annotationCount = $derived(annotationStore.annotations.length);
+  // Reselecting a video area discards a still's hidden annotations (they
+  // are crop-local), so say so before the user presses Escape.
+  const reselectNote = $derived(
+    captureMode === "video" && annotationCount > 0
+      ? `(discards the screenshot's ${annotationCount} annotation${annotationCount === 1 ? "" : "s"})`
+      : null,
+  );
 
   /// Centre the mode switch on the primary display. The overlay spans
   /// the whole virtual desktop, so its own centre can fall on the seam
@@ -129,12 +136,15 @@
     commitError = null;
     saveAsError = null;
     lastSaveAsPath = null;
-    modeAnnouncement =
-      next === "video"
-        ? selection
-          ? "Video. Press Enter or Record to start recording this area."
-          : "Video. Drag to select the area to record."
+    if (next === "video") {
+      modeAnnouncement = selection
+        ? "Video. Press Enter or Record to start recording this area."
+        : "Video. Drag to select the area to record.";
+    } else {
+      modeAnnouncement = selection
+        ? "Screenshot. Press Enter or Done to copy this area."
         : "Screenshot. Drag to capture an area.";
+    }
   }
 
   function isTextEntry(target: EventTarget | null): boolean {
@@ -175,14 +185,25 @@
 
   /// Arrow keys move between the two modes, as in any radio group. They
   /// must not also reach the stage, where they would nudge the area.
+  /// Clicking the switch leaves focus on it, so Enter there must still
+  /// mean Record (or Done) for an existing area, as it does everywhere
+  /// else in the overlay; the stage ignores Enter on a button.
   function onModeSwitchKeyDown(event: KeyboardEvent) {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === "Enter") {
+      if (!selection) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void onCommit("shelf");
+      return;
+    }
     if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
     event.preventDefault();
     event.stopPropagation();
     const next = captureMode === "video" ? "image" : "video";
     setCaptureMode(next);
-    const group = event.currentTarget as HTMLElement;
-    group.querySelector<HTMLButtonElement>(`[data-mode="${next}"]`)?.focus();
+    const group = (event.currentTarget as HTMLElement).parentElement;
+    group?.querySelector<HTMLButtonElement>(`[data-mode="${next}"]`)?.focus();
   }
 
   async function refreshMonitorLayout(captureId: string) {
@@ -421,19 +442,12 @@
     <header
       class="hint"
       class:video={captureMode === "video"}
-      class:anchored={modeBarAnchor !== null}
       style:left={modeBarAnchor ? `${modeBarAnchor.left}px` : null}
       style:top={modeBarAnchor ? `calc(${modeBarAnchor.top}px + 0.75rem)` : null}
       data-testid="mode-bar"
     >
       {#if capture}
-        <div
-          class="mode-switch"
-          role="radiogroup"
-          aria-label="What to capture"
-          tabindex="-1"
-          onkeydown={onModeSwitchKeyDown}
-        >
+        <div class="mode-switch" role="radiogroup" aria-label="What to capture">
           {#each CAPTURE_MODES as mode (mode.id)}
             {@const checked = captureMode === mode.id}
             <button
@@ -448,6 +462,7 @@
               data-testid="capture-mode-{mode.id}"
               disabled={recording || committing}
               onclick={() => setCaptureMode(mode.id)}
+              onkeydown={onModeSwitchKeyDown}
             >
               {#if mode.id === "video"}
                 <span class="rec-dot" aria-hidden="true"></span>
@@ -551,6 +566,9 @@
         <span class="rec-dot" aria-hidden="true"></span>
         Ready to record
         <span class="muted">· drag to adjust · <kbd>Esc</kbd> to reselect</span>
+        {#if reselectNote}
+          <span class="muted" data-testid="reselect-discards">{reselectNote}</span>
+        {/if}
       </span>
       <div class="bar-divider" aria-hidden="true"></div>
       <div class="commit-actions" role="group" aria-label="Recording actions">

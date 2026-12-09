@@ -378,7 +378,7 @@ describe("KonvaStage", () => {
       expect(onCommit).toHaveBeenCalledExactlyOnceWith("shelf");
     });
 
-    it("clears the framed area on the first Escape even with a hidden annotation selected", async () => {
+    it("clears the framed area and its hidden annotations on the first Escape", async () => {
       const onSelectionChange = vi.fn();
       const onCancel = vi.fn();
       render(KonvaStage, {
@@ -398,6 +398,10 @@ describe("KonvaStage", () => {
       await fireEvent.keyDown(window, { key: "Escape" });
       expect(onSelectionChange).toHaveBeenLastCalledWith(null);
       expect(onCancel).not.toHaveBeenCalled();
+      // Reselecting drops the still's hidden annotations, as recrop does in
+      // Screenshot mode: they are crop-local and cannot follow a new area.
+      // The record bar says so before the user presses Escape.
+      expect(annotationStore.annotations).toHaveLength(0);
     });
 
     it("draws a red frame and hides a still's annotations until switched back", async () => {
@@ -417,7 +421,7 @@ describe("KonvaStage", () => {
 
       await rerender({ ...props, recordMode: true });
       expect(frame()?.strokeColor).toBe("#ff4d5e");
-      expect(annotationLayers.some((l) => l.shown)).toBe(false);
+      expect(annotationLayers.every((l) => !l.shown)).toBe(true);
 
       await rerender({ ...props, recordMode: false });
       expect(frame()?.strokeColor).toBe("white");

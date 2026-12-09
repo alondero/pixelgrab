@@ -326,6 +326,58 @@ describe("OverlayApp", () => {
     window.removeEventListener("keydown", onWindowKey);
   });
 
+  it("records with Enter while the clicked mode switch still has focus", async () => {
+    await renderWithCapture();
+    stageProps.current!.onSelectionChange(REGION);
+    stageProps.current!.onSelectionComplete(REGION, true);
+    await fireEvent.click(modeRadio("Video"));
+    modeRadio("Video").focus();
+    // The stage ignores Enter on a button, so the switch must handle it.
+    await fireEvent.keyDown(modeRadio("Video"), { key: "Enter" });
+    await waitFor(() =>
+      expect(startRegionRecording).toHaveBeenCalledWith({ monitorId: "m1", region: REGION }),
+    );
+    expect(requestCommit).not.toHaveBeenCalled();
+  });
+
+  it("finishes a screenshot with Enter while the mode switch has focus", async () => {
+    await renderWithCapture("video");
+    stageProps.current!.onSelectionChange(REGION);
+    stageProps.current!.onSelectionComplete(REGION, false);
+    await fireEvent.click(modeRadio("Screenshot"));
+    expect(screen.getByTestId("mode-announcement").textContent).toBe(
+      "Screenshot. Press Enter or Done to copy this area.",
+    );
+    modeRadio("Screenshot").focus();
+    await fireEvent.keyDown(modeRadio("Screenshot"), { key: "Enter" });
+    await waitFor(() => expect(requestCommit).toHaveBeenCalledTimes(1));
+    expect(startRegionRecording).not.toHaveBeenCalled();
+  });
+
+  it("does nothing on Enter or Ctrl+Arrow at the switch without a reason to", async () => {
+    await renderWithCapture();
+    modeRadio("Screenshot").focus();
+    // No area yet: nothing to record or copy.
+    await fireEvent.keyDown(modeRadio("Screenshot"), { key: "Enter" });
+    await fireEvent.keyDown(modeRadio("Screenshot"), { key: "ArrowRight", ctrlKey: true });
+    expect(modeRadio("Screenshot")).toHaveAttribute("aria-checked", "true");
+    expect(requestCommit).not.toHaveBeenCalled();
+    expect(startRegionRecording).not.toHaveBeenCalled();
+  });
+
+  it("warns that reselecting a video area drops the screenshot's hidden annotations", async () => {
+    await renderWithCapture();
+    stageProps.current!.onSelectionChange(REGION);
+    stageProps.current!.onSelectionComplete(REGION, true);
+    annotationStore.beginDraft("rectangle", { x: 4, y: 4 });
+    annotationStore.updateDraft({ x: 40, y: 40 });
+    annotationStore.commitDraft();
+    await fireEvent.keyDown(window, { key: "2" });
+    expect((await screen.findByTestId("reselect-discards")).textContent).toContain(
+      "discards the screenshot's 1 annotation",
+    );
+  });
+
   it("keeps the selection and annotations when switching to video and back", async () => {
     await renderWithCapture();
     stageProps.current!.onSelectionChange(REGION);

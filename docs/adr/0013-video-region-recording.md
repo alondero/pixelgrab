@@ -100,9 +100,14 @@ session, so switching needs no IPC. In Video mode the stage runs with
 `recordMode`: a release frames the area in **Ready-to-record** (red
 frame, handles and move, arrow nudges) and nothing records until the
 Record button or `Enter`. Annotation gestures, tool keys, `Ctrl+C` and
-`Ctrl+S` do nothing. Switching keeps the selection; a still's
-annotations are hidden in Video mode, not discarded, and return when the
-user switches back. Single-monitor clamping and even-dimension snapping
+`Ctrl+S` do nothing. `Enter` on the focused mode switch also records (or
+finishes a screenshot), because clicking the switch leaves focus there.
+Switching keeps the selection; a still's annotations are hidden in Video
+mode, not discarded, and return when the user switches back. Clearing the
+area (`Esc` or right-click) discards them, as a recrop does in Screenshot
+mode, because annotations are crop-local and cannot follow a new area;
+while any are hidden, the Ready-to-record bar says that reselecting
+discards them. Single-monitor clamping and even-dimension snapping
 stay in `RecordingOrchestrator::start` (`normalize_video_region`); the
 overlay does not yet clamp the frame live to one monitor.
 
