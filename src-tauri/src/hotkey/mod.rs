@@ -155,16 +155,11 @@ impl GlobalShortcutBackend for InMemoryBackend {
         }
         if let Some(existing) = guard.registered.get(&action) {
             if existing == canonical {
-                // Idempotent re-register — pretend it succeeded.
                 return Ok(());
             }
-            // Different binding for the same action: replace.
             guard.registered.insert(action, canonical.to_string());
             return Ok(());
         }
-        // New action: check whether another action already holds
-        // the same binding (PixelGrab cannot bind two actions to
-        // the same accelerator).
         if guard.registered.values().any(|b| b.as_str() == canonical) {
             return Err(PlatformError::new(
                 PlatformErrorKind::InvalidPayload,
@@ -262,7 +257,6 @@ impl HotkeyRegistry {
             conflicting_action: None,
         };
         if bindings.paused {
-            // Paused => not active. Other fields stay default.
             status.active = false;
         }
         Self {
@@ -295,7 +289,6 @@ impl HotkeyRegistry {
         let mut guard = self.inner.bindings.lock();
         let paused = bindings.paused;
         *guard = bindings;
-        // Mirror into status. Active stays false until apply.
         let mut status = self.inner.status.lock();
         status.paused = paused;
     }
@@ -310,7 +303,6 @@ impl HotkeyRegistry {
         let paused = bindings.paused;
         let mut status = self.inner.status.lock();
 
-        // Pause path: unregister every action and report inactive.
         if paused {
             for action in HotkeyAction::ALL {
                 self.inner.backend.unregister(*action);
@@ -322,23 +314,15 @@ impl HotkeyRegistry {
             return RegistryOutcome::Changed;
         }
 
-        // Active path: register every configured binding,
-        // tearing back any partially-registered bindings on the
-        // first failure.
         let mut registered_now: Vec<HotkeyAction> = Vec::new();
         for action in HotkeyAction::ALL {
             let Some(raw) = bindings.get(*action) else {
-                // Unbound action: ensure it is not lingering from a
-                // previous run.
                 self.inner.backend.unregister(*action);
                 continue;
             };
             match self.inner.backend.register(*action, raw) {
                 Ok(()) => registered_now.push(*action),
                 Err(err) => {
-                    // Rollback the bindings we managed to register
-                    // so a half-applied state cannot keep OS handles
-                    // out of sync with the configured bindings.
                     for done in &registered_now {
                         self.inner.backend.unregister(*done);
                     }
@@ -368,13 +352,7 @@ impl HotkeyRegistry {
     /// handles are restored so the user never observes a
     /// half-applied rebind.
     pub fn apply_replacements(&self, new_bindings: &HotkeyBindings) -> Result<(), HotkeyConflict> {
-        // Capture the previous in-memory copy so we can roll back
-        // when the backend refuses at least one of the new
-        // bindings.
         let previous_bindings = self.inner.bindings.lock().clone();
-        // Canonicalise each slot before applying so the in-memory
-        // state mirrors what the OS sees (and what the disk will
-        // see after the next persistence write).
         let canonical_region = new_bindings
             .region_capture
             .as_deref()
@@ -384,7 +362,6 @@ impl HotkeyRegistry {
             .as_deref()
             .and_then(parse_binding);
         let canonical_shelf = new_bindings.shelf_toggle.as_deref().and_then(parse_binding);
-        // Commit the canonical bindings + paused flag to memory.
         {
             let mut bindings = self.inner.bindings.lock();
             bindings.schema_version = new_bindings.schema_version;
@@ -396,10 +373,7 @@ impl HotkeyRegistry {
         let outcome = self.apply();
         match outcome {
             RegistryOutcome::Conflict(conflict) => {
-                // Roll back to the previous in-memory state.
                 *self.inner.bindings.lock() = previous_bindings.clone();
-                // Ensure the OS is back in sync with the rolled-
-                // back in-memory state.
                 let _ = self.apply();
                 Err(conflict)
             }
@@ -436,9 +410,6 @@ impl HotkeyRegistry {
             }
         };
         if let Some(canonical) = canonical.as_deref() {
-            // Reject intra-PixelGrab duplicates *before* hitting the
-            // backend; this guard is duplicated by the backend but
-            // catching it here gives the caller a precise reason.
             for other in HotkeyAction::ALL {
                 if *other == action {
                     continue;
@@ -452,8 +423,6 @@ impl HotkeyRegistry {
             }
         }
 
-        // Try-before-commit. The backend is asked to register the
-        // candidate before we ever drop the current binding.
         if let Some(canonical) = canonical.as_deref() {
             if let Err(_err) = self.inner.backend.register(action, canonical) {
                 return Ok(RegistryOutcome::Conflict(
@@ -462,11 +431,6 @@ impl HotkeyRegistry {
             }
         }
 
-        // Commit point: update in-memory bindings, then drop the
-        // prior binding ONLY when the in-memory change actually
-        // took effect. Dropping the prior binding before knowing
-        // whether the new binding is going to stick would risk
-        // leaving the OS without any registration.
         let changed = {
             let mut bindings = self.inner.bindings.lock();
             match canonical.as_ref() {
@@ -475,10 +439,6 @@ impl HotkeyRegistry {
             }
         };
         if !changed {
-            // No-op rebind: keep the previous registration live.
-            // The try-before-commit above may have already
-            // registered the candidate; if the previous binding
-            // was different, re-register the previous one.
             if let Some(current) = self.current_registration(action) {
                 if canonical.as_deref() != Some(current.as_str()) {
                     let _ = self.inner.backend.register(action, &current);
@@ -489,10 +449,6 @@ impl HotkeyRegistry {
             status.conflicting_action = None;
             return Ok(RegistryOutcome::NoChange);
         }
-        // The new binding is live (registered by the
-        // try-before-commit step). Drop the prior binding only if
-        // it was different from the new one; the backend is
-        // idempotent so this is safe.
         let prior = self.current_registration(action);
         if prior.as_deref() != canonical.as_deref() {
             self.inner.backend.unregister(action);
@@ -501,7 +457,6 @@ impl HotkeyRegistry {
             }
         }
 
-        // Refresh status to mirror the new state.
         let mut status = self.inner.status.lock();
         let bindings = self.inner.bindings.lock();
         let paused = bindings.paused;
@@ -525,11 +480,6 @@ impl HotkeyRegistry {
     /// Returns the new paused value so the tray menu can flip its
     /// label.
     pub fn set_paused(&self, paused: bool) -> bool {
-        // Compute the set of changes under the bindings lock first
-        // so we never hold that lock while touching `status` or the
-        // backend — parking_lot::Mutex is non-reentrant, so a
-        // nested acquisition here would deadlock (see the
-        // `set_paused_resume_registers_all_current_bindings` test).
         let changed = {
             let mut bindings = self.inner.bindings.lock();
             let changed = bindings.set_paused(paused);
@@ -541,16 +491,10 @@ impl HotkeyRegistry {
         let _ = changed;
 
         if paused {
-            // Unregister every action; the strings stay in `bindings`.
             for action in HotkeyAction::ALL {
                 self.inner.backend.unregister(*action);
             }
         } else {
-            // Resume: only the configured bindings are registered.
-            // Failures here are surfaced via the status payload
-            // rather than aborting the toggle.
-            // Snapshot the configured bindings under the lock so we
-            // can release it before talking to the backend.
             let snapshot: Vec<(HotkeyAction, String)> = {
                 let bindings = self.inner.bindings.lock();
                 HotkeyAction::ALL
@@ -561,10 +505,6 @@ impl HotkeyRegistry {
             for (action, raw) in &snapshot {
                 if let Err(err) = self.inner.backend.register(*action, raw) {
                     let _ = err;
-                    // Roll back the partial register so a
-                    // half-resumed state cannot leak OS handles,
-                    // and flip the in-memory paused flag back to
-                    // true so the next call does the right thing.
                     {
                         let mut bindings = self.inner.bindings.lock();
                         bindings.set_paused(true);
@@ -581,7 +521,6 @@ impl HotkeyRegistry {
                 }
             }
         }
-        // Compute active outside any lock held elsewhere.
         let any_active = {
             let bindings = self.inner.bindings.lock();
             HotkeyAction::ALL.iter().any(|a| bindings.get(*a).is_some())
@@ -660,7 +599,6 @@ mod tests {
     fn apply_when_paused_unregisters_but_keeps_strings() {
         let (reg, backend) = registry();
         let _ = reg.apply();
-        // Now flip paused on, applying again should clear the OS handles.
         assert!(reg.set_paused(true));
         let snap = backend.snapshot();
         assert!(snap.is_empty(), "paused registry must not hold any handles");
@@ -676,7 +614,6 @@ mod tests {
     fn rebind_transactions_roll_back_on_failure() {
         let (reg, backend) = registry();
         let _ = reg.apply();
-        // Externally-held binding causes the rebind to fail.
         backend.reject(["CommandOrControl+Alt+R".to_string()]);
         let outcome = reg
             .rebind(HotkeyAction::RegionCapture, Some("Ctrl+Alt+R"))
@@ -689,7 +626,6 @@ mod tests {
             }
             other => panic!("expected conflict, got {other:?}"),
         }
-        // Previous binding is still live.
         let registered = backend.currently_registered(HotkeyAction::RegionCapture);
         assert!(
             registered.is_some(),
@@ -702,10 +638,7 @@ mod tests {
         let (reg, backend) = registry();
         let _ = reg.apply();
         let outcome = reg
-            .rebind(
-                HotkeyAction::RegionCapture,
-                Some("Ctrl+Shift+F"), // held by FullScreenCapture
-            )
+            .rebind(HotkeyAction::RegionCapture, Some("Ctrl+Shift+F"))
             .unwrap();
         match outcome {
             RegistryOutcome::Conflict(c) => {
@@ -713,7 +646,6 @@ mod tests {
             }
             other => panic!("expected intra-duplicate conflict, got {other:?}"),
         }
-        // Both old bindings remain registered.
         assert_eq!(backend.snapshot().len(), HotkeyAction::ALL.len());
     }
 
@@ -774,8 +706,6 @@ mod tests {
         let (reg, backend) = registry();
         let _ = reg.apply();
         reg.set_paused(true);
-        // Refuse one of the configured bindings; the resume must
-        // not leave the OS with a partial set.
         backend.reject(["CommandOrControl+Shift+L".to_string()]);
         assert!(!reg.set_paused(false));
         let snap = backend.snapshot();
@@ -832,8 +762,6 @@ mod tests {
 
     #[test]
     fn validate_rejects_empty_string_with_action_label() {
-        // validate is a pure helper so it doesn't need the
-        // registry instance — both backends must accept it.
         let err = HotkeyRegistry::validate(HotkeyAction::RegionCapture, "").expect_err("empty");
         assert!(format!("{err:?}").contains("region_capture"));
     }

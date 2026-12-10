@@ -115,8 +115,6 @@ impl SessionOrchestrator {
         let capture = match self.platform.capture(request) {
             Ok(capture) => capture,
             Err(error) => {
-                // A platform failure must not strand all future hotkeys in
-                // Capturing. Discard the failed attempt before returning it.
                 self.reset();
                 return Err(error);
             }
@@ -237,21 +235,11 @@ impl SessionOrchestrator {
                     Ok(EscapeAction::SessionCancelled)
                 }
             }
-            // Capturing / Ready / Cleanup: Escape cancels the session and
-            // force-resets back to Idle.
             SessionState::Capturing | SessionState::Ready | SessionState::Cleanup => {
                 self.cancel_session()?;
                 Ok(EscapeAction::SessionCancelled)
             }
-            // A commit owns terminal cleanup. Resetting to Idle while its I/O
-            // is still running lets a new capture start, after which the stale
-            // commit can hide that new overlay. Ignore Escape until the
-            // in-flight commit finishes, matching RevisionCommitting.
             SessionState::Committing => Ok(EscapeAction::NoOp),
-            // Tracer-10: while a reopen session is active, Escape
-            // walks the state back to Idle through the RevisionCancelled
-            // reason. The IPC layer pairs this with the
-            // `cancel_revision` command which releases the editor lock.
             SessionState::Reopening => {
                 self.request_transition(SessionTransition {
                     to: SessionState::Idle,
@@ -259,13 +247,7 @@ impl SessionOrchestrator {
                 })?;
                 Ok(EscapeAction::SessionCancelled)
             }
-            // A revision commit in flight is a brief terminal step —
-            // the IPC layer finishes the commit before the user can
-            // press Escape again. Treat any escape in this state as
-            // a no-op so the commit pipeline can complete cleanly.
             SessionState::RevisionCommitting => Ok(EscapeAction::NoOp),
-            // The overlay is hidden while recording; the recording bar's
-            // Stop and Cancel own the way out.
             SessionState::Recording | SessionState::Paused | SessionState::Finalizing => {
                 Ok(EscapeAction::NoOp)
             }
@@ -285,8 +267,6 @@ impl SessionOrchestrator {
     /// to the recording orchestrator, which ends it through
     /// [`SessionOrchestrator::end_recording`].
     pub fn cancel_session(&self) -> PlatformResult<()> {
-        // Walk forward only if the current state is in a position that
-        // permits a transition; otherwise jump straight to Cleanup -> Idle.
         let state = self.current_state();
         match state {
             SessionState::Idle => Ok(()),
@@ -311,10 +291,6 @@ impl SessionOrchestrator {
                 })?;
                 Ok(())
             }
-            // Tracer-10: a reopen session is cancelled by walking
-            // straight back to Idle. The IPC layer is responsible for
-            // releasing the editor lock on the source entry — the
-            // session machine only owns the state transition.
             SessionState::Reopening => {
                 self.request_transition(SessionTransition {
                     to: SessionState::Idle,
@@ -322,9 +298,6 @@ impl SessionOrchestrator {
                 })?;
                 Ok(())
             }
-            // A revision commit is in flight: the IPC layer is the
-            // only owner. Force-reset to Idle so the tray does not
-            // stay stuck in a busy state on a backend failure.
             SessionState::RevisionCommitting => {
                 self.request_transition(SessionTransition {
                     to: SessionState::Idle,
@@ -456,9 +429,6 @@ impl SessionOrchestrator {
                 })?;
                 Ok(())
             }
-            // Already cleaned up — treat as a no-op so the commit
-            // pipeline's `session.finish()` wrapper is idempotent
-            // (the same shape the regular commit path uses).
             SessionState::Idle => Ok(()),
             other => Err(PlatformError::new(
                 PlatformErrorKind::InvalidSessionState,
@@ -537,7 +507,6 @@ mod tests {
         session
             .run_capture(&capture_request())
             .expect("first capture");
-        // The session is now in Ready; a second capture must be refused.
         let result = session.run_capture(&capture_request());
         assert!(result.is_err(), "overlapping capture must be rejected");
         let err = result.unwrap_err();
@@ -622,13 +591,8 @@ mod tests {
             SessionState::Committing,
         ] {
             let session = make_session();
-            // Walk the orchestrator up to the target state. We can't go
-            // straight from Idle to Capturing without going through the
-            // request_capture entry point, so do that first.
             session.run_capture(&capture_request()).expect("capture");
             assert_eq!(session.current_state(), SessionState::Ready);
-            // Force the state to the test target so the cleanup path is
-            // exercised uniformly across states.
             session
                 .request_transition(SessionTransition {
                     to: SessionState::Selecting,
@@ -652,7 +616,6 @@ mod tests {
                     })
                     .expect("to capturing");
             }
-            // Every start state must round-trip back to Idle.
             session.cancel_session().expect("cancel");
             assert_eq!(
                 session.current_state(),
@@ -671,19 +634,15 @@ mod tests {
             CaptureDiagnostics::started(&capture_id, "primary", bounds, 1_000).completed(1_010);
         session.store_diagnostics(diag);
         session.run_capture(&capture_request()).expect("capture");
-        // Capture re-stores diagnostics in the IPC layer; simulate by
-        // storing again so the overlay_mounted path has something to stamp.
         let diag =
             CaptureDiagnostics::started(&capture_id, "primary", bounds, 1_000).completed(1_010);
         session.store_diagnostics(diag);
-        // Trigger the overlay.
         session.overlay_mounted().expect("overlay mounted");
         assert_eq!(session.current_state(), SessionState::Selecting);
         let stamped = session.last_diagnostics().expect("diagnostics");
         assert!(stamped.capture_to_overlay_ms.is_some());
         let latency = stamped.capture_to_overlay_ms.unwrap();
         assert!(latency >= 0, "latency must be non-negative");
-        // Capture size sanity check.
         assert_eq!(stamped.bounds.size, PhysicalSize::new(100, 100),);
     }
 
@@ -695,11 +654,8 @@ mod tests {
     #[test]
     fn overlay_mounted_is_noop_from_non_ready_states() {
         let session = make_session();
-        // Idle: nothing to reveal over.
         session.overlay_mounted().expect("idle is a no-op");
         assert_eq!(session.current_state(), SessionState::Idle);
-        // Capturing: also a no-op (overlay window cannot transition
-        // while a capture is still in flight).
         session
             .request_transition(SessionTransition {
                 to: SessionState::Capturing,
@@ -708,8 +664,6 @@ mod tests {
             .expect("to capturing");
         session.overlay_mounted().expect("capturing is a no-op");
         assert_eq!(session.current_state(), SessionState::Capturing);
-        // Walk to Ready -> Selecting (the legal edge) and ensure
-        // overlay_mounted is a no-op from Selecting.
         session
             .request_transition(SessionTransition {
                 to: SessionState::Ready,
@@ -724,7 +678,6 @@ mod tests {
             .expect("to selecting");
         session.overlay_mounted().expect("selecting is a no-op");
         assert_eq!(session.current_state(), SessionState::Selecting);
-        // Cleanup / Idle: also no-op.
         session.finish().expect("finish");
         session
             .overlay_mounted()
@@ -745,7 +698,6 @@ mod tests {
         session.store_diagnostics(diag);
         session.run_capture(&capture_request()).expect("capture");
         assert_eq!(session.current_state(), SessionState::Ready);
-        // No diagnostics field touched yet.
         assert!(
             session
                 .last_diagnostics()
@@ -762,8 +714,6 @@ mod tests {
 
     #[test]
     fn flatten_crop_synthetic_is_deterministic() {
-        // Ensures the synthetic adapter is the single source for the
-        // flattened crop (and therefore the PNG + clipboard pair).
         let platform: Arc<dyn PixelGrabPlatform> =
             Arc::new(crate::platform::synthetic::SyntheticPlatform::new());
         let (rgba1, size1) = platform

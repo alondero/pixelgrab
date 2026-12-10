@@ -1,11 +1,3 @@
-<!--
-  PinWindow - content of a borderless TopMost reference window (issue
-  #63). One native webview window exists per pin; the window itself
-  owns the on-screen position and size, so this component renders at
-  viewport scale and routes every gesture to the Rust registry as a
-  `PinCommand`. The IPC layer applies each updated transform back onto
-  the native window and re-emits the view model.
--->
 <script lang="ts">
   import { onMount, onDestroy } from "svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
@@ -21,16 +13,11 @@
   let contextMenuY = $state(0);
   let containerEl: HTMLDivElement | null = null;
 
-  // The native window owns placement; this component fills it and
-  // applies the registry's zoom-derived size and opacity to its
-  // contents.
   let opacityPct = $derived(Math.round(view.transform.opacity * 100));
   let assetUrl = $derived(view.source.pngPath ? convertFileSrc(view.source.pngPath) : "");
 
   function onPointerDown(event: PointerEvent) {
     if (event.button !== 0) return;
-    // Pointer capture retargets the click, so a press on the close button
-    // or a menu item must not start a window drag.
     if (event.target instanceof Element && event.target.closest("button, [role='menu']")) return;
     event.preventDefault();
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
@@ -53,15 +40,11 @@
   }
 
   function onDoubleClick() {
-    // The spec lists double-click alongside Escape and the visible close
-    // control as a dismissal route; the Reset 100% action lives in the
-    // context menu.
     pinStore.runAction(view.id, "close");
   }
 
   function onWheel(event: WheelEvent) {
     if (event.ctrlKey) {
-      // Ctrl+wheel: opacity.
       const step = event.deltaY < 0 ? 0.05 : -0.05;
       const next = clamp(
         view.transform.opacity + step,
@@ -70,7 +53,6 @@
       );
       pinStore.applyCommand(view.id, { kind: "setOpacity", opacity: next });
     } else {
-      // Wheel: cursor-centered zoom.
       const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
       const rect = containerEl?.getBoundingClientRect();
       const cursorX = rect ? event.clientX - rect.left : 0;

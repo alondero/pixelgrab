@@ -57,12 +57,7 @@ pub fn spawn_display_watcher<R: Runtime>(
             let previous: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
             loop {
                 std::thread::sleep(DISPLAY_POLL_INTERVAL);
-                if let Err(_err) = react_to_layout_change(&handles, &handle, &previous) {
-                    // A transient monitor-query failure (e.g. driver
-                    // reset mid-poll) is retried on the next tick; the
-                    // fingerprint stays untouched so a successful query
-                    // after recovery still fires the reaction.
-                }
+                if let Err(_err) = react_to_layout_change(&handles, &handle, &previous) {}
             }
         })
         .expect("spawn display watcher thread")
@@ -81,8 +76,6 @@ pub fn react_to_layout_change<R: tauri::Runtime>(
     handle: &AppHandle<R>,
     previous: &Mutex<Option<u64>>,
 ) -> Result<bool, pixelgrab_contracts::PlatformError> {
-    // Force a fresh OS query: `monitor_layout` may return a cached
-    // layout, which would defeat the whole point of polling.
     handles.platform.invalidate_layout();
     let layout = handles.platform.monitor_layout()?;
     let fingerprint = layout.fingerprint();
@@ -101,15 +94,10 @@ pub fn react_to_layout_change<R: tauri::Runtime>(
         *prev = Some(fingerprint);
     }
 
-    // 1. Re-anchor pins whose windows escaped the new work areas. Zoom
-    //    and opacity are preserved by the registry's re-anchor math.
     if let Some(work_union) = layout.union_work_area() {
         handles.pin_registry.handle_display_change(work_union);
     }
 
-    // 2. Reposition the shelf for the new geometry and emit the fresh
-    //    snapshot. An empty queue leaves the shelf hidden — show_queue
-    //    no-ops through the same snapshot position logic as commit.
     let snapshot = crate::ipc::commands::snapshot_with_resolved_position(
         &handles.shelf_queue,
         &handles.preferences.current(),
@@ -124,12 +112,8 @@ pub fn react_to_layout_change<R: tauri::Runtime>(
     }
     let _ = handle.emit("pixelgrab://shelf-queue-updated", &snapshot);
 
-    // 3. Tell every webview about the new layout so frontend surfaces
-    //    (settings preview, overlay hints) can react without polling.
     let _ = handle.emit("pixelgrab://display-changed", &layout);
 
-    // 4. Sync every pin's native window to its (possibly re-anchored)
-    //    transform.
     for view in handles.pin_registry.list() {
         if let Err(err) = crate::pin::window::sync_window_to_view(handle, &view) {
             log::warn!("display change: pin window sync failed: {err}");

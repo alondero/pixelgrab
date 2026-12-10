@@ -1,7 +1,3 @@
-// In-browser mock for the Tauri command surface. Used by Vitest so component
-// tests can exercise the contract without the Tauri runtime. The mock
-// reproduces the deterministic synthetic capture described in ADR-0004.
-
 import type {
   CancelOutcome,
   CaptureDiagnostics,
@@ -31,9 +27,6 @@ let lastCapture:
   | undefined;
 let lastDiagnostics: CaptureDiagnostics | undefined;
 let selection: PhysicalBounds | undefined;
-// Tracer 12: in-memory mock for shelf preferences so the App can
-// render the SettingsPanel without the Tauri runtime. Updated by
-// `mockUpdateShelfPreferences`, read by `mockGetShelfPreferences`.
 let preferences: ShelfPreferencesDto = {
   schemaVersion: 1,
   corner: "bottom_right",
@@ -87,10 +80,6 @@ export async function mockRequestCapture(
     monitorId: "virtual-desktop",
     bounds,
   };
-  // Issue #60: the overlay reveal contract is collapsed into one backend
-  // seam. The mock mirrors that shape — a successful capture walks the
-  // session from `Idle` to `Selecting` in a single call, so the frontend
-  // never has to drive a separate overlay IPC to land on `Selecting`.
   sessionState.value = "selecting";
   if (lastDiagnostics) {
     lastDiagnostics = {
@@ -172,9 +161,6 @@ export async function mockStartShelfDrag(
   payload: StartShelfDragIntent,
 ): Promise<IpcResponse<StartShelfDragResult>> {
   const startedAt = Date.now();
-  // The mock always returns "cancelled" — the same outcome the
-  // synthetic adapter returns when the script is `Stable`. The shelf
-  // card remains visible so the user can retry.
   const completedAt = Date.now();
   return ok({
     outcome: "cancelled",
@@ -190,10 +176,6 @@ export async function mockStartShelfDrag(
     shouldDismiss: false,
   });
 }
-
-// Tracer 14 mocks: in-memory hotkey bindings so the HotkeyPanel
-// can render and update without a Tauri runtime. Mirrors the
-// Rust-side defaults so the reset path is exercised end-to-end.
 
 let hotkeyBindings: HotkeyBindingsDto = {
   schemaVersion: 1,
@@ -276,6 +258,5 @@ export function __resetMock() {
  * asset URL pointing at bytes.
  */
 function syntheticPngBase64(_intent: RequestCaptureIntent["intent"]): string {
-  // Pre-encoded 1x1 transparent PNG.
   return "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 }

@@ -25,8 +25,6 @@ fn request(capture_id: &str) -> OpenPinRequest {
     }
 }
 
-// Acceptance: "Multiple pins coexist without shared transform or opacity
-// state."
 #[test]
 fn multiple_pins_have_independent_transform() {
     let (registry, provider) = registry();
@@ -45,7 +43,6 @@ fn multiple_pins_have_independent_transform() {
 
     assert_eq!(va.transform.position.x, 140);
     assert!((vb.transform.opacity - 0.4).abs() < 1e-3);
-    // a's opacity untouched, b's position untouched.
     assert!((va.transform.opacity - 1.0).abs() < 1e-3);
     assert_eq!(vb.transform.position, PhysicalPoint::new(40, 40));
 
@@ -53,7 +50,6 @@ fn multiple_pins_have_independent_transform() {
     assert_eq!(provider.active_locks(), 2);
 }
 
-// Acceptance: "Zoom remains centered under the cursor and respects its limits."
 #[test]
 fn zoom_keeps_pixel_under_cursor_and_clamps() {
     let (registry, _) = registry();
@@ -61,8 +57,6 @@ fn zoom_keeps_pixel_under_cursor_and_clamps() {
 
     let cursor_x = view.transform.window_size.width as f32 / 2.0;
     let cursor_y = view.transform.window_size.height as f32 / 2.0;
-    // The cursor's world position is fixed across the zoom. The image
-    // pixel under the cursor must stay the same.
     let world_x: f32 = view.transform.position.x as f32 + cursor_x;
     let world_y: f32 = view.transform.position.y as f32 + cursor_y;
     let image_pixel_before_x = (world_x - view.transform.position.x as f32) / view.transform.zoom;
@@ -85,7 +79,6 @@ fn zoom_keeps_pixel_under_cursor_and_clamps() {
     assert!((image_pixel_before_y - image_pixel_after_y).abs() < 1e-3);
     assert!((after.transform.zoom - 2.0).abs() < 1e-3);
 
-    // Clamp on the high end.
     registry
         .apply(
             &view.id,
@@ -99,7 +92,6 @@ fn zoom_keeps_pixel_under_cursor_and_clamps() {
     let after = registry.view(&view.id).expect("view");
     assert!(after.transform.zoom <= pixelgrab_contracts::pin_limits::MAX_ZOOM);
 
-    // Clamp on the low end.
     registry
         .apply(
             &view.id,
@@ -114,7 +106,6 @@ fn zoom_keeps_pixel_under_cursor_and_clamps() {
     assert!(after.transform.zoom >= pixelgrab_contracts::pin_limits::MIN_ZOOM);
 }
 
-// Acceptance: "Opacity respects its limits and does not alter zoom."
 #[test]
 fn opacity_clamps_without_altering_zoom() {
     let (registry, _) = registry();
@@ -153,9 +144,6 @@ fn opacity_clamps_without_altering_zoom() {
     );
 }
 
-// Acceptance: "Every close route destroys the native window and releases its lock."
-// We cannot drive the native window from the test, but we can drive every
-// close route through the registry and assert the lock is released.
 #[test]
 fn every_close_route_releases_lock() {
     let (registry, provider) = registry();
@@ -166,30 +154,20 @@ fn every_close_route_releases_lock() {
     }
     assert_eq!(provider.active_locks(), 5);
 
-    // Direct close.
     registry.close(&ids[0].0).expect("close 0");
-    // Reset (keeps pin open, but escape path closes too).
     let trigger = ids[1].0.clone();
     let action = "close";
     if action == "close" {
         registry.close(&trigger).expect("close 1");
     }
-    // Double-click path closes via the visible close control + the same
-    // registry close (the frontend always funnels through close_pin).
     registry.close(&ids[2].0).expect("close 2");
-    // Reset path: reset does not close, but the action handler that maps
-    // a context-menu Close still calls registry.close.
     registry.close(&ids[3].0).expect("close 3");
-    // The fifth pin is closed by applying Reset then by closing — Reset
-    // must NOT close the pin, so we explicitly close it.
     registry.close(&ids[4].0).expect("close 4");
 
     assert_eq!(registry.len(), 0);
     assert_eq!(provider.active_locks(), 0);
 }
 
-// Acceptance: "Acquire one active cache lock per pin and release it exactly
-// once on teardown."
 #[test]
 fn lock_acquired_on_open_and_released_on_close() {
     let (registry, provider) = registry();
@@ -197,7 +175,6 @@ fn lock_acquired_on_open_and_released_on_close() {
     assert_eq!(provider.active_locks(), 1);
     registry.close(&view.id).expect("close");
     assert_eq!(provider.active_locks(), 0);
-    // A release-a-second-time is a no-op (the lock count is already zero).
     assert!(!provider.release("c"));
 }
 
@@ -213,8 +190,6 @@ fn many_open_close_cycles_leak_zero_locks() {
     assert_eq!(registry.len(), 0);
 }
 
-// Acceptance: "A display change cannot strand a pin outside all reachable
-// work areas."
 #[test]
 fn display_change_keeps_pins_in_reachable_work_area() {
     let (registry, _) = registry();
@@ -239,8 +214,6 @@ fn display_change_keeps_pins_in_reachable_work_area() {
     );
 }
 
-// Acceptance: "Move unreachable pins into a valid work area after monitor
-// removal without resetting zoom or opacity."
 #[test]
 fn display_change_preserves_zoom_and_opacity() {
     let (registry, _) = registry();
@@ -280,7 +253,6 @@ fn display_change_preserves_zoom_and_opacity() {
     );
 }
 
-// Acceptance: "Copy and Save As use the pin source image."
 #[test]
 fn pin_source_is_the_post_commit_png_path() {
     let (registry, _) = registry();
@@ -299,9 +271,6 @@ fn pin_source_is_the_post_commit_png_path() {
     assert_eq!(view.source.capture_id, "c");
 }
 
-// Acceptance: "Track native windows and cache locks across repeated pin
-// and close cycles." — exercised by the registry len() and the provider
-// active_locks() count.
 #[test]
 fn registry_counters_zero_after_cycles() {
     let (registry, provider) = registry();
@@ -317,7 +286,6 @@ fn registry_counters_zero_after_cycles() {
     }
 }
 
-// Failure path: close an unknown pin id.
 #[test]
 fn close_unknown_id_errors() {
     let (registry, _) = registry();
@@ -327,7 +295,6 @@ fn close_unknown_id_errors() {
     assert_eq!(err.kind, PlatformErrorKind::InvalidPayload);
 }
 
-// Failure path: open with invalid source.
 #[test]
 fn open_validates_empty_png_path() {
     let (registry, _) = registry();
@@ -342,7 +309,6 @@ fn open_validates_empty_png_path() {
     assert_eq!(err.kind, PlatformErrorKind::InvalidPayload);
 }
 
-// Failure path: open with zero source size.
 #[test]
 fn open_validates_zero_source_size() {
     let (registry, _) = registry();
@@ -357,7 +323,6 @@ fn open_validates_zero_source_size() {
     assert_eq!(err.kind, PlatformErrorKind::InvalidPayload);
 }
 
-// Capacity ceiling.
 #[test]
 fn max_pins_enforced() {
     let (registry, provider) = registry();
@@ -377,7 +342,6 @@ fn max_pins_enforced() {
     assert_eq!(err.kind, PlatformErrorKind::Internal);
 }
 
-// Window size scales with zoom.
 #[test]
 fn window_size_scales_with_zoom() {
     let (registry, _) = registry();
@@ -404,7 +368,6 @@ fn window_size_scales_with_zoom() {
     assert_eq!(after.transform.window_size, PhysicalSize::new(400, 200));
 }
 
-// Drag never alters the window size.
 #[test]
 fn drag_does_not_alter_size() {
     let (registry, _) = registry();

@@ -168,8 +168,6 @@ export function createShelfController(onEdit?: (context: RevisionContext) => voi
       if (dragging.has(card.shelfId)) return;
       dragging.add(card.shelfId);
       try {
-        // A target can return from OLE before it has read CF_HDROP's file.
-        // Keep the screenshot and its shelf lock for reuse and delayed readers.
         const response = await startShelfDrag({ shelfId: card.shelfId, dismissOnAccepted: false });
         if (response.status === "err")
           feedback.flash(`Drag failed: ${response.error.message}`, "error");

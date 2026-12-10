@@ -82,7 +82,6 @@ fn rebind_rolls_back_when_backend_rejects() {
         }
         other => panic!("expected conflict, got {other:?}"),
     }
-    // Prior binding survives.
     let after = backend
         .currently_registered(HotkeyAction::RegionCapture)
         .expect("prior binding preserved");
@@ -106,7 +105,6 @@ fn pause_drops_handles_but_keeps_strings() {
             "{action:?} string retained"
         );
     }
-    // Resume restores the OS state.
     assert!(registry.set_paused(false));
     assert_eq!(backend.snapshot().len(), HotkeyAction::ALL.len());
 }
@@ -194,7 +192,6 @@ fn status_payload_mirrors_registry() {
         last_error: status.last_error.clone(),
         conflicting_action: status.conflicting_action,
     };
-    // Mirror in a separate value to pin the structural copy.
     assert_eq!(rebuilt.active, status.active);
 }
 
@@ -204,8 +201,7 @@ fn malformed_binding_returns_platform_error() {
     let err = registry
         .rebind(HotkeyAction::RegionCapture, Some("garbage"))
         .expect_err("malformed string rejected");
-    let _ = err; // PlatformError is opaque; we just need a rejection.
-                 // Ensure the error is queryable for its kind.
+    let _ = err;
     let _kind: PlatformErrorKind = PlatformErrorKind::InvalidPayload;
 }
 
@@ -250,8 +246,6 @@ fn three_rebinds_in_a_row_leave_no_duplicate_registrations() {
         map.get(&HotkeyAction::ShelfToggle).map(String::as_str),
         Some("CommandOrControl+Alt+L")
     );
-    // Each canonical form round-trips through `parse_binding`,
-    // pinning the contract the production backend relies on.
     for action in HotkeyAction::ALL {
         let canonical = map.get(action).expect("present");
         let parsed = pixelgrab_contracts::parse_binding(canonical)

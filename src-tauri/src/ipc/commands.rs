@@ -260,8 +260,6 @@ pub fn stop_region_recording(
     handle: AppHandle,
 ) -> IpcResponse<pixelgrab_contracts::CacheEntry> {
     let result = app.recording().stop();
-    // A failed stop leaves the HUD open: it is the only visible surface
-    // during a recording, so it shows the failure until the user closes it.
     if result.is_ok() {
         crate::recording::hud::hide(&handle);
     }
@@ -296,11 +294,7 @@ pub fn request_capture(
     handle: AppHandle,
 ) -> IpcResponse<CaptureResponse> {
     let result = capture_native(&app, payload, &handle);
-    // A capture refused during a recording is reported on the recording
-    // HUD; raising the companion would cover the region being recorded.
     if result.is_err() && !app.session().current_state().is_recording() {
-        // This entrypoint is the companion's capture button. Restore it so
-        // its error and retry button do not disappear with the hidden window.
         if let Some(window) = handle.get_webview_window("main") {
             let _ = window.show();
             let _ = window.set_focus();
@@ -327,8 +321,6 @@ pub fn capture_native<R: Runtime>(
     if payload.mode == pixelgrab_contracts::ipc::CaptureMode::Video
         && payload.intent == pixelgrab_contracts::ipc::CaptureIntent::FullScreen
     {
-        // A recording is always a region: the overlay collects the
-        // bounds and the backend normalizes them against one monitor.
         return Err(PlatformError::new(
             PlatformErrorKind::InvalidPayload,
             "a recording needs a region; full-screen capture produces a still image",
@@ -340,16 +332,6 @@ pub fn capture_native<R: Runtime>(
             return Err(err);
         }
     };
-    // Defensive recovery: if a previous capture left the session
-    // stuck in `Ready` (e.g. the overlay window never reached the
-    // `Selecting` state because the WebView failed to mount), the
-    // user's next attempt would be rejected with "session is
-    // already Ready". Force the orchestrator back to `Idle` so the
-    // retry can proceed. The previous capture was never committed
-    // to the shelf, so it is safe to drop. The `Ready` state is
-    // the only one we recover from here: `Capturing` /
-    // `Selecting` / `Committing` / `Cleanup` all imply an active
-    // pipeline that we must not interrupt.
     if matches!(
         app.session().current_state(),
         pixelgrab_contracts::session::SessionState::Ready
@@ -357,9 +339,6 @@ pub fn capture_native<R: Runtime>(
         log::info!("request_capture: recovering from stuck Ready state");
         app.session().reset();
     }
-    // Hide the companion before the platform reads the framebuffer. Capture
-    // can be requested while Settings is open, not only from a hidden tray
-    // resident, so entry-point guards alone cannot prevent self-capture.
     if let Some(window) = handle.get_webview_window("main") {
         let _ = window.hide();
     }
@@ -378,10 +357,6 @@ pub fn capture_native<R: Runtime>(
             .completed(now_ms())
             .failed(format!("{:?}", err.kind));
             app.session().store_diagnostics(diag);
-            // Keep background capture failures non-intrusive. The failure is
-            // retained in diagnostics and returned through the typed IPC
-            // response; tray presentation can surface it without stealing
-            // focus from the application that initiated the hotkey.
             if let Some(tray) = handle.try_state::<crate::tray::TrayState>() {
                 tray.show_capture_error();
             }
@@ -423,13 +398,6 @@ pub fn capture_native<R: Runtime>(
             diagnostics: app.session().last_diagnostics(),
         });
     }
-    // Reveal the overlay over the captured bounds. The single seam does
-    // the full job — position, show, and walk `Ready -> Selecting` —
-    // so the frontend never has to call a separate overlay IPC. A
-    // monitor-layout failure falls back to positioning over the captured
-    // bounds directly (single-monitor captures don't have a full virtual
-    // desktop to span). The defensive `reset()` above already recovered
-    // any stuck `Ready` state from a previous capture.
     let reveal = match capture.format {
         CaptureFormat::VirtualDesktop => {
             if let Ok(layout) = app.platform().monitor_layout() {
@@ -440,17 +408,11 @@ pub fn capture_native<R: Runtime>(
                 crate::overlay::show_over_bounds(handle, &capture.bounds, &app.session())
             }
         }
-        // A single-monitor/full-screen capture has no pixels for the other
-        // displays. Keep its overlay and stage aligned with the captured
-        // monitor instead of stretching that image across the virtual
-        // desktop.
         CaptureFormat::SingleMonitor | CaptureFormat::PhysicalRegion => {
             crate::overlay::show_over_bounds(handle, &capture.bounds, &app.session())
         }
     };
     if let Err(err) = reveal {
-        // Showing can succeed before focus/position fails. Always remove
-        // that surface before releasing its pixels and returning to Idle.
         let _ = crate::overlay::hide(handle);
         let _ = app.session().cancel_session();
         sync_shelf_window(handle, &snapshot_with_position(app));
@@ -467,11 +429,6 @@ pub fn capture_native<R: Runtime>(
         capture: pixelgrab_contracts::ipc::CaptureResolutionDto::with_mode(capture, payload.mode),
         diagnostics: app.session().last_diagnostics(),
     };
-    // The overlay webview is preallocated and mounted before a capture is
-    // requested. Publish the completed capture after the native reveal so
-    // the already-mounted page can replace its placeholder immediately;
-    // it also makes the response/event ordering explicit for packaged-app
-    // acceptance tests.
     let _ = handle.emit("pixelgrab://capture-ready", &response);
     Ok(response)
 }
@@ -558,10 +515,6 @@ pub fn request_cancel(app: AppState<'_>, handle: AppHandle) -> IpcResponse<Cance
     IpcResponse::from_result(Ok(outcome))
 }
 
-// ---------------------------------------------------------------------------
-// Tracer 10: reopen / non-destructive revision IPC.
-// ---------------------------------------------------------------------------
-
 /// Open a shelf entry for non-destructive editing. Acquires the
 /// `Editor` lock on the source entry, reads the `revision.json`
 /// sidecar, and returns the restored editor scene. Falls back to
@@ -616,26 +569,15 @@ pub fn open_revision_context(
     app: &PixelGrabApp,
     payload: OpenRevisionIntent,
 ) -> PlatformResult<RevisionContext> {
-    // Reject when the session is busy. A second reopen (or a
-    // capture) cannot race the editor session.
     app.session().request_reopen()?;
-    // Acquire the editor lock + read the entry. The IPC layer
-    // never lets the lock leak; the Drop on the wrapper guard
-    // releases if anything below returns Err — but Rust's ? would
-    // need a manual roll-back. The cleanest path is to validate
-    // everything before the side-effects fire.
     let acquired = app.cache().acquire_editor_lock(&payload.shelf_id);
     let (entry, revision) = match acquired {
         Ok(ok) => ok,
         Err(err) => {
-            // Roll back the session transition on failure.
             let _ = app.session().cancel_session();
             return Err(err);
         }
     };
-    // Filter the revision: future / older versions fall back to the
-    // flat-PNG path. The sidecar bytes are still on disk so a
-    // future migration tool can recover them.
     let source_path = app.cache().revision_source(&payload.shelf_id).filter(|_| {
         revision
             .as_ref()
@@ -679,8 +621,6 @@ pub fn update_revision(
     app: AppState<'_>,
     payload: UpdateRevisionIntent,
 ) -> IpcResponse<UpdateRevisionResult> {
-    // Refuse when the editor lock is not held — the user cannot
-    // update a revision they did not open.
     if !app.cache().has_editor_lock(&payload.shelf_id) {
         return IpcResponse::from_result(Err(PlatformError::new(
             PlatformErrorKind::InvalidPayload,
@@ -735,10 +675,6 @@ fn revision_source_pixels(
             format!("unknown shelf id: {}", shelf_id),
         )
     })?;
-    // Decode the source PNG so we can flatten the new annotations
-    // onto the original framebuffer. The flattened output is the
-    // new entry's PNG — the "single source of truth" invariant
-    // from tracer-02 / tracer-04.
     let source_path = app
         .cache()
         .revision_source(shelf_id)
@@ -749,7 +685,6 @@ fn revision_source_pixels(
         })
         .unwrap_or_else(|| source_entry.png_path.clone());
     let png_bytes = std::fs::read(&source_path).map_err(|_err| {
-        // Privacy: categorical kind only.
         PlatformError::new(PlatformErrorKind::Io, "revision_read_source_png_failed")
     })?;
     let (source_rgba, size) = decode_png_to_rgba(&png_bytes, source_entry.size)?;
@@ -765,8 +700,6 @@ pub fn commit_revision_native<R: Runtime>(
     let outcome = match commit_revision_inner(app, handle, payload) {
         Ok(outcome) => outcome,
         Err(err) => {
-            // Preserve the source lock and restore Reopening so the visible
-            // editor can retry or close without allowing a competing capture.
             if app.session().current_state() == pixelgrab_contracts::SessionState::Idle
                 && app.cache().has_editor_lock(&payload.shelf_id)
             {
@@ -792,8 +725,6 @@ fn commit_revision_inner<R: Runtime>(
     payload: &CommitRevisionIntent,
 ) -> PlatformResult<pixelgrab_contracts::CommitOutcome> {
     use crate::cache::CacheCommitRequest;
-    // Verify the editor lock is held — the commit path is the
-    // terminal step of the reopen session.
     if !app.cache().has_editor_lock(&payload.shelf_id) {
         return Err(PlatformError::new(
             PlatformErrorKind::InvalidPayload,
@@ -821,30 +752,13 @@ fn commit_revision_inner<R: Runtime>(
         ));
     }
     let flat = pixelgrab_contracts::flatten_annotations(&source_rgba, size, &payload.annotations);
-    // Transition to RevisionCommitting so the orchestrator rejects
-    // any overlapping capture / revision commit.
     app.session().request_revision_commit()?;
-    // The whole commit body is wrapped in a closure so
-    // `session.finish_revision()` runs exactly once at the end of
-    // the function — mirroring the existing tracer-07 round-2 fix.
     let commit_result: Result<pixelgrab_contracts::CommitOutcome, PlatformError> = (|| {
-        // Publish to the clipboard first when requested. Same
-        // ordering as the regular commit path: the cheapest
-        // non-reversible side effect runs first so a clipboard
-        // failure never leaves a phantom shelf card.
         if payload.to_clipboard {
-            // The synthetic adapter is a no-op for the clipboard;
-            // the Windows adapter publishes the same bitmap the
-            // regular commit path uses. We use the source entry's
-            // capture_id as the publish key — the platform's
-            // publish_clipboard contract only cares about the
-            // pixels, not the id, and the new entry's id is not
-            // minted until the cache commit runs below.
             let source_capture_id = source_entry.capture_id.clone();
             app.platform()
                 .publish_clipboard(&source_capture_id, &flat, size)?;
         }
-        // Write the new entry via the cache's two-phase commit.
         let primary_monitor_id =
             crate::cache::Cache::primary_monitor_id(&app.platform().monitor_layout()?)?;
         let mut revision =
@@ -880,7 +794,6 @@ fn commit_revision_inner<R: Runtime>(
             size_bytes: commit.entry.size_bytes,
             created_at_ms: commit.entry.created_at_ms,
         };
-        // Push the new card onto the queue and emit a snapshot.
         app.shelf_queue().add(commit.entry.clone(), now_ms());
         let snapshot = snapshot_with_position(app);
         if let Some(position) = snapshot.position.as_ref() {
@@ -889,16 +802,9 @@ fn commit_revision_inner<R: Runtime>(
             }
         }
         emit_shelf_queue_updated(handle, snapshot);
-        // The new entry owns its source and scene. Never mutate the original.
-        // Release the editor lock ONLY after the new entry is
-        // durable. The active-lock registry is the source of truth.
         app.cache().release_editor_lock(&payload.shelf_id);
         Ok(outcome)
     })();
-    // Always finish the session — even on failure — so the
-    // orchestrator walks back to Idle and the tray does not get
-    // stuck in a busy state. Mirrors the regular commit's
-    // `session.finish()` pattern.
     if let Err(err) = app.session().finish_revision() {
         log::warn!("commit_revision: session.finish_revision failed: {err}");
     }
@@ -923,8 +829,6 @@ fn decode_png_to_rgba(
         PlatformError::new(PlatformErrorKind::Io, "revision_png_decode_frame_failed")
     })?;
     let bytes = &buf[..info.buffer_size()];
-    // The new entry must be RGBA8. Reject any other colour type so
-    // a corrupt PNG never lands in the cache.
     if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
         return Err(PlatformError::new(
             PlatformErrorKind::InvalidPayload,
@@ -967,9 +871,6 @@ pub fn cancel_revision_native(
 ) -> PlatformResult<CancelRevisionResult> {
     let result = if app.cache().has_editor_lock(shelf_id) {
         app.cache().release_editor_lock(shelf_id);
-        // Walk the session back to Idle. The cancel reason is
-        // `RevisionCancelled` so the telemetry stream can
-        // distinguish it from a regular session cancel.
         app.session().cancel_session()?;
         CancelRevisionResult {
             cancelled: true,
@@ -1043,18 +944,10 @@ pub fn dismiss_cache_entry(
     payload: DismissCacheEntryRequest,
     handle: AppHandle,
 ) -> IpcResponse<DismissCacheEntryResponse> {
-    // Dismiss ordering matters: the spec requires the shelf lock to
-    // remain held until the card has left every shelf representation
-    // (main view + overflow). Remove the card from the queue first,
-    // then dismiss from the cache so the lock release coincides with
-    // (rather than precedes) the user-visible disappearance.
     let queue_entry = app.cache().entry(&payload.shelf_id);
     app.shelf_queue().dismiss(&payload.shelf_id, now_ms());
     let result = match app.cache().dismiss(&payload.shelf_id) {
         Ok(outcome) => {
-            // When the cache reaped the entry we also emit a cleared
-            // event so listeners that don't care about queue ordering
-            // still learn about the removal.
             let snapshot = snapshot_with_position(&app);
             sync_shelf_window(&handle, &snapshot);
             emit_shelf_queue_updated(&handle, snapshot);
@@ -1070,9 +963,6 @@ pub fn dismiss_cache_entry(
             })
         }
         Err(err) => {
-            // Keep the queue/cache mirror intact if a future cache backend
-            // surfaces an I/O failure. A partial shelf mutation would hide a
-            // still-live capture until restart.
             if let Some(entry) = queue_entry {
                 app.shelf_queue().add(entry, now_ms());
                 let snapshot = snapshot_with_position(&app);
@@ -1196,8 +1086,6 @@ pub async fn save_shelf_card_as(
             ))));
         }
     };
-    // Privacy: the helper reports categorical kinds only. The chosen path
-    // is returned in the Ok variant so the user can see where it landed.
     let result = crate::shelf::delivery::save_delivery_file(&source, &target_path).map(|written| {
         SaveShelfCardAsResponse {
             path: Some(target_path.to_string_lossy().to_string()),
@@ -1225,9 +1113,6 @@ pub async fn save_capture_as(
     window: tauri::WebviewWindow,
 ) -> Result<IpcResponse<SaveCaptureAsResponse>, PlatformError> {
     use tauri_plugin_dialog::DialogExt;
-    // 1. Resolve the source. The contract rejects a crop sent with a
-    //    revision (it would be silently ignored) and a session save
-    //    without a usable crop.
     let (rgba, size) = match payload.source()? {
         SaveAsSource::Revision { shelf_id } => revision_source_pixels(&app, &shelf_id)?,
         SaveAsSource::Session { crop } => {
@@ -1245,8 +1130,6 @@ pub async fn save_capture_as(
         }
     };
     let flat = pixelgrab_contracts::flatten_annotations(&rgba, size, &payload.annotations);
-    // 3. Encode the flattened RGBA as PNG. The encoder is the same
-    //    `png` crate the synthetic platform uses for `write_png`.
     let mut buf = Vec::with_capacity(flat.len() / 2);
     {
         let mut encoder = png::Encoder::new(&mut buf, size.width, size.height);
@@ -1286,8 +1169,6 @@ pub async fn save_capture_as(
             }
         }
     }
-    // 4. Open the native Save As dialog on a worker thread (the
-    //    blocking call must not run on the async runtime).
     let suggested = if payload.suggested_filename.is_empty() {
         "capture.png".to_string()
     } else {
@@ -1319,12 +1200,6 @@ pub async fn save_capture_as(
             ))));
         }
     };
-    // Normalize the file extension: append `.png` when the user typed
-    // a name without one. The native dialog filter only restricts the
-    // *displayed* list, not the typed path; this closes the gap so
-    // the chosen path is always a valid PNG file. We match the
-    // extension case-insensitively to avoid `screenshot.PNG` falling
-    // through (the native dialog uses lowercase in its filter).
     let target_path = match target_path.extension().and_then(|e| e.to_str()) {
         Some(ext) if ext.eq_ignore_ascii_case("png") => target_path,
         _ => {
@@ -1333,8 +1208,6 @@ pub async fn save_capture_as(
             std::path::PathBuf::from(p)
         }
     };
-    // 5. Write the PNG bytes. Categorical kind on error — never the
-    //    io::Error Display (privacy rule from ADR-0007).
     if let Err(_err) = std::fs::write(&target_path, &buf) {
         return Ok(IpcResponse::from_result(Err(PlatformError::new(
             PlatformErrorKind::Io,
@@ -1380,7 +1253,6 @@ pub fn unhover_shelf_card(
     payload: UnhoverShelfCardRequest,
     handle: AppHandle,
 ) -> IpcResponse<ShelfQueueSnapshot> {
-    // Another preview window must not resume this card during its OLE loop.
     if app
         .cache()
         .locks()
@@ -1414,9 +1286,6 @@ pub fn unhover_shelf_card(
 pub fn tick_shelf_queue(app: AppState<'_>, handle: AppHandle) -> IpcResponse<ShelfQueueSnapshot> {
     let outcome = app.shelf_queue().tick(now_ms());
     for shelf_id in &outcome.expired {
-        // Privacy: only the shelf id is logged. The cache dismiss
-        // error can include the cache path; a stable categorical
-        // description is sufficient for telemetry.
         if let Err(_err) = app.cache().dismiss(shelf_id) {
             log::warn!("tick_shelf_queue: cache.dismiss failed for shelf_id");
         }
@@ -1599,7 +1468,6 @@ pub fn update_shelf_preferences_native<R: Runtime>(
     let prefs: ShelfPreferences = payload.preferences.into();
     let sanitized = prefs.sanitize();
     let prefs_for_apply = sanitized.clone();
-    // Update the in-memory state + schedule the debounced disk write.
     app.preferences().update(sanitized.clone(), None);
     app.shelf_queue()
         .apply_visible_card_count(prefs_for_apply.visible_card_count);
@@ -1609,14 +1477,10 @@ pub fn update_shelf_preferences_native<R: Runtime>(
     };
     app.shelf_queue().apply_timer_config(cfg);
     if payload.commit {
-        // Force-flush the preferences so a process that exits
-        // immediately after the commit cannot lose the change.
         if let Err(_err) = app.preferences().flush_blocking() {
             log::warn!("update_shelf_preferences: flush_blocking failed");
         }
     }
-    // Recompute placement and move the live corner dock immediately so
-    // clicking a corner or adjusting margins moves the stickies right away.
     let snapshot = snapshot_with_position(app);
     sync_shelf_window(handle, &snapshot);
     let _ = handle.emit("pixelgrab://shelf-queue-updated", &snapshot);
@@ -1789,8 +1653,6 @@ async fn start_shelf_drag_async<R: Runtime>(
     }
     .await;
     unhover_after_drag(app, &payload.shelf_id, &result);
-    // A drop target can still be reading after OLE returns. Its source keeps
-    // the Shelf lock; the temporary Drag guard releases on every return path.
     result
 }
 
@@ -1816,8 +1678,6 @@ pub fn start_shelf_drag_native(
             })
     })();
     unhover_after_drag(app, &payload.shelf_id, &result);
-    // A drop target can still be reading after OLE returns. Its source keeps
-    // the Shelf lock; the temporary Drag guard releases on every return path.
     result
 }
 
@@ -1831,8 +1691,6 @@ fn build_drag_request(
     use pixelgrab_contracts::drag::DragRequest;
     let file = entry.delivery_file()?;
     if file.media_kind == pixelgrab_contracts::MediaKind::Video {
-        // A recording is offered as a file only, without loading the MP4 or
-        // decoding a bitmap, so targets receive the video itself.
         let request = DragRequest {
             capture_id: entry.capture_id.clone(),
             shelf_id: Some(entry.shelf_id.clone()),
@@ -1845,11 +1703,8 @@ fn build_drag_request(
         request.validate()?;
         return Ok(request);
     }
-    let png_bytes = std::fs::read(&entry.png_path).map_err(|_| {
-        // Privacy (AGENTS.md §9): the io::Error Display can echo the
-        // absolute path; keep only the categorical description.
-        PlatformError::new(PlatformErrorKind::Io, "read cached png failed")
-    })?;
+    let png_bytes = std::fs::read(&entry.png_path)
+        .map_err(|_| PlatformError::new(PlatformErrorKind::Io, "read cached png failed"))?;
     let decoder = png::Decoder::new(std::io::Cursor::new(&png_bytes));
     let mut reader = decoder.read_info().map_err(|_| {
         PlatformError::new(
@@ -1922,11 +1777,6 @@ fn commit_body<R: Runtime>(
             )
         })?;
 
-    // Single source of truth: flatten the crop once. The PNG bytes and
-    // the clipboard bitmap are both derived from this buffer. Validate
-    // the buffer length here so a corrupt platform response never
-    // reaches either the clipboard or the cache; the cache's
-    // `encode_png` re-validates as the last line of defence.
     let (rgba, size) = app.platform().flatten_crop(&capture_id, bbox)?;
     let expected_len = (size.width as usize) * (size.height as usize) * 4;
     if rgba.len() != expected_len {
@@ -1942,12 +1792,6 @@ fn commit_body<R: Runtime>(
         ));
     }
 
-    // Tracer 04: flatten the annotations onto the cropped framebuffer
-    // before any downstream consumer (PNG, clipboard, shelf cache)
-    // reads the bytes. `flatten_annotations` is a no-op when the
-    // annotation list is empty, so no early-return is needed. The
-    // flatten is deterministic in (z_order, id) order so a replay
-    // produces a byte-identical PNG.
     let source_rgba = rgba;
     let rgba = pixelgrab_contracts::flatten_annotations(&source_rgba, size, &request.annotations);
 
@@ -1960,15 +1804,7 @@ fn commit_body<R: Runtime>(
         created_at_ms: 0,
     };
 
-    // The commit body collects every side effect into `commit_result`
-    // so the function can run `session.finish()` exactly once before
-    // returning — even on clipboard or cache failures. Otherwise the
-    // session would stay in `Committing` and block the next capture.
     let commit_result: Result<(), PlatformError> = (|| {
-        // Clipboard first. The clipboard publish is the cheapest
-        // non-reversible side effect; if it fails we abort before
-        // touching the cache or the shelf, so a clipboard error never
-        // leaves a phantom card.
         if request.to_clipboard {
             app.platform().publish_clipboard(&capture_id, &rgba, size)?;
         }
@@ -2005,9 +1841,6 @@ fn commit_body<R: Runtime>(
                     outcome.size_bytes = entry.size_bytes;
                     outcome.created_at_ms = entry.created_at_ms;
 
-                    // Push the new card onto the queue and emit a
-                    // queue snapshot. The shelf window is shown with
-                    // the new multi-card geometry.
                     app.shelf_queue().add(entry.clone(), now_ms());
                     let snapshot = snapshot_with_position(app);
                     if let Some(position) = snapshot.position.as_ref() {
@@ -2018,9 +1851,6 @@ fn commit_body<R: Runtime>(
                     emit_shelf_queue_updated(handle, snapshot);
                 }
                 Err(err) => {
-                    // Two-phase commit failed: the entry is either
-                    // fully absent or partial. Surface the error and
-                    // leave the shelf empty.
                     log::warn!("cache commit failed: {err}");
                     return Err(err);
                 }
@@ -2028,13 +1858,6 @@ fn commit_body<R: Runtime>(
         }
 
         if request.save_as {
-            // Save-as writes a loose PNG to the platform's cache
-            // root in addition to whatever the shelf path produced.
-            // `to_shelf` and `save_as` are independent; a commit
-            // with both flags shelves the capture AND produces a
-            // loose copy. The `if outcome.png_path.is_none()` guard
-            // keeps the shelf path's png_path authoritative when
-            // both flags are set.
             let path = app.platform().write_png(&capture_id, bbox, &rgba)?;
             if outcome.png_path.is_none() {
                 outcome.png_path = Some(path.to_string_lossy().to_string());
@@ -2062,10 +1885,6 @@ fn monitor_id_for(capture: &pixelgrab_contracts::capture::CaptureResolution) -> 
         CaptureFormat::PhysicalRegion => "physical-region".into(),
     }
 }
-
-// ---------------------------------------------------------------------------
-// Pin commands
-// ---------------------------------------------------------------------------
 
 /// Open a new pin from the supplied capture metadata. The registry acquires
 /// a `Pin` lock on the source entry through the cache's shared lock
@@ -2095,9 +1914,6 @@ pub async fn open_pin(
         Ok(view) => view,
         Err(err) => return Ok(IpcResponse::from_result(Err(err))),
     };
-    // Create the native window. On failure roll the registry entry
-    // back so the `Pin` lock is released — an open without a window
-    // would be an invisible, unclosable pin.
     if let Err(reason) = crate::pin::window::create_pin_window(&handle, &view) {
         let _ = app.pin_registry().close(&view.id);
         return Ok(IpcResponse::from_result(Err(PlatformError::new(
@@ -2194,10 +2010,6 @@ fn perform_pin_action(
     let outcome = match action {
         PinAction::Copy => {
             let (bytes, size) = read_pin_source(&view)?;
-            // The clipboard adapter converts the source PNG bytes into a
-            // bitmap-compatible representation. The synthetic adapter is
-            // a no-op so CI never touches a real clipboard; the Windows
-            // adapter publishes the same bitmap the commit pipeline uses.
             app.platform()
                 .publish_clipboard(&view.source.capture_id, &bytes, size)?;
             PinActionOutcome {
@@ -2255,10 +2067,6 @@ fn read_pin_source(view: &PinViewModel) -> PlatformResult<(Vec<u8>, PhysicalSize
     let size = view.source.bounds.size;
     Ok((bytes, size))
 }
-
-// ---------------------------------------------------------------------------
-// Tracer 14: hotkey bindings IPC.
-// ---------------------------------------------------------------------------
 
 /// Return the persisted hotkey bindings. Mirrors the
 /// `get_shelf_preferences` flow: load on startup so the settings
@@ -2321,11 +2129,6 @@ pub fn set_hotkey_paused(
         if let Err(err) = app.hotkey_store().set_paused(paused) {
             return IpcResponse::from_result(Err(err));
         }
-        // Refresh the tray so the icon flips immediately. The
-        // `try_state` lookup is a no-op when shutdown has already
-        // torn the tray down (the IPC handler must not crash
-        // mid-shutdown), matching the pattern the run-event hook
-        // uses to flush preferences.
         if let Some(tray) = handle.try_state::<crate::tray::TrayState>() {
             crate::tray::refresh_tray(&tray, &app.hotkeys());
         }

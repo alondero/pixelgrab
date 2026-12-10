@@ -54,8 +54,6 @@ pub fn forward_to_existing_instance<R: Runtime>(app: &AppHandle<R>, intent: Seco
     };
     if let Some((intent, mode)) = capture_intent {
         if let Some(state) = app.try_state::<crate::PixelGrabApp>() {
-            // A capture refused during a recording is already reported on
-            // the recording HUD; the tray error icon would misreport it.
             if crate::ipc::capture_native(
                 &state,
                 pixelgrab_contracts::RequestCaptureIntent { intent, mode },
@@ -85,8 +83,6 @@ pub fn forward_to_existing_instance<R: Runtime>(app: &AppHandle<R>, intent: Seco
         return;
     }
     if let Some(window) = app.get_webview_window("main") {
-        // A forwarded capture must freeze the desktop before any PixelGrab
-        // UI becomes visible, just like a tray or global-hotkey capture.
         if !matches!(
             &intent,
             SecondaryLaunchIntent::CaptureRegion
@@ -116,7 +112,6 @@ pub fn parse_launch_intent(argv: &[String]) -> SecondaryLaunchIntent {
 }
 
 fn classify_flag(token: &str) -> Option<SecondaryLaunchIntent> {
-    // Skip obvious non-flag tokens to keep the parser resilient.
     if !token.starts_with("--") {
         return None;
     }

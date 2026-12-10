@@ -1,6 +1,3 @@
-// Geometry shared by the store and the canvas: hit-testing, bounds,
-// translation, and the Shift constraints.
-
 import { describe, it, expect } from "vitest";
 import type { Annotation, AnnotationGeometry } from "$lib/ipc/types";
 import {
@@ -24,8 +21,6 @@ describe("hitsAnnotation", () => {
   const box = { origin: { x: 100, y: 100 }, size: { width: 200, height: 100 } };
 
   it("outlined shapes are hit on the stroke, not the interior", () => {
-    // Drawing inside a rectangle must stay possible, so the interior
-    // does not capture the pointer.
     for (const kind of ["rectangle", "ellipse"] as const) {
       const a = annotation({ kind, ...box });
       expect(hitsAnnotation(a, { x: 200, y: 150 }, 6)).toBe(false);
@@ -158,7 +153,6 @@ describe("geometry helpers", () => {
     expect(thin.shaftEnd.x).toBeGreaterThan(thin.left.x);
     expect(thin.shaftEnd.x).toBeLessThan(100);
     expect(thin.left.y).toBeCloseTo(-thin.right.y);
-    // A zero-length arrow has no direction to point in.
     expect(arrowHead({ x: 5, y: 5 }, { x: 5, y: 5 }, 2)).toBeNull();
   });
 

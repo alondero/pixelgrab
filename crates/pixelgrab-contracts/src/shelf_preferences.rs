@@ -524,8 +524,6 @@ mod tests {
         let chrome_height = ShelfPosition::QUEUE_DOCK_PADDING * 2
             + ShelfPosition::QUEUE_DOCK_HEADER_HEIGHT
             + ShelfPosition::QUEUE_CARD_GAP;
-        // Height should match dock chrome + two stickies + one gap, regardless of how many
-        // cards the queue actually has right now.
         let expected_height =
             chrome_height + ShelfPosition::QUEUE_CARD_HEIGHT * 2 + ShelfPosition::QUEUE_CARD_GAP;
         assert_eq!(pos.height, expected_height);
@@ -537,7 +535,7 @@ mod tests {
 
     #[test]
     fn placement_clamps_visible_cards_to_preference() {
-        let p = ShelfPreferences::default(); // visible_card_count = 4
+        let p = ShelfPreferences::default();
         let monitor = sample_monitor();
         let pos = placement_for(&p, &monitor, 1);
         let chrome_height = ShelfPosition::QUEUE_DOCK_PADDING * 2

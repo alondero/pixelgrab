@@ -97,9 +97,6 @@ impl HotkeyPreferencesStore {
         *self.inner.current.lock() = sanitized.clone();
         let root = self.inner.root.lock().clone();
         let Some(root) = root else {
-            // Without a root there's nothing to persist. The
-            // in-memory state is still updated so callers see the
-            // new value.
             return Ok(());
         };
         write_to_disk(&root, &sanitized)
@@ -194,8 +191,6 @@ fn try_load(path: &Path) -> Option<HotkeyBindings> {
     let parsed: HotkeyBindings = match serde_json::from_slice(&bytes) {
         Ok(b) => b,
         Err(err) => {
-            // Privacy: log the parse failure categorically — the
-            // error message can include file paths.
             log::warn!(
                 "{:?} failed to parse: {:?} (kind={:?})",
                 path.file_name()
@@ -228,9 +223,6 @@ fn write_to_disk(root: &Path, bindings: &HotkeyBindings) -> Result<(), PlatformE
     })?;
 
     if primary.exists() {
-        // On Windows `rename` over an existing destination fails;
-        // the backup slot must be removed first. Use a best-effort
-        // remove that swallows the not-found error.
         if backup.exists() {
             let _ = fs::remove_file(&backup);
         }
@@ -242,7 +234,6 @@ fn write_to_disk(root: &Path, bindings: &HotkeyBindings) -> Result<(), PlatformE
         })?;
     }
 
-    // Write the new primary atomically: tmp + fsync + rename.
     let mut file = fs::File::create(&tmp).map_err(|err| {
         PlatformError::new(
             PlatformErrorKind::Io,
@@ -273,7 +264,6 @@ fn write_to_disk(root: &Path, bindings: &HotkeyBindings) -> Result<(), PlatformE
         ));
     }
 
-    // fsync the directory so the new primary survives a power loss.
     if let Some(parent) = primary.parent() {
         if let Ok(dir) = fs::File::open(parent) {
             let _ = dir.sync_all();
@@ -349,7 +339,6 @@ mod tests {
         next.region_capture = Some("CommandOrControl+Alt+R".to_string());
         store.update(next.clone()).expect("update");
 
-        // Re-read from disk to confirm atomic write succeeded.
         let reloaded = HotkeyPreferencesStore::new();
         reloaded
             .set_root(fs.root().to_path_buf())
@@ -377,7 +366,6 @@ mod tests {
         reloaded
             .set_root(fs.root().to_path_buf())
             .expect("set root");
-        // Malformed bindings dropped to None on disk.
         assert!(reloaded.current().region_capture.is_none());
         assert_eq!(
             reloaded.current().schema_version,
@@ -421,8 +409,6 @@ mod tests {
     #[test]
     fn set_binding_to_same_value_reports_no_change() {
         let store = HotkeyPreferencesStore::new();
-        // No-op rebind before any root is configured: still
-        // returns no-change.
         let changed = store
             .set_binding(
                 HotkeyAction::RegionCapture,
@@ -446,7 +432,6 @@ mod tests {
             .set_root(fs.root().to_path_buf())
             .expect("set root");
         assert!(reloaded.current().paused);
-        // Idempotent re-set returns no-change.
         let again = reloaded.set_paused(true).expect("set_paused");
         assert!(!again);
     }
@@ -465,12 +450,8 @@ mod tests {
         store.update(second).expect("second");
 
         let primary = fs::read_to_string(fs.join(HOTKEY_PRIMARY_FILENAME)).expect("primary");
-        // The shelf_toggle binding is the most recent change and
-        // is the only one mutated away from defaults; the primary
-        // file must hold it.
         assert!(primary.contains("CommandOrControl+Alt+L"));
         let backup = fs::read_to_string(fs.join(HOTKEY_BACKUP_FILENAME)).expect("backup");
-        // The backup holds the previous region binding.
         assert!(
             backup.contains("CommandOrControl+Alt+R"),
             "backup must hold the previous region binding"
@@ -488,12 +469,6 @@ mod tests {
 
     #[test]
     fn set_root_error_display_carries_path() {
-        // Regression guard for issue #54: the `set_root` warn log in
-        // `src-tauri/src/lib.rs` relies on this error's `Display`
-        // carrying the hotkey bindings root path, so the setup hook
-        // can log `{err}` without re-injecting the path. If this test
-        // ever fails, the `src-tauri/src/lib.rs` startup log must be
-        // updated to keep the path on the wire.
         let fs = IsolatedFilesystem::new("hotkey-bad-root").expect("fs");
         let file_path = fs.root().join("not-a-directory.txt");
         std::fs::write(&file_path, b"blocks the mkdir").expect("seed");

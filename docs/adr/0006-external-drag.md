@@ -9,6 +9,8 @@ Reusable drag sources and native timer protection are amended by
 compatibility, copy-preferred metadata, and the post-acceptance retention
 floor were clarified on 2026-12-05.
 
+Amended by [ADR-0019](0019-windows-platform-drag-recording-and-tray-decisions.md) (the drag thread calls `OleInitialize`/`OleUninitialize`, so `DoDragDrop` is no longer the only `ole32` import).
+
 ## Context
 
 A shelf card must travel to external Windows applications — Chromium

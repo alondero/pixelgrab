@@ -124,6 +124,8 @@ jobs:
         run: pnpm exec prettier --check .
       - name: Lint
         run: pnpm exec eslint .
+      - name: Rust comment ratchet
+        run: pnpm lint:rust-comments
       - name: Type check
         run: pnpm check
       - name: Agent infrastructure

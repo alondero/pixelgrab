@@ -77,9 +77,6 @@ fn virtual_desktop_capture_bounds_match_layout_for_every_fixture() {
 
 #[test]
 fn virtual_desktop_capture_size_grows_with_monitor_count() {
-    // The composite framebuffer's size must scale with the layout. A
-    // two-monitor side-by-side layout should be roughly twice as wide as
-    // the single-monitor layout.
     let single = SyntheticPlatform::with_layout(
         SyntheticMonitorLayout::single_primary(),
         FramePattern::SolidPerMonitor,
@@ -95,17 +92,12 @@ fn virtual_desktop_capture_size_grows_with_monitor_count() {
     };
     let single_res = single.capture(&request).expect("single capture");
     let dual_res = dual.capture(&request).expect("dual capture");
-    // The dual side-by-side has a 2560x1440 secondary, so the composite
-    // is wider AND taller than the single-monitor capture.
     assert!(dual_res.bounds.size.width > single_res.bounds.size.width);
     assert!(dual_res.bounds.size.height > single_res.bounds.size.height);
 }
 
 #[test]
 fn negative_origin_capture_returns_negative_origin_bounds() {
-    // The dual-negative-origin layout's primary monitor sits at x = 1920.
-    // The composite bounds' origin must reflect the virtual desktop's
-    // inclusive minimum rather than the primary monitor's origin.
     let layout = SyntheticMonitorLayout::dual_negative_origin();
     let platform: Arc<dyn PixelGrabPlatform> = Arc::new(SyntheticPlatform::with_layout(
         layout.clone(),
@@ -121,24 +113,17 @@ fn negative_origin_capture_returns_negative_origin_bounds() {
     let composite = virtual_bounds.as_top_left_bounds();
     assert_eq!(resolution.bounds.origin, composite.origin);
     assert_eq!(resolution.bounds.origin.x, virtual_bounds.min.x);
-    // The secondary sits at y = -200; the min y must reflect that.
     assert_eq!(resolution.bounds.origin.y, -200);
 }
 
 #[test]
 fn physical_selection_round_trips_within_one_physical_pixel() {
-    // Walk every monitor's bounds and a representative point inside the
-    // monitor through the canonical capture-buffer round-trip. The
-    // cumulative rounding error must stay below one physical pixel per
-    // coordinate.
     for (name, layout) in layout_fixtures() {
         let virtual_bounds = layout
             .virtual_bounds()
             .unwrap_or_else(|| panic!("{name}: no virtual bounds"));
         let buffer_size = virtual_bounds.as_top_left_bounds().size;
         for monitor in &layout.monitors {
-            // Take a point at the monitor's centre and a point on its
-            // edge; both lie inside the captured framebuffer.
             let center = monitor.center();
             let physical = PhysicalBounds::new(
                 center,
@@ -149,14 +134,8 @@ fn physical_selection_round_trips_within_one_physical_pixel() {
             let reversed = transform::capture_buffer_to_physical(&projected, virtual_bounds.min);
             let mut max_err_x = (physical.origin.x - reversed.origin.x).abs();
             let mut max_err_y = (physical.origin.y - reversed.origin.y).abs();
-            // The projection may shrink the size to the buffer's
-            // overlap; the size delta is bounded by the buffer's full
-            // extent, not rounding. The verification only applies to
-            // the origin which is the only place the round-trip could
-            // drift.
             let _ = physical.size;
             let _ = reversed.size;
-            // Allow up to one physical pixel of rounding error.
             assert!(max_err_x <= 1, "{name}: origin x drift {max_err_x}");
             assert!(max_err_y <= 1, "{name}: origin y drift {max_err_y}");
             let _ = (&mut max_err_x, &mut max_err_y);
@@ -166,19 +145,11 @@ fn physical_selection_round_trips_within_one_physical_pixel() {
 
 #[test]
 fn cross_boundary_capture_clips_to_buffer_overlap() {
-    // A selection that straddles the seam between two monitors must
-    // agree between the layout's physical bounds and the synthetic
-    // capture's export. The synthetic `flatten_crop` path is the
-    // strictest contract for this: it returns the exact pixels the
-    // user would have committed.
     let layout = SyntheticMonitorLayout::dual_side_by_side();
     let platform: Arc<dyn PixelGrabPlatform> = Arc::new(SyntheticPlatform::with_layout(
         layout.clone(),
         FramePattern::SolidPerMonitor,
     ));
-    // The primary monitor spans 0..1920; the secondary spans 1920..4480.
-    // A selection at 1900..1940 (width 40) extends 20 px into the
-    // secondary.
     let selection = PhysicalBounds::from_xywh(1900, 200, 40, 40);
     let rgba = platform
         .flatten_crop("id", selection)
@@ -190,9 +161,6 @@ fn cross_boundary_capture_clips_to_buffer_overlap() {
 
 #[test]
 fn full_screen_capture_returns_target_monitor_bounds() {
-    // The full-screen intent resolves to the primary monitor's bounds.
-    // The synthetic platform produces a `SingleMonitor` capture whose
-    // bounds equal the primary monitor's physical bounds.
     let layout = SyntheticMonitorLayout::dual_side_by_side();
     let platform: Arc<dyn PixelGrabPlatform> = Arc::new(SyntheticPlatform::with_layout(
         layout.clone(),
@@ -215,17 +183,12 @@ fn full_screen_capture_returns_target_monitor_bounds() {
 
 #[test]
 fn monitor_hot_unplug_invalidates_cached_layout() {
-    // Simulate a hot-unplug: the cached layout is invalidated, the
-    // next call returns the new layout, and the topology_dirty flag
-    // resets. The orchestrator uses this to detect changes that
-    // happen between captures.
     let layout = SyntheticMonitorLayout::dual_side_by_side();
     let platform = SyntheticPlatform::with_layout(layout.clone(), FramePattern::SolidPerMonitor);
     let initial = platform.monitor_layout().expect("initial layout");
     assert_eq!(initial.monitors.len(), 2);
     assert!(!platform.is_topology_dirty());
 
-    // Hot-unplug: replace the layout with a single-monitor one.
     platform.set_layout(SyntheticMonitorLayout::single_primary());
     assert!(platform.is_topology_dirty());
 
@@ -233,7 +196,6 @@ fn monitor_hot_unplug_invalidates_cached_layout() {
     assert_eq!(fresh.monitors.len(), 1);
     assert!(!platform.is_topology_dirty());
 
-    // A subsequent capture must use the new layout, not the stale one.
     let request = CaptureRequest {
         format: CaptureFormat::VirtualDesktop,
         monitor_id: None,
@@ -248,10 +210,6 @@ fn monitor_hot_unplug_invalidates_cached_layout() {
 
 #[test]
 fn failing_monitor_rejects_composite_with_partial_failure() {
-    // The composite pipeline must reject a capture when any monitor
-    // fails. The platform never commits a partial desktop as a complete
-    // capture. Synthesised via the synthetic platform's failure-list
-    // hook.
     let layout = SyntheticMonitorLayout::tri_monitor();
     let platform = SyntheticPlatform::with_layout(layout, FramePattern::SolidPerMonitor);
     platform.set_failing_monitors(&["monitor-1"]);
@@ -270,9 +228,6 @@ fn failing_monitor_rejects_composite_with_partial_failure() {
 
 #[test]
 fn overlapping_edge_layout_still_produces_valid_composite() {
-    // Two monitors overlap on the seam so the rightmost 100 px of the
-    // primary is also the leftmost 100 px of the secondary. The
-    // composite must still cover the union, not the intersection.
     let layout = SyntheticMonitorLayout::overlapping_edge();
     let platform: Arc<dyn PixelGrabPlatform> = Arc::new(SyntheticPlatform::with_layout(
         layout.clone(),
@@ -284,7 +239,6 @@ fn overlapping_edge_layout_still_produces_valid_composite() {
         region: None,
     };
     let resolution = platform.capture(&request).expect("capture");
-    // Virtual union: min x = 0, max x = 1820 + 1920 = 3740.
     let virtual_bounds = layout.virtual_bounds().expect("bounds");
     assert_eq!(virtual_bounds.min.x, 0);
     assert_eq!(virtual_bounds.max.x, 3740);
@@ -294,9 +248,6 @@ fn overlapping_edge_layout_still_produces_valid_composite() {
 
 #[test]
 fn mixed_scale_layout_produces_physical_extent() {
-    // The 100% / 200% mixed-DPI layout's secondary reports 3840x2160
-    // physical pixels. The composite must honour the physical extent,
-    // not the logical extent.
     let layout = SyntheticMonitorLayout::mixed_dpi_200();
     let platform: Arc<dyn PixelGrabPlatform> = Arc::new(SyntheticPlatform::with_layout(
         layout.clone(),
@@ -311,7 +262,6 @@ fn mixed_scale_layout_produces_physical_extent() {
     let virtual_bounds = layout.virtual_bounds().expect("bounds");
     let composite = virtual_bounds.as_top_left_bounds();
     assert_eq!(resolution.bounds, composite);
-    // The composite is 1920 + 3840 = 5760 pixels wide.
     assert_eq!(resolution.bounds.size.width, 5760);
     assert_eq!(resolution.bounds.size.height, 2160);
     let _ = PhysicalPoint::new(0, 0);
@@ -319,10 +269,6 @@ fn mixed_scale_layout_produces_physical_extent() {
 
 #[test]
 fn physical_selection_to_capture_buffer_in_negative_origin_layout() {
-    // Pick a selection that lives entirely inside the secondary monitor
-    // of the negative-origin layout. The capture-buffer projection must
-    // subtract the virtual desktop's minimum (0, -200) to land the
-    // selection at the secondary's local offset.
     let layout = SyntheticMonitorLayout::dual_negative_origin();
     let virtual_bounds = layout.virtual_bounds().expect("bounds");
     let composite = virtual_bounds.as_top_left_bounds();
@@ -339,10 +285,6 @@ fn physical_selection_to_capture_buffer_in_negative_origin_layout() {
     );
     let projected =
         transform::project_to_capture_buffer(&selection, virtual_bounds.min, composite.size);
-    // The capture buffer's origin is the virtual desktop's top-left at
-    // (0, -200). The secondary sits at (0, -200) in physical coordinates,
-    // so its first physical pixel maps to buffer coordinate (0, 0); the
-    // selection 10 px inside the secondary maps to (10, 10).
     assert_eq!(projected.origin.x, 10);
     assert_eq!(projected.origin.y, 10);
     assert_eq!(projected.size.width, 100);
@@ -351,17 +293,11 @@ fn physical_selection_to_capture_buffer_in_negative_origin_layout() {
 
 #[test]
 fn coordinate_transform_round_trip_over_physical_selection() {
-    // The acceptance criterion "round-trip representative points
-    // through every coordinate transform and assert a maximum
-    // one-physical-pixel rounding error" — exercised against the
-    // physical → buffer → physical sequence.
     let layout = SyntheticMonitorLayout::tri_monitor();
     let virtual_bounds = layout.virtual_bounds().expect("bounds");
     let composite = virtual_bounds.as_top_left_bounds();
     for monitor in &layout.monitors {
         let origin = monitor.bounds.origin;
-        // Take a 1x1 pixel at the monitor's origin and the monitor's
-        // centre.
         for p in [origin, monitor.center()].iter() {
             let physical = PhysicalBounds::from_xywh(p.x, p.y, 1, 1);
             let buffer =

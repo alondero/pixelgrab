@@ -1,15 +1,4 @@
 <script lang="ts">
-  // Konva-driven capture and editing stage. One pointer pipeline drives:
-  //   1. The frozen frame, the dim mask, the crosshair and the crop
-  //      selection with its resize handles, live size label and pixel loupe.
-  //   2. The annotation layers: every committed annotation plus the
-  //      in-flight draft, previewed exactly as the export will paint them.
-  //   3. The annotation-selection chrome: bounding boxes, handles and the
-  //      Shift-drag marquee.
-  //
-  // Annotation geometry is crop-local physical pixels; layers convert to
-  // CSS pixels at their boundary (ADR-0003).
-
   import { onMount } from "svelte";
   import Konva from "konva";
   import { convertFileSrc } from "@tauri-apps/api/core";
@@ -32,9 +21,6 @@
   } from "$lib/annotation/shapes";
   import { annotationNode, type BlurSource } from "./annotationNodes";
 
-  // Issue #63: the capture asset may be a local file path (bounded
-  // transport) rather than an inline data URL. Local paths load via
-  // the Tauri asset protocol; data URLs pass through unchanged.
   function resolveAssetUrl(url: string): string {
     if (url.startsWith("data:") || url.startsWith("asset:") || url.startsWith("http")) {
       return url;
@@ -53,10 +39,6 @@
     onCommit?: (target?: "shelf" | "clipboard") => void;
     onCancel?: () => void;
     onSaveAs?: () => void;
-    /// Frame a region to record instead of editing a still. The stage then
-    /// only creates, moves and resizes the area: annotation gestures and
-    /// shortcuts are off, existing annotations are hidden (not discarded),
-    /// and the frame is drawn in the recording colour.
     recordMode?: boolean;
   }
 
@@ -74,7 +56,6 @@
     recordMode = false,
   }: Props = $props();
 
-  /// The crop frame's colour: white for a still, red for a recording.
   const FRAME_STROKE = "white";
   const RECORD_FRAME_STROKE = "#ff4d5e";
 
@@ -98,7 +79,6 @@
   let imageNode: Konva.Image | null = null;
   let sourceImage: HTMLImageElement | null = null;
   let overlayLayer: Konva.Layer | null = null;
-  // Crop selection.
   let dimMaskTop: Konva.Rect | null = null;
   let dimMaskBottom: Konva.Rect | null = null;
   let dimMaskLeft: Konva.Rect | null = null;
@@ -108,8 +88,6 @@
   let cropSelectionRect: Konva.Rect | null = null;
   let cropSelectionBorder: Konva.Rect | null = null;
   let cropHandles: Konva.Rect[] = [];
-  // Annotation layers. Highlights live on their own multiply-blended
-  // layer beneath the others, matching the export's paint order.
   let highlightLayer: Konva.Layer | null = null;
   let annotationLayer: Konva.Layer | null = null;
   let annotationSelectionLayer: Konva.Layer | null = null;
@@ -120,24 +98,17 @@
   let startRect: CssRect | null = null;
   let activeCropHandle: HandlePosition | null = null;
   let marqueeStart: PhysicalPoint | null = null;
-  /// An annotation under the pointer when a draw gesture began. A click
-  /// (no drag) selects it; a drag draws over it.
   let pendingSelectId: number | null = null;
   let pointerPos = $state<CssPoint | null>(null);
   let lastSelection = $state<PhysicalBounds | null>(null);
-  /// The crop as currently drawn (CSS pixels), including mid-drag.
   let liveCrop = $state<CssRect | null>(null);
   let cursor = $state("crosshair");
   let fontLoaded = $state(false);
-  /// Hex colour under the pointer, when the frozen image is readable.
   let loupeHex = $state<string | null>(null);
   let pixelReadsBlocked = false;
 
-  // Inline text editing. `id === null` edits the store's text draft;
-  // otherwise an existing annotation is being re-edited.
   let textEdit = $state<{ id: number | null; origin: PhysicalPoint } | null>(null);
   let textValue = $state("");
-  // IME composition flag: Enter / Escape belong to the IME while true.
   let isComposing = $state(false);
 
   const CROP_HANDLE_SIZE = 10;
@@ -200,16 +171,11 @@
     onSelectionChange(physical);
   }
 
-  /// Convert a CSS-pixel pointer position inside the stage to a
-  /// physical-pixel position inside the active crop. Returns `null`
-  /// when the pointer is outside the crop rectangle.
   function pointerToCropLocal(pos: CssPoint, crop: CssRect): PhysicalPoint | null {
     if (!insideRect(pos, crop)) return null;
     return clampedCropLocal(pos, crop);
   }
 
-  /// Like `pointerToCropLocal`, but clamps an outside pointer to the crop
-  /// edge so a drag that leaves the crop keeps tracking.
   function clampedCropLocal(pos: CssPoint, crop: CssRect): PhysicalPoint {
     const x = Math.min(Math.max(pos.x, crop.x), crop.x + crop.width);
     const y = Math.min(Math.max(pos.y, crop.y), crop.y + crop.height);
@@ -428,8 +394,6 @@
   }
 
   function updateCrosshair() {
-    // The crosshair guides the first drag; once a crop exists it would
-    // only clutter the annotation work.
     const show = !fixedSelection && !!pointerPos && (!lastSelection || gesture === "crop-create");
     if (!show || !crosshairH || !crosshairV || !stage || !pointerPos) {
       crosshairH?.visible(false);
@@ -442,8 +406,6 @@
     crosshairV.visible(true);
   }
 
-  // ---- Pixel loupe --------------------------------------------------
-
   let loupeVisible = $derived(
     !fixedSelection &&
       imageState === "ready" &&
@@ -451,7 +413,6 @@
       (lastSelection === null || gesture === "crop-create" || gesture === "crop-resize"),
   );
 
-  /// Physical desktop coordinate under the pointer.
   let pointerPhysical = $derived(
     pointerPos
       ? {
@@ -504,7 +465,6 @@
       size,
       size,
     );
-    // Outline the exact pixel under the pointer.
     context.strokeStyle = "rgba(0, 0, 0, 0.85)";
     context.lineWidth = 3;
     context.strokeRect(half * cell, half * cell, cell, cell);
@@ -513,7 +473,6 @@
     context.strokeRect(half * cell, half * cell, cell, cell);
     if (pixelReadsBlocked) return;
     try {
-      // Sample from the middle of the centre cell we just drew.
       const data = context.getImageData(
         Math.floor(half * cell + cell / 2),
         Math.floor(half * cell + cell / 2),
@@ -523,14 +482,10 @@
       loupeHex =
         "#" + [data[0], data[1], data[2]].map((v) => v.toString(16).padStart(2, "0")).join("");
     } catch {
-      // The frozen frame came from another origin without CORS, so the
-      // canvas cannot be read. The magnifier still works; skip the hex.
       pixelReadsBlocked = true;
       loupeHex = null;
     }
   }
-
-  // ---- Annotation rendering ----------------------------------------
 
   function blurSource(): BlurSource | null {
     if (!sourceImage || !lastSelection || imageState !== "ready") return null;
@@ -545,7 +500,6 @@
     };
   }
 
-  /// Find the topmost annotation under a CSS pointer position.
   function annotationHitTest(pos: CssPoint): Annotation | null {
     const crop = cropCssRect();
     if (!crop) return null;
@@ -559,8 +513,6 @@
     return null;
   }
 
-  /// Whether the pointer is inside the bounding box of a selected
-  /// annotation, which grabs the selection for a move.
   function insideSelectedBounds(pos: CssPoint): boolean {
     const crop = cropCssRect();
     if (!crop) return false;
@@ -584,8 +536,6 @@
   function placeLayer(layer: Konva.Layer | null, crop: CssRect | null) {
     if (!layer) return;
     layer.position(crop ? { x: crop.x, y: crop.y } : { x: 0, y: 0 });
-    // Annotation geometry is stored in physical framebuffer pixels while
-    // Konva draws in stage CSS pixels. Convert at the layer boundary.
     layer.scale({ x: scaleX(), y: scaleY() });
   }
 
@@ -604,7 +554,6 @@
     const draft = annotationStore.draft;
     const all = draft ? [...ordered, draft] : ordered;
     for (const annotation of all) {
-      // The annotation being re-edited is shown by the text editor.
       if (annotation.id === editingId) continue;
       const node = annotationNode(annotation, annotation === draft, source);
       const target =
@@ -617,26 +566,17 @@
     annotationLayer.draw();
   }
 
-  // Svelte action: focus the bound element on mount so the keyboard
-  // lands in the text editor immediately.
   function focusOnMount(node: HTMLTextAreaElement) {
     node.focus();
-    // Re-editing continues the existing text rather than replacing it.
-    // The double-click that opened the field would otherwise leave the
-    // browser's word selection on it, so the first key replaced the text.
     const caretToEnd = () => node.setSelectionRange(node.value.length, node.value.length);
     caretToEnd();
     requestAnimationFrame(caretToEnd);
     return {};
   }
 
-  // ---- Annotation selection chrome ---------------------------------
-
   function rerenderSelection() {
     if (!annotationSelectionLayer) return;
     annotationSelectionLayer.destroyChildren();
-    // `destroyChildren()` also destroys the marquee node. Recreate it on
-    // every redraw or later Shift-marquee gestures become inert.
     marqueeRect = new Konva.Rect({
       x: 0,
       y: 0,
@@ -662,8 +602,6 @@
       if (!annotationStore.isSelected(ann.id) || ann.id === textEdit?.id) continue;
       const rect = geometryBounds(ann.geometry);
       if (!isSegmentGeometry(ann.geometry)) {
-        // A bounding box around a segment is noise; its two endpoint
-        // handles already show what is selected.
         const grow = 3 / sx;
         annotationSelectionLayer.add(
           new Konva.Rect({
@@ -690,7 +628,6 @@
             y: at.y - sizeY / 2,
             width: sizeX,
             height: sizeY,
-            // Endpoint handles are round, box handles square.
             cornerRadius: isSegmentGeometry(ann.geometry) ? sizeX / 2 : 1.5 / sx,
             fill: "white",
             stroke: "#5b5ef6",
@@ -703,10 +640,6 @@
     annotationSelectionLayer.draw();
   }
 
-  /// Compute the physical-pixel position of an annotation handle
-  /// (excluding tail/tip, which are looked up directly from the
-  /// geometry). Returns `null` for handles that don't apply to the
-  /// bounding rect (e.g. `tail` geometry).
   function annotationHandlePosition(
     id: number,
     handle: TransformHandle,
@@ -742,7 +675,6 @@
     return null;
   }
 
-  /// Hit-test the handles of the selected annotations.
   function annotationHandleHitTest(pos: CssPoint): {
     id: number;
     handle: TransformHandle;
@@ -768,13 +700,10 @@
     return null;
   }
 
-  // ---- Text editing --------------------------------------------------
-
   function beginTextDraft(local: PhysicalPoint) {
     const stroke = annotationStore.stroke;
     const pad = textPadding(stroke);
     const lineHeight = TEXT_FONT_PX[stroke] * TEXT_LINE_HEIGHT;
-    // Put the first line's vertical centre where the user clicked.
     const origin = { x: local.x - pad, y: Math.round(local.y - pad - lineHeight / 2) };
     annotationStore.beginDraft("text", origin);
     textValue = "";
@@ -817,7 +746,6 @@
     rerenderSelection();
   }
 
-  /// Style of the annotation being typed: the draft's, or the edited one's.
   let textEditStyle = $derived.by(() => {
     if (!textEdit) return null;
     const ann =
@@ -830,7 +758,6 @@
     const pad = textPadding(ann.stroke);
     const fontPx = TEXT_FONT_PX[ann.stroke] * scaleY();
     const color = COLOR_HEX[ann.color];
-    // Re-measure as the user types so the field grows with the text.
     void fontLoaded;
     const box = measureTextBox(textValue || " ", ann.stroke);
     return {
@@ -845,16 +772,12 @@
     };
   });
 
-  /// Keep every text annotation's stored box in step with what its text
-  /// measures at the current font and size preset.
   function syncTextSizes() {
     for (const ann of annotationStore.annotations) {
       if (ann.geometry.kind !== "text") continue;
       annotationStore.setMeasuredTextSize(ann.id, measureTextBox(ann.geometry.text, ann.stroke));
     }
   }
-
-  // ---- Crop gestures -------------------------------------------------
 
   function startCropCreate(pos: CssPoint) {
     startPoint = pos;
@@ -874,7 +797,6 @@
     };
   }
 
-  /// Move or resize the crop from the keyboard, in physical pixels.
   function nudgeCrop(dx: number, dy: number, resize: boolean) {
     if (!lastSelection || fixedSelection) return;
     const maxX = bounds.origin.x + bounds.size.width;
@@ -894,11 +816,6 @@
     overlayLayer?.draw();
   }
 
-  // ---- Pointer / keyboard handlers ---------------------------------
-
-  /// One step of "back out": the innermost in-flight thing is cancelled
-  /// first, and only an idle stage asks the owner to close. Shared by
-  /// Escape and right-click.
   function backOut() {
     if (textEdit) {
       cancelTextEdit();
@@ -924,16 +841,11 @@
       overlayLayer?.draw();
       return;
     }
-    // Annotations are hidden while framing a recording, so clearing their
-    // selection there would be an Escape with no visible effect.
     if (annotationStore.selection.size > 0 && !recordMode) {
       annotationStore.clearSelection();
       rerenderSelection();
       return;
     }
-    // The crop lives in this component, not in the Rust orchestrator.
-    // Clear it locally first; only a further step with no crop asks the
-    // backend to cancel and hide the capture session.
     if (lastSelection && !fixedSelection) {
       annotationStore.clearForRecrop();
       redrawCropOverlay(null);
@@ -946,8 +858,6 @@
   }
 
   function handleKeyDown(event: KeyboardEvent) {
-    // Text editing owns its keys. Let the textarea handler process them
-    // instead of allowing the window-level shortcuts to fire too.
     if (
       event.target instanceof HTMLTextAreaElement ||
       event.target instanceof HTMLInputElement ||
@@ -986,8 +896,6 @@
         annotationStore.duplicateSelection();
         return;
       }
-      // Ctrl+[ / Ctrl+] lower / raise; with Shift, send to back / bring
-      // to front.
       if (key === "[" || key === "{") {
         event.preventDefault();
         if (event.shiftKey) annotationStore.sendToBackSelection();
@@ -1000,8 +908,6 @@
         else annotationStore.raiseSelection();
         return;
       }
-      // Ctrl+C is the fast clipboard-only path and must not leave a
-      // shelf card behind.
       if (key === "c" && lastSelection) {
         event.preventDefault();
         onCommit?.("clipboard");
@@ -1017,7 +923,6 @@
         event.preventDefault();
         annotationStore.nudgeSelection(dx, dy);
       } else if (lastSelection && !fixedSelection) {
-        // Arrows move the capture area; Alt+arrows resize it.
         event.preventDefault();
         nudgeCrop(dx, dy, event.altKey);
       }
@@ -1036,7 +941,6 @@
       }
       return;
     }
-    // Enter publishes the normal shelf + clipboard result.
     if (event.key === "Enter" && lastSelection && !(event.target instanceof HTMLButtonElement)) {
       event.preventDefault();
       onCommit?.("shelf");
@@ -1048,9 +952,6 @@
     }
   }
 
-  /// Keys while framing a recording: arrows adjust the area, Enter starts
-  /// the recording, Escape backs out. Annotation and export shortcuts do
-  /// not apply to a video.
   function handleRecordKeyDown(event: KeyboardEvent, mod: boolean) {
     if (mod) return;
     if (event.key.startsWith("Arrow")) {
@@ -1086,7 +987,6 @@
     w: "ew-resize",
   };
 
-  /// Pick the cursor that tells the user what a press here would do.
   function cursorFor(pos: CssPoint): string {
     const crop = cropSelectionGeometry();
     if (!crop) return "crosshair";
@@ -1116,8 +1016,6 @@
     const pos = stage?.getPointerPosition();
     if (!pos) return;
     if (textEdit) {
-      // A press outside the editor finishes typing; it does not also
-      // start another shape.
       commitTextEdit();
       return;
     }
@@ -1126,7 +1024,6 @@
       if (!fixedSelection) startCropCreate(pos);
       return;
     }
-    // Crop handles win over everything else so all eight stay draggable.
     if (!fixedSelection) {
       const hit = cropHandleHit(pos, crop);
       if (hit) {
@@ -1138,14 +1035,10 @@
     }
     const local = pointerToCropLocal(pos, crop);
     if (!local) {
-      // Outside the crop: start over, unless that would silently detach
-      // existing annotations from the pixels they point at.
       if (!fixedSelection && annotationStore.annotations.length === 0) startCropCreate(pos);
       return;
     }
     if (recordMode) {
-      // A recording has no annotations to edit: any press inside the
-      // area moves it.
       if (!fixedSelection) {
         gesture = "crop-move";
         startPoint = pos;
@@ -1170,7 +1063,6 @@
         annotationStore.selectOnly(hit.id);
       }
       if (hit || insideSelectedBounds(pos)) {
-        // Press-and-drag moves the selection in one gesture.
         annotationStore.beginTranslateSelection(local);
         gesture = "annotation";
         return;
@@ -1185,7 +1077,6 @@
       }
       annotationStore.clearSelection();
       if (!fixedSelection) {
-        // Dragging empty space repositions the capture area.
         gesture = "crop-move";
         startPoint = pos;
         startRect = crop;
@@ -1257,7 +1148,6 @@
           y: startRect.y + pos.y - startPoint.y,
         }),
       );
-      // Annotations are crop-local, so they travel with the crop.
       const moved = cropSelectionGeometry();
       placeLayer(annotationLayer, moved);
       placeLayer(highlightLayer, moved);
@@ -1278,8 +1168,6 @@
       const draft = annotationStore.draft;
       const before = annotationStore.annotations.length;
       annotationStore.commitDraft();
-      // A click with a drawing tool on an existing annotation selects it
-      // rather than leaving a stray dot.
       if (draft && annotationStore.annotations.length === before && pendingSelectId !== null) {
         annotationStore.selectOnly(pendingSelectId);
       }
@@ -1315,13 +1203,11 @@
       rerenderSelection();
       return;
     }
-    // Crop gestures.
     activeCropHandle = null;
     startPoint = null;
     startRect = null;
     const rect = cropSelectionGeometry();
     if (!rect || rect.width < MIN_SELECTION_DIM || rect.height < MIN_SELECTION_DIM) {
-      // A stray click must not discard an existing selection.
       const previous = finished === "crop-create" ? null : cropCssRect();
       redrawCropOverlay(previous);
       if (!previous) emitPhysicalSelection(null);
@@ -1353,8 +1239,6 @@
     stage.add(overlayLayer);
     stage.add(annotationLayer);
     stage.add(annotationSelectionLayer);
-    // Multiply the highlight layer into the frozen frame so the preview
-    // matches the exported marker.
     const highlightCanvas = highlightLayer.getNativeCanvasElement?.();
     if (highlightCanvas) highlightCanvas.style.mixBlendMode = "multiply";
 
@@ -1407,8 +1291,6 @@
     overlayLayer.add(crosshairH);
     overlayLayer.add(crosshairV);
 
-    // The crop outline is a dark hairline under a white one so it reads
-    // on any background without tinting the captured pixels.
     cropSelectionRect = new Konva.Rect({
       x: 0,
       y: 0,
@@ -1450,11 +1332,8 @@
     });
 
     stage.on("mousedown", (event) => {
-      // Only the primary button draws; right-click backs out.
       if ((event.evt.button ?? 0) !== 0) return;
       onPointerDown(!!event.evt.shiftKey);
-      // The press that opens the text field must not also move focus
-      // back to the page, or the field would close before a key lands.
       if (textEdit) event.evt.preventDefault?.();
     });
     stage.on("mousemove", (event) => onPointerMove(!!event.evt.shiftKey));
@@ -1471,8 +1350,6 @@
       overlayLayer?.draw();
     });
 
-    // A release outside the canvas (editor window) must still end the
-    // gesture, or the next move would keep dragging with no button held.
     const onWindowMouseUp = (event: MouseEvent) => onPointerUp(event.ctrlKey || event.metaKey);
     const onContextMenu = (event: MouseEvent) => {
       event.preventDefault();
@@ -1494,8 +1371,6 @@
     };
   });
 
-  // Refresh the annotation + selection chrome whenever the store, the
-  // crop, the viewport, the image or the font changes.
   $effect(() => {
     if (fixedSelection && stage && !lastSelection) {
       lastSelection = bounds;
@@ -1526,9 +1401,6 @@
     rerenderSelection();
   });
 
-  // Switching between a still and a recording restyles the frame and
-  // hides the still's annotations without touching the store, so
-  // switching back restores them exactly.
   $effect(() => {
     const record = recordMode;
     cropSelectionBorder?.stroke(record ? RECORD_FRAME_STROKE : FRAME_STROKE);
@@ -1536,7 +1408,6 @@
     annotationLayer?.visible(!record);
     highlightLayer?.visible(!record);
     annotationSelectionLayer?.visible(!record);
-    // Re-apply once the layers exist and the image has loaded.
     void imageState;
     stage?.batchDraw();
   });

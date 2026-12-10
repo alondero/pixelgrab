@@ -334,8 +334,6 @@ fn start_failure_after_claiming_the_session_returns_it_to_idle() {
         recording, session, ..
     } = fixture(&root);
     select_region(&session);
-    // The region touches no monitor and the id is unknown, so monitor
-    // resolution fails after the session has been claimed.
     assert!(recording
         .start(PhysicalBounds::from_xywh(90_000, 90_000, 320, 180), "gone")
         .is_err());
@@ -353,9 +351,6 @@ fn start_failure_after_claiming_the_session_returns_it_to_idle() {
 fn stop_failure_after_resources_start_releases_active_session() {
     let root = root("failure");
     fs::create_dir_all(&root).expect("mkdir");
-    // Start with a valid root, then remove it before stop: resources were
-    // acquired, but the cache commit cannot run. The orchestrator must still
-    // become reusable.
     let Fixture {
         recording,
         session,
@@ -441,8 +436,6 @@ fn concurrent_starts_cannot_both_acquire_platform_sessions() {
     let second = std::thread::spawn(move || {
         second_recording.start(PhysicalBounds::from_xywh(0, 0, 320, 180), "monitor-0")
     });
-    // Give the second caller enough time to enter the platform seam when the
-    // orchestrator mistakenly releases its active-session guard during start.
     std::thread::sleep(std::time::Duration::from_millis(100));
     platform.release();
 

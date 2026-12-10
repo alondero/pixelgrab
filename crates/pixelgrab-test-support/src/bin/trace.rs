@@ -43,8 +43,6 @@ fn main() {
     );
     println!("asset_url.bytes     = {}", resolution.asset_url.len());
 
-    // Also write a PNG to disk using the deterministic adapter. This is the
-    // file the trace script diffs against any reference images.
     let fs = IsolatedFilesystem::new("trace").expect("isolated fs");
     fs_root_helper(&fs);
 
@@ -71,7 +69,6 @@ fn main() {
     println!("png_path            = {}", png_path.display());
     println!("-> trace complete");
 
-    // Silence unused warnings for the helpers we keep for symmetry.
     let _ = Arc::new(CaptureRequest {
         format: CaptureFormat::VirtualDesktop,
         monitor_id: None,
@@ -79,8 +76,4 @@ fn main() {
     });
 }
 
-fn fs_root_helper(_fs: &IsolatedFilesystem) {
-    // The helper is defined to remind the next reader that all test writes
-    // must go through `IsolatedFilesystem`. The actual PNG is written to the
-    // scratch dir supplied by the caller so the trace script can diff it.
-}
+fn fs_root_helper(_fs: &IsolatedFilesystem) {}

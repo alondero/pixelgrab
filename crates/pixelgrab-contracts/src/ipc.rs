@@ -501,12 +501,6 @@ pub struct UpdateShelfPreferencesRequest {
     pub commit: bool,
 }
 
-// ---------------------------------------------------------------------------
-// Tracer 14: hotkey bindings + status payload, plus the secondary-
-// launch intent that the single-instance plugin re-emits on the
-// resident window when a second copy of the binary is launched.
-// ---------------------------------------------------------------------------
-
 /// Wire shape for the persisted hotkey bindings document. Mirrors
 /// [`crate::hotkey::HotkeyBindings`] exactly so the frontend can
 /// hold an exact replica in its settings store.
@@ -592,10 +586,6 @@ pub enum SecondaryLaunchIntent {
     OpenSettings,
 }
 
-// ---------------------------------------------------------------------------
-// Tracer 13: cache policy, statistics, and clear-cache IPC.
-// ---------------------------------------------------------------------------
-
 /// Wire shape for the cache policy snapshot returned by
 /// `get_cache_policy`. Mirrors [`CachePolicy`] exactly so the frontend
 /// can hold an exact replica in its settings store.
@@ -673,10 +663,6 @@ pub struct ClearCacheResponse {
     /// Outcome of the manual clear pass.
     pub outcome: SweepOutcome,
 }
-
-// ---------------------------------------------------------------------------
-// Tracer 05: native Save As IPC (Ctrl+S).
-// ---------------------------------------------------------------------------
 
 /// Wire shape for the `save_capture_as` IPC. The frontend assembles
 /// the request from the active crop + annotation list + a suggested
@@ -762,10 +748,6 @@ pub struct SaveCaptureAsResponse {
     /// Number of PNG bytes written. Zero on cancel.
     pub png_bytes: u64,
 }
-
-// ---------------------------------------------------------------------------
-// Tracer 10: reopen / non-destructive revision IPC.
-// ---------------------------------------------------------------------------
 
 /// Wire shape for the `open_revision` IPC. The frontend sends the
 /// shelf id of the entry to reopen; the Rust core acquires the

@@ -4,7 +4,6 @@
 //! Tauri plugins together. Tests drive the public API surface directly to
 //! avoid the cost of spinning up a real Tauri runtime.
 
-#![deny(missing_docs)]
 #![allow(clippy::needless_return)]
 
 pub mod cache;
@@ -122,10 +121,6 @@ impl PixelGrabApp {
             cache.clone(),
             session.clone(),
         ));
-        // Issue #63: the pin registry's locks live on the same
-        // `ActiveLockSet` the cache uses for shelf / editor / drag
-        // ownership, so one registry answers every "is this entry in
-        // use?" question.
         let pin_registry = Arc::new(PinRegistry::new(Arc::new(
             crate::pin::lock::CachePinLockProvider::new((*cache).clone()),
         )));
@@ -311,24 +306,16 @@ fn shelf_ticker_loop<R: tauri::Runtime>(
 ) {
     loop {
         std::thread::sleep(SHELF_TICK_INTERVAL);
-        // Use the exact same process epoch as commit / hover / unhover.
-        // A private ticker epoch made restored and newly-added cards live
-        // longer by however much the two epoch start times differed.
         let elapsed_ms = crate::ipc::commands::now_ms();
         let outcome = queue.tick(elapsed_ms);
         if outcome.expired.is_empty() {
             continue;
         }
         for shelf_id in &outcome.expired {
-            // Privacy: only the shelf id is logged. The cache
-            // dismiss error can include the cache path; a stable
-            // categorical description is sufficient for telemetry.
             if let Err(_err) = cache.dismiss(shelf_id) {
                 log::warn!("shelf_ticker_loop: cache.dismiss failed for shelf_id");
             }
         }
-        // Re-emit the new snapshot so the frontend picks up the
-        // removal even when the rAF loop was not running.
         let snapshot = crate::ipc::commands::snapshot_with_resolved_position(
             &queue,
             &preferences.current(),
@@ -357,116 +344,54 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
-            // Pick the production platform for the current target. The
-            // `synthetic` feature is only used by tests and CI - real
-            // builds on Windows always run through the Windows adapter
-            // and capture a frozen frame before the overlay is revealed.
             let platform: Arc<dyn platform::PixelGrabPlatform> = default_platform();
-            // Production Windows builds drive the real
-            // `tauri-plugin-global-shortcut` plugin; CI / dev /
-            // non-Windows builds stay on the in-memory fake so
-            // no OS interaction is required. The plugin must
-            // already be initialised when this runs (it is —
-            // see the `.plugin(tauri_plugin_global_shortcut::
-            // Builder::new().build())` call above), so the
-            // `AppHandle` exposes its managed state.
             let hotkey_backend: Arc<dyn GlobalShortcutBackend> =
                 install_hotkey_backend(app.handle());
             let app_state = PixelGrabApp::new(platform, hotkey_backend);
 
-            // Wire the cache root and recover any partial entries
-            // from a previous run. `load_or_recover` is best-effort:
-            // a failed recovery is logged but does not abort startup
-            // so the user can still open a capture.
             let cache_root = default_cache_root();
             if let Err(err) = attach_cache_root(
                 app_state.platform().as_ref(),
                 &app_state.cache(),
                 cache_root.clone(),
             ) {
-                // `CacheError::BadRoot` already carries the cache root
-                // path in its `Display` payload, so appending the path
-                // a second time here would log it twice. The cache root
-                // is itself allowed under AGENTS.md §9 (paths outside
-                // the cache root are forbidden, the cache root is not).
                 log::warn!("{err}");
             } else if let Err(err) = app_state.cache().load_or_recover() {
                 log::warn!("cache recovery failed: {err}");
             }
-            // Wire the preferences root under the same per-app
-            // directory as the cache. Both share the `%LOCALAPPDATA%
-            // \com.alondero.pixelgrab` parent; the cache has its own
-            // subdirectory so the two cannot collide. The loader
-            // tolerates missing / corrupt files (returns defaults),
-            // so a first-run install boots cleanly.
             let prefs_root = crate::preferences::default_preferences_root();
             if app_state
                 .preferences()
                 .set_root(prefs_root.clone())
                 .is_err()
             {
-                // The preferences directory is outside the capture cache;
-                // log only a category so an absolute user path never leaks.
                 log::warn!("preferences root is unusable");
             }
-            // Wire the hotkey bindings root under the same parent
-            // directory as the shelf preferences. The two JSON
-            // documents cannot collide because the filenames are
-            // distinct. A corrupt file falls back to defaults.
             let hotkey_root = crate::preferences::default_preferences_root();
             if app_state
                 .hotkey_store()
                 .set_root(hotkey_root.clone())
                 .is_err()
             {
-                // The hotkey settings directory is outside the capture
-                // cache; preserve the privacy boundary in diagnostics.
                 log::warn!("hotkey preferences root is unusable");
             }
             let loaded_bindings = app_state.hotkey_store().current();
             app_state.hotkeys().set_bindings(loaded_bindings.clone());
             let _ = app_state.hotkeys().apply();
-            // Wire the cache policy store under the same per-app
-            // directory. The cache policy is a sibling of the shelf
-            // preferences file (`cache-policy.json`), outside the
-            // cache root so a partial cache reap cannot delete the
-            // user's policy.
             let policy_root = crate::preferences::default_preferences_root();
             if let Err(_err) = app_state.cache_policy().set_root(policy_root.clone()) {
-                // Privacy: AGENTS.md §9 forbids logging paths outside
-                // the cache root. The cache policy root is the parent
-                // per-app dir, so we log a categorical kind instead.
                 log::warn!("cache policy root is unusable");
             }
-            // Bootstrap the cache policy file from the defaults when
-            // the user has never opened the settings panel. The
-            // loader returns the defaults on a missing file so this
-            // is a no-op for the common path; the explicit write
-            // makes the policy file discoverable on disk for tests.
             app_state.cache_policy().flush_blocking().ok();
-            // Non-blocking startup recovery: the sweeper runs on its
-            // own thread so the tray can appear without waiting for
-            // debris reaping. The periodic worker is installed
-            // immediately after.
             let sweeper = app_state.sweeper().clone();
             let cache_for_sweeper = app_state.cache().clone();
             let _recovery_handle = tauri::async_runtime::spawn_blocking(move || {
                 if let Err(err) = sweeper.recover_startup() {
                     log::warn!("cache startup recovery failed: {err}");
                 }
-                // Touch the cache handle so the lifetime is
-                // explicit: the spawned closure owns the cache
-                // reference for as long as the recovery runs.
                 let _ = cache_for_sweeper.stats();
             });
             app_state.install_sweeper();
-            // Apply the loaded timer config to the queue so cards
-            // added immediately after startup honour the persisted
-            // lifetime. A zero lifetime (auto-dismiss off) leaves the
-            // existing cards running with their previous deadline —
-            // we deliberately don't retroactively expire them, so
-            // toggling auto-dismiss on a populated shelf is non-
-            // destructive.
             let prefs = app_state.preferences().current();
             let cfg = pixelgrab_contracts::ShelfTimerConfig {
                 lifetime_ms: prefs.lifetime().as_millis() as i64,
@@ -477,23 +402,15 @@ pub fn run() {
                 .shelf_queue()
                 .apply_visible_card_count(prefs.visible_card_count);
 
-            // Rehydrate the queue from the durable cache so cards
-            // surviving a process restart remain visible until their
-            // timers expire. Uses monotonic millis so a clock change
-            // mid-restart cannot expire surviving cards early.
             let rehydrate_ms = crate::ipc::commands::now_ms();
             app_state
                 .shelf_queue()
                 .rehydrate(app_state.cache().entries(), rehydrate_ms);
 
-            // Borrow the handles we need for the background ticker
-            // before `app.manage` consumes `app_state`.
             let ticker_cache = app_state.cache().clone();
             let ticker_queue = app_state.shelf_queue().clone();
             let ticker_platform = app_state.platform().clone();
             let ticker_prefs = app_state.preferences().clone();
-            // Issue #63: the display watcher needs the same subset of
-            // handles, captured before `manage` consumes `app_state`.
             let watcher_handles = Arc::new(display::DisplayWatchHandles {
                 platform: ticker_platform.clone(),
                 shelf_queue: ticker_queue.clone(),
@@ -502,17 +419,11 @@ pub fn run() {
             });
             app.manage(app_state);
 
-            // Build the resident tray, the hidden overlay window, and
-            // the hidden one-card shelf window.
             let tray_state = tray::install_with_bindings(app.handle(), &loaded_bindings)?;
             app.manage(tray_state);
             overlay::preallocate(app.handle())?;
             shelf::preallocate(app.handle())?;
 
-            // Rehydration above populated the queue while the native shelf
-            // window was still hidden. Synchronize it now so captures that
-            // survived a restart are visible without waiting for a new
-            // commit or the first timer mutation.
             let startup_snapshot = ipc::snapshot_with_resolved_position(
                 &ticker_queue,
                 &ticker_prefs.current(),
@@ -523,10 +434,6 @@ pub fn run() {
                 .handle()
                 .emit("pixelgrab://shelf-queue-updated", &startup_snapshot);
 
-            // Spawn the background shelf ticker so cards expire even
-            // when the webview is hidden or throttled. The ticker
-            // drives `queue.tick` + `cache.dismiss` per expired id so
-            // the shelf lock is always released on time.
             spawn_shelf_ticker(
                 ticker_cache,
                 ticker_queue,
@@ -535,23 +442,8 @@ pub fn run() {
                 app.handle().clone(),
             );
 
-            // Issue #63: poll the OS monitor layout so topology,
-            // resolution, DPI, work-area (taskbar), and taskbar changes
-            // reposition the shelf and re-anchor pins without a
-            // restart. The first tick only records the fingerprint.
             display::spawn_display_watcher(watcher_handles, app.handle().clone());
 
-            // The frontend subscribes to monitor-change events and
-            // forwards the new work area to the registry via the
-            // `notify_pin_display_change` IPC command. The registry's
-            // `handle_display_change` re-anchors orphan pins without
-            // resetting zoom or opacity.
-            // Honour the user's `purge_on_exit` policy on graceful
-            // exit. The cache policy lives on the app state; the
-            // shutdown hook (`.run` closure below) consults it and
-            // clears unlocked entries before the process terminates.
-            // A panic or kill bypasses the hook by design (the spec
-            // notes this).
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -597,7 +489,6 @@ pub fn run() {
             ipc::update_hotkey_bindings,
             ipc::get_hotkey_status,
             ipc::set_hotkey_paused,
-            // Tracer-10: reopen / non-destructive revision flow.
             ipc::open_revision,
             ipc::update_revision,
             ipc::commit_revision,
@@ -632,17 +523,12 @@ fn main_window_close_action(state: SessionState) -> MainWindowCloseAction {
 /// handlers.
 fn handle_run_event(app: &AppHandle<tauri::Wry>, event: RunEvent) {
     if let RunEvent::ExitRequested { .. } | RunEvent::Exit = event {
-        // 1. Unregister every global shortcut.
         if let Some(state) = app.try_state::<PixelGrabApp>() {
             state.hotkeys().shutdown();
         }
-        // 2. Hide the tray icon.
         if let Some(tray) = app.try_state::<crate::tray::TrayState>() {
             tray.shutdown();
         }
-        // 3. Force-flush both preference stores. Failures are
-        // logged but never abort shutdown so a transient IO error
-        // cannot trap the process.
         if let Some(state) = app.try_state::<PixelGrabApp>() {
             if let Err(err) = state.preferences().flush_blocking() {
                 log::warn!("shutdown: preferences flush failed: {err:?}");
@@ -650,11 +536,6 @@ fn handle_run_event(app: &AppHandle<tauri::Wry>, event: RunEvent) {
             if let Err(err) = state.hotkey_store().flush_blocking() {
                 log::warn!("shutdown: hotkey bindings flush failed: {err:?}");
             }
-            // 4. Honour the user's `purge_on_exit` policy. The cache
-            // policy lives on the app state; the shutdown hook
-            // consults it and clears unlocked entries before the
-            // process terminates. A panic or kill bypasses the
-            // hook by design (the spec notes this).
             if state.cache_policy().current().purge_on_exit {
                 let _ = state.cache().clear_unlocked_entries();
             }
@@ -666,9 +547,6 @@ fn handle_run_event(app: &AppHandle<tauri::Wry>, event: RunEvent) {
         ..
     } = &event
     {
-        // Hide overlay + shelf windows instead of closing them so
-        // the next capture reuses the pre-allocated window rather
-        // than spinning up a new one.
         if matches!(label.as_str(), "main" | "overlay" | "shelf") {
             api.prevent_close();
             if let Some(state) = app.try_state::<PixelGrabApp>() {
@@ -697,9 +575,6 @@ fn handle_run_event(app: &AppHandle<tauri::Wry>, event: RunEvent) {
                 let _ = window.hide();
             }
         }
-        // Issue #63: a pin window closed through the OS (Alt+F4,
-        // taskbar gesture) must release its registry entry so the
-        // cache's `Pin` lock does not leak until restart.
         if let Some(pin_id) = label.strip_prefix("pin-") {
             if let Some(state) = app.try_state::<PixelGrabApp>() {
                 let _ = state
@@ -740,8 +615,6 @@ pub fn default_cache_root() -> PathBuf {
                 .join("cache");
         }
     }
-    // Non-Windows (CI, dev on macOS/Linux): fall back to the system
-    // temp directory so the cache has a stable, writable home.
     std::env::temp_dir().join("pixelgrab-cache")
 }
 
@@ -761,27 +634,11 @@ fn init_tracing() {
 fn install_hotkey_backend(handle: &AppHandle<Wry>) -> Arc<dyn GlobalShortcutBackend> {
     #[cfg(all(target_os = "windows", not(feature = "synthetic")))]
     {
-        // Production: every shortcut chord lands on the real
-        // OS hook list. The handler closures the backend
-        // installs emit the existing `pixelgrab://secondary-
-        // launch` event so tray clicks, single-instance argv,
-        // and chord presses all funnel through one frontend
-        // intent handler. The startup log is the surface
-        // observers use to confirm the production backend
-        // actually got selected — the silent-flip footgun
-        // from `default = ["synthetic"]` lived in this branch
-        // being skipped without any signal.
         log::info!("hotkey backend: TauriGlobalShortcutBackend (real OS registration)");
         return TauriGlobalShortcutBackend::install(handle.clone());
     }
     #[cfg(any(not(target_os = "windows"), feature = "synthetic"))]
     {
-        // CI / dev / non-Windows / tests. Keep the in-memory
-        // fake so the registry's transaction semantics can be
-        // exercised without involving the OS. Logged loud so a
-        // Windows binary built with `--features synthetic`
-        // (or a stray `default = ["synthetic"]`) leaves a
-        // breadcrumb the user can grep for.
         log::info!(
             "hotkey backend: InMemoryBackend (synthetic — chords will NOT register with the OS)"
         );
@@ -871,8 +728,6 @@ mod tests {
             .map(str::trim_start)
             .find(|line| line.starts_with("default"));
         let Some(default_line) = default_line else {
-            // No `default = ...` line at all — Cargo defaults to
-            // an empty feature set, which is exactly what we want.
             return;
         };
         assert!(
@@ -893,9 +748,6 @@ mod tests {
     /// one `log::info!` call naming the backend.
     #[test]
     fn install_hotkey_backend_logs_branch_selection() {
-        // The function is private; assert via the source text. The
-        // string is the compiled artefact so this test will catch a
-        // deletion even if the cfg gates move around.
         let src = include_str!("lib.rs");
         let install_start = src
             .find("fn install_hotkey_backend")

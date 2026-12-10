@@ -1,10 +1,3 @@
-// Short-lived feedback messages for the shelf quick actions.
-// Exposed as a Svelte runes store so the ShelfQueue component can
-// render an `aria-live="polite"` region and clear the message
-// after a few seconds. Privacy: messages must not interpolate
-// filesystem paths (the cache is the only place paths live); the
-// callers pre-scrub any path before calling `flash`.
-
 export type FeedbackKind = "success" | "error" | "info";
 
 export interface FeedbackEntry {

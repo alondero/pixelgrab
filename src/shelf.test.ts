@@ -1,28 +1,8 @@
-// Regression coverage for issue #34: the shelf window must
-// rehydrate from `get_shelf_queue_snapshot` on startup so a restart
-// while the cache already holds entries renders the cards without
-// waiting for the next `pixelgrab://shelf-queue-updated` event.
-//
-// The previous behaviour was event-only: `currentSnapshot` was
-// initialised to `null` and only ever updated by the queue event,
-// so the shelf rendered empty until the next commit happened to
-// fire an event. Tracer 15 surfaces that gap because the validation
-// criterion "A visible card protects its backing assets from
-// deletion" cannot be inspected if the user cannot see the card.
-
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-// Mocks must be declared before the import under test. The
-// bootstrap only touches `getShelfQueueSnapshot` and the
-// `shelf-queue-updated` event, so we mock exactly those surfaces
-// (and a no-op for the other IPC commands the shelf module
-// imports) — keeping the test surface as small as possible so
-// future additions to `$lib/ipc/commands` don't require mock
-// edits here.
 const mockGetShelfQueueSnapshot = vi.fn();
 const mockGetShelfPreferences = vi.fn();
 const mockListen = vi.fn();
-// Issue #63 wiring mocks.
 const mockOpenRevision = vi.fn();
 const mockStartShelfDrag = vi.fn();
 const mockShowMainWindow = vi.fn();
@@ -101,7 +81,6 @@ describe("shelf window bootstrap", () => {
 
   it("calls getShelfQueueSnapshot on init", async () => {
     await import("./shelf.svelte");
-    // Flush microtasks so the async rehydration settles.
     await Promise.resolve();
     await Promise.resolve();
 
@@ -110,7 +89,6 @@ describe("shelf window bootstrap", () => {
 
   it("renders a rehydrated card without any queue event being fired", async () => {
     await import("./shelf.svelte");
-    // Flush microtasks so the async rehydration settles.
     await Promise.resolve();
     await Promise.resolve();
 
@@ -118,8 +96,6 @@ describe("shelf window bootstrap", () => {
       '[data-testid="shelf-card"][data-shelf-id="shelf-restored"]',
     );
     expect(card).not.toBeNull();
-    // The rehydrated title should be visible without any event ever
-    // firing — that is the regression issue #34 captures.
     expect(document.querySelector('[data-testid="shelf-title"]')?.textContent).toBe(
       "Persisted across restart",
     );
@@ -129,8 +105,6 @@ describe("shelf window bootstrap", () => {
     await import("./shelf.svelte");
     await Promise.resolve();
 
-    // The "shelf-queue-updated" event must be subscribed to so the
-    // live ticker keeps overwriting the seed after startup.
     expect(mockListen).toHaveBeenCalledWith(
       "pixelgrab://shelf-queue-updated",
       expect.any(Function),

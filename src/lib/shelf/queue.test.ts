@@ -29,8 +29,6 @@ describe("queue.svelte", () => {
       pausedAtElapsedMs: 1_000,
       pausedRemainingMs: 4_000,
     };
-    // Even at now = 999 999 (way past the deadline), the captured
-    // paused value wins so the countdown stops advancing visually.
     expect(remainingMs(timer, 999_999)).toBe(4_000);
   });
 

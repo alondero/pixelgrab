@@ -1,6 +1,3 @@
-// Thin Tauri command wrappers for the pin IPC. The frontend never calls
-// `invoke` directly outside this module so the tests can swap in a mock.
-
 import { invoke } from "@tauri-apps/api/core";
 
 import type { IpcResponse } from "../ipc/types";

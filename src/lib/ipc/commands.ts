@@ -1,6 +1,3 @@
-//! Thin Tauri command wrappers. The frontend never calls `invoke` directly
-//! outside of this module so we can swap to a mock in tests.
-
 import { invoke } from "@tauri-apps/api/core";
 import type {
   CacheEntryDto,
@@ -73,8 +70,6 @@ export async function stopRegionRecording(): Promise<IpcResponse<CacheEntryDto>>
   return invoke<IpcResponse<CacheEntryDto>>("stop_region_recording");
 }
 
-/// Current monitor layout. The overlay needs the monitor ids to start a
-/// recording against the display the user selected on.
 export async function getMonitorLayout(): Promise<IpcResponse<MonitorLayout>> {
   return invoke<IpcResponse<MonitorLayout>>("get_monitor_layout");
 }
@@ -131,7 +126,6 @@ export async function copyShelfCard(
   return invoke<IpcResponse<CopyShelfCardResponse>>("copy_shelf_card", { payload });
 }
 
-/// Open a shelf card's media (a recording's MP4) in the default application.
 export async function openShelfMedia(payload: OpenShelfMediaRequest): Promise<IpcResponse<null>> {
   return invoke<IpcResponse<null>>("open_shelf_media", { payload });
 }
@@ -142,10 +136,6 @@ export async function saveShelfCardAs(
   return invoke<IpcResponse<SaveShelfCardAsResponse>>("save_shelf_card_as", { payload });
 }
 
-/// Tracer-05: native Save As for the active session (Ctrl+S). Opens
-/// the platform's save dialog and writes the flattened capture (crop
-/// + annotations) to the user-chosen path. Returns the chosen path
-/// in the success variant; `path = undefined` when the user cancels.
 export async function saveCaptureAs(
   payload: SaveCaptureAsRequest,
 ): Promise<IpcResponse<SaveCaptureAsResponse>> {
@@ -174,9 +164,6 @@ export async function startShelfDrag(
   return invoke<IpcResponse<StartShelfDragResult>>("start_shelf_drag", { payload });
 }
 
-/// Show and focus the main companion window. Used by the shelf
-/// webview after reopening a card for editing so the revision editor
-/// becomes visible.
 export async function showMainWindow(): Promise<IpcResponse<null>> {
   return invoke<IpcResponse<null>>("show_main_window");
 }
@@ -190,11 +177,6 @@ export async function updateShelfPreferences(
 ): Promise<IpcResponse<ShelfPreferencesDto>> {
   return invoke<IpcResponse<ShelfPreferencesDto>>("update_shelf_preferences", { payload });
 }
-
-// ---------------------------------------------------------------------------
-// Hotkey bindings (tracer 14). The frontend owns the typed wrapper; the
-// Rust core owns the canonical state and re-applies every bulk update.
-// ---------------------------------------------------------------------------
 
 export async function getHotkeyBindings(): Promise<IpcResponse<HotkeyBindingsDto>> {
   return invoke<IpcResponse<HotkeyBindingsDto>>("get_hotkey_bindings");
@@ -216,41 +198,24 @@ export async function setHotkeyPaused(
   return invoke<IpcResponse<HotkeyRegistryStatusDto>>("set_hotkey_paused", { paused });
 }
 
-// ---------------------------------------------------------------------------
-// Tracer-10: reopen / non-destructive revision IPC.
-// ---------------------------------------------------------------------------
-
-/// Open a shelf entry for non-destructive editing. Acquires the
-/// `Editor` lock on the source entry, reads the `revision.json`
-/// sidecar (or falls back to the flat PNG when the sidecar is
-/// missing / unparseable / has an unsupported version), and
-/// returns the restored editor scene.
 export async function openRevision(
   payload: OpenRevisionIntent,
 ): Promise<IpcResponse<OpenRevisionResult>> {
   return invoke<IpcResponse<OpenRevisionResult>>("open_revision", { payload });
 }
 
-/// Persist the in-progress editor scene to the source entry's
-/// `revision.json` without committing. The frontend drives this
-/// from a debounced handler on every annotation change.
 export async function updateRevision(
   payload: UpdateRevisionIntent,
 ): Promise<IpcResponse<UpdateRevisionResult>> {
   return invoke<IpcResponse<UpdateRevisionResult>>("update_revision", { payload });
 }
 
-/// Commit the editor scene as a revised capture. The source
-/// entry's assets remain untouched; the new entry has a distinct
-/// `captureId` and `shelfId`.
 export async function commitRevision(
   payload: CommitRevisionIntent,
 ): Promise<IpcResponse<CommitRevisionResult>> {
   return invoke<IpcResponse<CommitRevisionResult>>("commit_revision", { payload });
 }
 
-/// Cancel a reopen session. Releases the editor lock on the
-/// source entry and resets the session to `Idle`.
 export async function cancelRevision(
   payload: CancelRevisionIntent,
 ): Promise<IpcResponse<CancelRevisionResult>> {

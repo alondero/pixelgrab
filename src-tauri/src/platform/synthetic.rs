@@ -77,7 +77,6 @@ impl SyntheticPlatform {
 
     /// Build a synthetic platform with a custom layout and pattern.
     pub fn with_layout(layout: MonitorLayout, pattern: FramePattern) -> Self {
-        // A new layout invalidates any cached capture state.
         let platform = Self::new();
         *platform.inner.layout.lock() = layout;
         *platform.inner.pattern.lock() = pattern;
@@ -178,9 +177,6 @@ impl PixelGrabPlatform for SyntheticPlatform {
     }
 
     fn monitor_layout(&self) -> PlatformResult<MonitorLayout> {
-        // The synthetic adapter keeps the layout in-memory; the topology
-        // flag is purely a contract signal. Drain it on read so the next
-        // call returns false.
         *self.inner.topology_dirty.lock() = false;
         Ok(self.inner.layout.lock().clone())
     }
@@ -248,19 +244,13 @@ impl PixelGrabPlatform for SyntheticPlatform {
             }
         };
 
-        // Issue #63: bounded local asset transport. With a cache root
-        // the resolution carries the frame file path; without one the
-        // shared helper falls back to an inline data URL so CI paths
-        // that never configure a root still work. The PNG encodes the
-        // *captured* region (`bounds.size`) — for SingleMonitor that is
-        // one monitor, not the whole composite buffer.
         let png_bytes = encode_rgba_png(&rgba, bounds.size)?;
         let url = crate::platform::asset::write_capture_asset(
             self.inner.cache_root.lock().as_deref(),
             &capture_id,
             &png_bytes,
         )?;
-        let _ = captured_at_ms; // mirror Windows: not exposed via the synthetic data URL
+        let _ = captured_at_ms;
         let _ = bounds.size;
         Ok(CaptureResolution {
             format: request.format,
@@ -364,9 +354,6 @@ impl PixelGrabPlatform for SyntheticPlatform {
         capture_id: &str,
         crop: PhysicalBounds,
     ) -> PlatformResult<(Vec<u8>, PhysicalSize)> {
-        // The synthetic adapter has no frozen framebuffer; produce a
-        // deterministic gradient identical to the commit pipeline's tracer-01
-        // behaviour so the IPC contract stays exercised end-to-end.
         if crop.size.width == 0 || crop.size.height == 0 {
             return Err(PlatformError::new(
                 PlatformErrorKind::InvalidPayload,
@@ -385,8 +372,6 @@ impl PixelGrabPlatform for SyntheticPlatform {
             chunk[3] = 0xFF;
         }
         let size = crop.size;
-        // `capture_id` is consumed for parity with the Windows contract;
-        // the synthetic path doesn't key the buffer by id.
         let _ = capture_id;
         Ok((rgba, size))
     }
@@ -631,8 +616,6 @@ mod tests {
     #[test]
     fn set_layout_marks_topology_changed() {
         let platform = SyntheticPlatform::new();
-        // Touch the layout through the public API; the flag should
-        // follow the same path as the Windows engine's `invalidate_layout`.
         let _ = platform.monitor_layout().expect("layout");
         assert!(!platform.is_topology_dirty());
         platform.set_layout(SyntheticMonitorLayout::dual_side_by_side());
@@ -641,9 +624,6 @@ mod tests {
 
     #[test]
     fn composite_pipeline_with_negative_origin_offsets_correctly() {
-        // Layout with a secondary above the primary. The composite's
-        // pending framebuffer should be `(1920 + 1920) x (200 + 1080)`
-        // and the secondary's pixels should appear at local row 0.
         let layout = SyntheticMonitorLayout::dual_negative_origin();
         let platform =
             SyntheticPlatform::with_layout(layout.clone(), FramePattern::SolidPerMonitor);
@@ -695,8 +675,6 @@ mod tests {
 
     #[test]
     fn monitor_to_capture_buffer_matches_layout_origin() {
-        // Spot-check the synthetic helper's offset arithmetic matches
-        // the contract transform for a known layout.
         let layout = SyntheticMonitorLayout::dual_negative_origin();
         let virtual_bounds = layout.virtual_bounds().expect("bounds");
         let composite = virtual_bounds.as_top_left_bounds();
@@ -710,8 +688,6 @@ mod tests {
             virtual_bounds.min,
             composite.size,
         );
-        // Secondary sits at (0, -200) in the virtual desktop; the buffer
-        // origin is the virtual desktop's min, so the offset is (1920, 0).
         let expected_x = secondary.bounds.origin.x - virtual_bounds.min.x;
         let expected_y = secondary.bounds.origin.y - virtual_bounds.min.y;
         assert_eq!(offset.origin.x, expected_x);

@@ -1,9 +1,3 @@
-// Synthetic end-to-end test that drives the frontend mock through the
-// tray-intent -> IPC -> commit flow without a Tauri runtime. Issue #60
-// collapsed the overlay reveal contract into one backend seam, so a
-// successful capture lands in `Selecting` directly — there is no
-// separate overlay IPC to call.
-
 import { describe, it, expect, beforeEach } from "vitest";
 import {
   __resetMock,
@@ -26,8 +20,6 @@ describe("synthetic capture end-to-end", () => {
     if (capture.status === "ok") {
       expect(capture.data.capture.captureId).toBeTruthy();
       expect(capture.data.diagnostics?.captureId).toBe(capture.data.capture.captureId);
-      // Issue #60: the capture response now carries the overlay latency
-      // because the overlay reveal contract is collapsed into one seam.
       expect(capture.data.diagnostics?.captureToOverlayMs).toBeTypeOf("number");
     }
     expect(mockSessionState()).toBe("selecting");

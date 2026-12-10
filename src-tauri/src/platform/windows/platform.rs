@@ -71,7 +71,6 @@ impl WindowsPlatform {
     /// base64 (issue #63).
     pub fn set_cache_root(&self, cache_root: PathBuf) {
         *self.inner.cache_root.lock() = Some(cache_root.clone());
-        // The asset layer appends `frames/` itself (issue #63).
         self.inner.engine.set_frame_cache_root(Some(cache_root));
     }
 
@@ -150,8 +149,6 @@ impl PixelGrabPlatform for WindowsPlatform {
         }
         let rgba = frame.crop(&crop)?;
         let size = crop.size;
-        // Save As is non-terminal and may be cancelled or repeated. The
-        // session owns the frozen source until commit or cancellation.
         Ok((rgba, size))
     }
 
@@ -218,7 +215,6 @@ fn publish_to_clipboard(_capture_id: &str, rgba: &[u8], size: PhysicalSize) -> P
     Ok(())
 }
 
-// arboard accepts RGBA and converts to Windows bitmap order itself.
 fn clipboard_image(rgba: &[u8], size: PhysicalSize) -> arboard::ImageData<'_> {
     arboard::ImageData {
         width: size.width as usize,

@@ -120,8 +120,6 @@ pub(crate) fn contrast_ink(fill: PaintColor) -> PaintColor {
     }
 }
 
-// --- Coverage mask -------------------------------------------------------
-
 /// A per-annotation coverage buffer over a clipped bounding box. Shapes are
 /// unioned into the mask (maximum coverage) and composited once, so
 /// overlapping parts of one annotation never double-blend.
@@ -200,7 +198,6 @@ impl Mask {
     fn dilated(&self, radius: f32) -> Mask {
         let reach = radius.ceil() as i32 + 1;
         let mut out = vec![0_u8; self.data.len()];
-        // Precompute the disc weights once.
         let mut disc: Vec<(i32, i32, f32)> = Vec::new();
         for dy in -reach..=reach {
             for dx in -reach..=reach {
@@ -296,8 +293,6 @@ fn blend_channel(dst: u8, src: u8, alpha: u32, inv: u32) -> u8 {
     ((src as u32 * alpha + dst as u32 * inv + 127) / 255) as u8
 }
 
-// --- Signed distance helpers --------------------------------------------
-
 fn point(p: PhysicalPoint) -> (f32, f32) {
     (p.x as f32, p.y as f32)
 }
@@ -354,7 +349,6 @@ fn triangle_distance(p: (f32, f32), tri: [(f32, f32); 3]) -> f32 {
         if len <= f32::EPSILON {
             continue;
         }
-        // Outward normal for a triangle with the given winding.
         let (nx, ny) = (sign * ey / len, -sign * ex / len);
         distance = distance.max((p.0 - a.0) * nx + (p.1 - a.1) * ny);
     }
@@ -370,8 +364,6 @@ fn bounds_of(points: &[(f32, f32)], pad: f32) -> ((f32, f32), (f32, f32)) {
     }
     ((min.0 - pad, min.1 - pad), (max.0 + pad, max.1 + pad))
 }
-
-// --- Shape painters ------------------------------------------------------
 
 /// Geometry of an arrowhead for a stroke width and arrow length. Shared
 /// with the editor preview (mirrored in `annotationShapes.ts`).
@@ -420,8 +412,6 @@ pub(crate) fn paint_arrow(
     let base = (tip.0 + ux * head, tip.1 + uy * head);
     let left = (base.0 - uy * half_head, base.1 + ux * half_head);
     let right = (base.0 + uy * half_head, base.1 - ux * half_head);
-    // The shaft stops inside the head so its round cap never pokes past
-    // the tip.
     let shaft_end = (tip.0 + ux * head * 0.85, tip.1 + uy * head * 0.85);
     let half = stroke_width as f32 / 2.0;
     let (min, max) = bounds_of(&[tail, tip, left, right], half);
@@ -581,7 +571,6 @@ pub(crate) fn paint_badge(
     if let Some(mut ring) = Mask::new(size, min, max) {
         ring.add(min, max, |x, y| {
             let d = disc_distance(x, y);
-            // Annulus [r - ring_width, r].
             d.max(-d - ring_width)
         });
         ring.composite(dst, size, ink);
@@ -594,8 +583,6 @@ pub(crate) fn paint_badge(
     };
     paint_centered_label(dst, size, c, &digits, font_px, ink);
 }
-
-// --- Text ----------------------------------------------------------------
 
 struct LaidOutGlyph {
     glyph: Glyph,
@@ -670,8 +657,6 @@ pub(crate) fn paint_text(
     let scale = em_scale(font_px);
     let scaled = font().as_scaled(scale);
     let line_height = font_px * TEXT_LINE_HEIGHT;
-    // Same baseline rule as the canvas preview: the font's ascent/descent
-    // box is centred in the line box.
     let baseline_offset = line_height / 2.0 + (scaled.ascent() + scaled.descent()) / 2.0;
     let left = origin.x as f32 + padding;
     let top = origin.y as f32 + padding;
@@ -710,8 +695,6 @@ fn paint_centered_label(
     color: PaintColor,
 ) {
     let scale = em_scale(font_px);
-    // Lay out at the origin, measure the inked bounds, then shift so the
-    // ink (not the advance box) is centred.
     let (probe, _) = layout_line(label, 0.0, 0.0, scale);
     let mut min = (f32::INFINITY, f32::INFINITY);
     let mut max = (f32::NEG_INFINITY, f32::NEG_INFINITY);
@@ -737,8 +720,6 @@ fn paint_centered_label(
     mask.composite(dst, size, color);
 }
 
-// --- Blur ----------------------------------------------------------------
-
 /// Redact a region with a strong, smooth blur. Three box-blur passes of
 /// `radius` approximate a Gaussian; every sample comes from the
 /// **immutable source** so the redaction cannot be defeated by z-order or
@@ -760,8 +741,6 @@ pub(crate) fn paint_blur(
     }
     let radius = radius.clamp(1, MAX_BLUR_RADIUS) as i64;
     const PASSES: i64 = 3;
-    // Work on the region plus the full support of the blur kernel, so
-    // every output pixel sees exactly the samples a whole-image blur would.
     let reach = radius * PASSES;
     let wx0 = (x0 - reach).max(0);
     let wy0 = (y0 - reach).max(0);
@@ -774,7 +753,6 @@ pub(crate) fn paint_blur(
     let mut prefix = vec![0_u32; ww.max(wh) + 1];
 
     for channel in 0..3 {
-        // 10.6 fixed point keeps sub-pixel precision across the passes.
         for wy in 0..wh {
             let src_row = ((wy0 as usize + wy) * size.width as usize + wx0 as usize) * 4;
             for wx in 0..ww {
@@ -782,7 +760,6 @@ pub(crate) fn paint_blur(
             }
         }
         for _ in 0..PASSES {
-            // Horizontal pass: plane -> scratch.
             for wy in 0..wh {
                 let row = wy * ww;
                 prefix[0] = 0;
@@ -796,7 +773,6 @@ pub(crate) fn paint_blur(
                     scratch[row + wx] = ((prefix[hi] - prefix[lo] + count / 2) / count) as u16;
                 }
             }
-            // Vertical pass: scratch -> plane.
             for wx in 0..ww {
                 prefix[0] = 0;
                 for wy in 0..wh {

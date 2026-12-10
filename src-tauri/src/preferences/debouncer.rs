@@ -129,7 +129,6 @@ impl Debouncer {
 
 fn worker_loop(inner: Arc<Inner>) {
     loop {
-        // Wait until there is a deadline to honour.
         let deadline = {
             let mut state = inner.state.lock();
             loop {
@@ -139,7 +138,6 @@ fn worker_loop(inner: Arc<Inner>) {
                 inner.cv.wait(&mut state);
             }
         };
-        // Wait until the deadline (or a re-schedule / cancel wakes us).
         let callback = {
             let mut state = inner.state.lock();
             let now = Instant::now();
@@ -147,9 +145,6 @@ fn worker_loop(inner: Arc<Inner>) {
                 let timeout = deadline - now;
                 inner.cv.wait_for(&mut state, timeout);
             }
-            // If the deadline was reset (a newer schedule came in)
-            // or removed (a cancel), this iteration is invalidated —
-            // wait for the next one.
             if state.deadline != Some(deadline) {
                 None
             } else {
@@ -228,16 +223,11 @@ mod tests {
         let ran = debouncer.drain_for_test();
         assert!(ran);
         assert_eq!(counter.load(Ordering::SeqCst), 1);
-        // Second drain is a no-op.
         assert!(!debouncer.drain_for_test());
     }
 
     #[test]
     fn worker_thread_is_alive_after_first_schedule() {
-        // The worker is spawned eagerly, but it must continue
-        // servicing subsequent schedule calls. Wait for each callback
-        // before scheduling the next one; closer schedules are
-        // intentionally coalesced by the debouncer.
         let debouncer = Debouncer::new(Duration::from_millis(20));
         let counter = Arc::new(AtomicUsize::new(0));
         for expected in 1..=3 {

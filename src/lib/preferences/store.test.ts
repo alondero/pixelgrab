@@ -1,8 +1,3 @@
-// Tests for the preferences store's sanitize helper and the
-// preference DTO shape. The store itself runs against the real
-// Tauri IPC, so its end-to-end behaviour is exercised by the Rust
-// integration tests in `src-tauri/tests/shelf_preferences_integration.rs`.
-
 import { describe, expect, it } from "vitest";
 import { sanitizeClient } from "./store.svelte";
 import {

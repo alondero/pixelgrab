@@ -1,9 +1,4 @@
 #!/usr/bin/env node
-// License-policy check. Verifies that every dependency declares a license
-// and that the license is in the allow-list. The allow-list is intentionally
-// conservative; expand it intentionally when adopting a new license.
-//
-// Usage: node scripts/check-licenses.mjs
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -55,7 +50,6 @@ for (const [name, version] of Object.entries(allDeps)) {
       offenders.push({ name, version: manifest.version, reason: `blocked license: ${text}` });
       continue;
     }
-    // Allow if any token is in the allow-list.
     const tokens = text.split(/\s+(?:OR|AND)\s+|\//).map((t) => t.trim());
     const ok = tokens.some((t) => ALLOWED.has(t));
     if (!ok) {

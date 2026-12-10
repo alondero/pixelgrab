@@ -168,7 +168,6 @@ mod tests {
         let place = placement(&status("b"), &layout);
         assert_eq!(place.size.width, (HUD_WIDTH_LOGICAL * 1.5).round() as u32);
         assert_eq!(place.size.height, (HUD_HEIGHT_LOGICAL * 1.5).round() as u32);
-        // Bottom-right of monitor b's work area, inset by the scaled margin.
         let margin = (HUD_MARGIN_LOGICAL * 1.5).round() as i32;
         assert_eq!(
             place.origin.x + place.size.width as i32,

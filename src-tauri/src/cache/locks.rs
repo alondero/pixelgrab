@@ -136,8 +136,6 @@ impl ActiveLockSet {
                     owners.remove(&owner);
                 }
             }
-            // Intentionally do NOT remove the entry here — see the
-            // function-level docs for why.
         }
     }
 
@@ -164,8 +162,6 @@ impl ActiveLockSet {
     /// dismissal is partial: the shelf lock is released (so the card
     /// disappears) but the entry stays on disk.
     pub fn try_dismiss(&self, shelf_id: &str) -> DismissOutcome {
-        // Track whether the entry existed before the shelf release so
-        // we can distinguish "unknown shelf id" from "removed".
         let existed = {
             let inner = self.inner.lock();
             inner.entries.contains_key(shelf_id)
@@ -176,8 +172,6 @@ impl ActiveLockSet {
                 reason: "unknown_shelf_id",
             };
         }
-        // Release the shelf lock first; cleanup below decides the
-        // outcome based on what remains.
         self.release(shelf_id, LockOwner::Shelf);
         match self.try_cleanup(shelf_id) {
             CleanupOutcome::Removed | CleanupOutcome::Unknown => DismissOutcome::removed(),
@@ -277,8 +271,6 @@ mod tests {
         );
         drop(_guard);
         assert!(locks.owners_of("shelf-1").is_empty());
-        // `try_cleanup` actively removes the empty entry, so the
-        // second call returns Unknown.
         assert_eq!(locks.try_cleanup("shelf-1"), CleanupOutcome::Removed);
         assert_eq!(locks.try_cleanup("shelf-1"), CleanupOutcome::Unknown);
     }
@@ -293,8 +285,6 @@ mod tests {
 
     #[test]
     fn same_owner_guards_refcount_until_last_drop() {
-        // Issue #63: two pins of the same capture each hold a guard.
-        // The owner must stay visible until the LAST guard drops.
         let locks = ActiveLockSet::new();
         let a = locks.acquire("shelf-1".to_string(), LockOwner::Pin);
         let b = locks.acquire("shelf-1".to_string(), LockOwner::Pin);
@@ -314,8 +304,6 @@ mod tests {
         let guard = locks.acquire("shelf-1".to_string(), LockOwner::Drag);
         guard.release();
         assert!(locks.owners_of("shelf-1").is_empty());
-        // Dropping after an explicit release must not underflow the
-        // reference count (the count is already at zero).
     }
 
     #[test]
@@ -328,7 +316,6 @@ mod tests {
         assert!(owners.contains(&LockOwner::Shelf));
         assert!(owners.contains(&LockOwner::Editor));
         drop(_editor);
-        // Only the shelf lock remains; cleanup still blocked.
         assert_eq!(locks.try_cleanup("shelf-1"), CleanupOutcome::StillLocked);
         assert_eq!(locks.owners_of("shelf-1"), vec![LockOwner::Shelf]);
         drop(_shelf);
@@ -348,7 +335,6 @@ mod tests {
                 reason: "still_locked",
             }
         );
-        // The pin lock remains, so cleanup is still blocked.
         assert_eq!(locks.try_cleanup("shelf-1"), CleanupOutcome::StillLocked);
         assert_eq!(locks.owners_of("shelf-1"), vec![LockOwner::Pin]);
     }

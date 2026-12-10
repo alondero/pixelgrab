@@ -1,7 +1,3 @@
-// Contract tests for the IPC types. Mirror the Rust-side tests in
-// `src-tauri/tests/ipc_contracts.rs`. These tests verify that the TypeScript
-// types produce the same camelCase JSON the Rust serde layer emits.
-
 import { describe, it, expect } from "vitest";
 import type {
   CaptureDiagnostics,
@@ -27,8 +23,6 @@ import { SESSION_STATES } from "./types";
 
 describe("IPC type contract", () => {
   it("mirrors every Rust SessionState wire id", () => {
-    // Mirrors `session_state_wire_ids_match_the_typescript_mirror` in
-    // src-tauri/tests/ipc_contracts.rs.
     expect([...SESSION_STATES]).toEqual([
       "idle",
       "capturing",
@@ -178,11 +172,6 @@ describe("IPC type contract", () => {
   });
 
   it("ShelfClearedEvent shape mirrors Rust", () => {
-    // Mirrors `crate::shelf::ShelfClearedEvent` in
-    // `src-tauri/src/shelf/mod.rs`. Without this test a `shelfId`
-    // rename on the Rust side would slip past CI silently because
-    // the listen call site in `src/shelf.ts` declared the field
-    // inline before it was lifted into the named type.
     const event: import("$lib/shelf/types").ShelfClearedEvent = {
       shelfId: "shelf-1",
     };
@@ -224,10 +213,6 @@ describe("IPC type contract", () => {
   });
 
   it("ShelfQueueSnapshot carries cards, overflow, and timer", () => {
-    // Mirrors the Rust contract in
-    // `crates/pixelgrab-contracts/src/shelf_queue.rs`. The snapshot is
-    // the canonical wire shape for the `pixelgrab://shelf-queue-updated`
-    // event introduced by tracer 08.
     const snapshot: import("./types").ShelfQueueSnapshot = {
       cards: [
         {
@@ -290,8 +275,6 @@ describe("IPC type contract", () => {
   });
 
   it("ShelfPreferencesDto round-trips every field", () => {
-    // Mirrors the Rust struct in
-    // `crates/pixelgrab-contracts/src/shelf_preferences.rs`.
     const prefs: import("./types").ShelfPreferencesDto = {
       schemaVersion: 1,
       corner: "top_left",
@@ -332,8 +315,6 @@ describe("IPC type contract", () => {
     expect(json.preferences.corner).toBe("bottom_right");
   });
 
-  // --- Tracer-05: text + blur + Save As wire shapes ------------------
-
   it("AnnotationGeometry text variant carries text payload", () => {
     const geom: import("./types").AnnotationGeometry = {
       kind: "text",
@@ -360,9 +341,6 @@ describe("IPC type contract", () => {
   });
 
   it("AnnotationTool includes text and blur", () => {
-    // Type-level + runtime check: the union is wired through to the
-    // wire shape. A future contributor who drops a tool will see a
-    // compile error here.
     const tools: Array<import("./types").AnnotationTool> = [
       "select",
       "arrow",
@@ -466,10 +444,6 @@ describe("IPC type contract — hotkey bindings (tracer 14)", () => {
     }
   });
 });
-
-// ---------------------------------------------------------------------------
-// Tracer-10: reopen / non-destructive revision IPC payloads.
-// ---------------------------------------------------------------------------
 
 describe("IPC type contract — revision (tracer-10)", () => {
   it("OpenRevisionIntent serialises to camelCase", () => {

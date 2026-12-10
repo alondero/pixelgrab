@@ -101,8 +101,6 @@ impl PreferencesStore {
         *self.inner.current.lock() = loaded.clone();
         *self.inner.last_persisted.lock() = loaded;
         *self.inner.root.lock() = Some(root);
-        // Reset the debouncer so an in-flight write from before the
-        // reconfigure does not clobber the freshly-loaded preferences.
         self.inner.debouncer.cancel();
         Ok(())
     }
@@ -125,28 +123,22 @@ impl PreferencesStore {
         *self.inner.current.lock() = sanitized.clone();
         let root = self.inner.root.lock().clone();
         let Some(root) = root else {
-            // Without a root there's nothing to persist. The in-memory
-            // state is still updated so callers see the new value.
             return;
         };
         let store = self.clone();
-        self.inner.debouncer.schedule(move || {
-            match write_to_disk(&root, &sanitized) {
+        self.inner
+            .debouncer
+            .schedule(move || match write_to_disk(&root, &sanitized) {
                 Ok(()) => {
-                    // Track the most recently persisted snapshot so
-                    // `cancel_pending` can revert to it.
                     *store.inner.last_persisted.lock() = sanitized.clone();
                     if let Some(cb) = on_flush.as_ref() {
                         cb();
                     }
                 }
                 Err(err) => {
-                    // Privacy: log the categorical kind, not the
-                    // error message (which can include the path).
                     log::warn!("preferences debounced flush failed: {:?}", err.kind);
                 }
-            }
-        });
+            });
     }
 
     /// Force an immediate disk write of the current preferences.
@@ -252,13 +244,7 @@ pub(crate) fn write_to_disk(
         )
     })?;
 
-    // Rotate the previous primary to the backup slot so the previous
-    // good state is preserved across an interrupted write. Skipped
-    // when the primary file is absent (first run).
     if primary.exists() {
-        // On Windows `rename` over an existing destination fails; the
-        // backup slot must be removed first. Use a best-effort
-        // remove that swallows the not-found error.
         if backup.exists() {
             let _ = fs::remove_file(&backup);
         }
@@ -270,7 +256,6 @@ pub(crate) fn write_to_disk(
         })?;
     }
 
-    // Write the new primary atomically: tmp + fsync + rename.
     let mut file = fs::File::create(&tmp).map_err(|err| {
         PlatformError::new(
             PlatformErrorKind::Io,
@@ -301,7 +286,6 @@ pub(crate) fn write_to_disk(
         ));
     }
 
-    // fsync the directory so the new primary survives a power loss.
     if let Some(parent) = primary.parent() {
         if let Ok(dir) = fs::File::open(parent) {
             let _ = dir.sync_all();
@@ -357,7 +341,6 @@ mod tests {
     #[test]
     fn set_root_recovers_from_corrupt_primary() {
         let fs = IsolatedFilesystem::new("prefs-corrupt-primary").expect("fs");
-        // Plant a primary file that does not parse, plus a valid backup.
         std::fs::write(fs.join(PRIMARY_FILENAME), b"not valid json").expect("write");
         let backup = ShelfPreferences {
             lifetime_seconds: 120,
@@ -367,7 +350,6 @@ mod tests {
 
         let store = PreferencesStore::new();
         store.set_root(fs.root().to_path_buf()).expect("set root");
-        // The primary file failed to parse, the backup loaded.
         assert_eq!(store.current().lifetime_seconds, 120);
     }
 
@@ -434,8 +416,6 @@ mod tests {
             reloaded.current().lifetime_seconds,
             pixelgrab_contracts::MAX_LIFETIME_SECONDS
         );
-        // visible_card_count is still in the preference module; clamp
-        // to its own ceiling rather than the queue's MAX_VISIBLE_CARDS.
         assert!(reloaded.current().visible_card_count <= 8);
     }
 
@@ -450,7 +430,6 @@ mod tests {
             ..ShelfPreferences::default()
         };
         store.update(next.clone(), None);
-        // Without flush_blocking the disk has not been touched yet.
         assert!(!fs.join(PRIMARY_FILENAME).exists());
 
         store.flush_blocking().expect("flush");
@@ -460,23 +439,19 @@ mod tests {
     #[test]
     fn write_creates_backup_on_rotation() {
         let fs = IsolatedFilesystem::new("prefs-backup").expect("fs");
-        // Seed the primary with one set of values.
         let first = ShelfPreferences {
             lifetime_seconds: 30,
             ..ShelfPreferences::default()
         };
         write_to_disk(fs.root(), &first).expect("first write");
-        // A second write rotates the previous primary to backup.
         let second = ShelfPreferences {
             lifetime_seconds: 60,
             ..ShelfPreferences::default()
         };
         write_to_disk(fs.root(), &second).expect("second write");
 
-        // Primary holds the most recent value.
         let primary = fs::read_to_string(fs.join(PRIMARY_FILENAME)).expect("primary");
         assert!(primary.contains("\"lifetimeSeconds\": 60"));
-        // Backup holds the previous value.
         let backup = fs::read_to_string(fs.join(BACKUP_FILENAME)).expect("backup");
         assert!(backup.contains("\"lifetimeSeconds\": 30"));
     }
@@ -495,7 +470,6 @@ mod tests {
         store.cancel_pending();
         store.flush_blocking().expect("flush");
 
-        // The cancelled update was not written; the file holds defaults.
         let primary = fs::read_to_string(fs.join(PRIMARY_FILENAME)).expect("primary");
         assert!(primary.contains("\"lifetimeSeconds\": 60"));
     }
@@ -525,26 +499,17 @@ mod tests {
             ..ShelfPreferences::default()
         };
         store.update(next.clone(), None);
-        // No root configured, so no panic; in-memory state is updated.
         assert_eq!(store.current().lifetime_seconds, 20);
     }
 
     #[test]
     fn default_preferences_root_is_writable_or_temp() {
         let path = default_preferences_root();
-        // Smoke: the path must be absolute. Specific platform paths
-        // are exercised in integration tests on the target OS.
         assert!(path.is_absolute());
     }
 
     #[test]
     fn set_root_error_display_carries_path() {
-        // Regression guard for issue #54: the `set_root` warn log in
-        // `src-tauri/src/lib.rs` relies on this error's `Display`
-        // carrying the preferences root path, so the setup hook can
-        // log `{err}` without re-injecting the path. If this test
-        // ever fails, the `src-tauri/src/lib.rs` startup log must be
-        // updated to keep the path on the wire.
         let fs = IsolatedFilesystem::new("prefs-bad-root").expect("fs");
         let file_path = fs.root().join("not-a-directory.txt");
         std::fs::write(&file_path, b"blocks the mkdir").expect("seed");

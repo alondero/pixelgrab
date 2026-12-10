@@ -132,16 +132,11 @@ impl TrayState {
                 } = event
                 {
                     if should_capture_from_tray_click(button, button_state) {
-                        // Left-click is the pointer equivalent of the global
-                        // region shortcut. Route it through the same intent
-                        // event so capture lifecycle stays single-sourced.
                         forward_intent(tray.app_handle(), SecondaryLaunchIntent::CaptureRegion);
                     }
                 }
             })
             .build(app)?;
-        // Render labels for the first time so the user sees the
-        // configured shortcuts before the first status update.
         let state = TrayState {
             inner: Arc::new(TrayInner {
                 last_bindings: Mutex::new(bindings.clone()),
@@ -173,9 +168,6 @@ impl TrayState {
     /// Explicit "hide this tray" call used during shutdown so the
     /// icon disappears before the process exits.
     pub fn shutdown(&self) {
-        // Setting the tooltip to empty + hiding the icon gives
-        // the OS enough information to remove the entry from the
-        // notification area.
         let _ = self.inner.icon.set_tooltip(Some(""));
         let _ = self.inner.icon.set_visible(false);
     }
@@ -212,13 +204,7 @@ impl TrayState {
         set_item_text(&self.inner.items.exit, "Exit");
         let tooltip = compose_tooltip(bindings, status);
         let _ = self.inner.icon.set_tooltip(Some(&tooltip));
-        // Swap the icon to mirror the current state — spec asks
-        // for "icon state" to reflect paused / error alongside the
-        // tooltip text. set_icon replaces the OS-level resource so
-        // the swap is visible immediately.
         let _ = self.inner.icon.set_icon(Some(icon_for_status(status)));
-        // Cache for the next refresh; this keeps the diff
-        // observable to tests.
         *self.inner.last_bindings.lock() = bindings.clone();
     }
 }
@@ -238,9 +224,6 @@ pub(crate) fn should_capture_from_tray_click(
 
 fn set_item_text<R: Runtime>(item: &MenuItem<R>, text: &str) {
     if let Err(err) = item.set_text(text) {
-        // The menu item is held by an Arc — set_text cannot
-        // return Err under normal circumstances; logging the
-        // error is the most we can do without crashing.
         log::debug!("tray menu: set_text failed for {text:?}: {err:?}");
     }
 }

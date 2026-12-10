@@ -61,7 +61,6 @@ fn illegal_transition_is_rejected() {
     let platform: Arc<dyn PixelGrabPlatform> = Arc::new(SyntheticPlatform::new());
     let session = SessionOrchestrator::new(platform);
 
-    // Jumping straight from Idle to Selecting must fail.
     let result = session.request_transition(SessionTransition {
         to: SessionState::Selecting,
         reason: SessionTransitionReason::OverlayShown,
@@ -124,8 +123,6 @@ fn reset_from_ready_clears_stale_capture_record() {
     assert_eq!(session.current_state(), SessionState::Ready);
     assert!(session.last_capture().is_some());
 
-    // Simulate the defensive recovery path the IPC layer uses
-    // when a previous capture left the session stuck.
     session.reset();
     assert_eq!(session.current_state(), SessionState::Idle);
     assert!(
@@ -133,8 +130,6 @@ fn reset_from_ready_clears_stale_capture_record() {
         "reset must clear the stale last-capture record",
     );
 
-    // The retry now succeeds; the session walks back to Ready
-    // with a fresh capture id.
     let second = session.run_capture(&request).expect("retry capture");
     assert_eq!(session.current_state(), SessionState::Ready);
     assert!(session.last_capture().is_some());

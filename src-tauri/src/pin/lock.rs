@@ -164,11 +164,8 @@ mod tests {
         assert!(provider.acquire("c"));
         assert!(!provider.acquire("c"));
         assert_eq!(provider.active_locks(), 1);
-        // First release: count 2 -> 1, returns true (it released a ref).
         assert!(provider.release("c"));
-        // Second release: count 1 -> 0, returns true (it released the last ref).
         assert!(provider.release("c"));
-        // Third release: no lock left, returns false.
         assert!(!provider.release("c"));
         assert_eq!(provider.active_locks(), 0);
     }
@@ -182,8 +179,6 @@ mod tests {
     #[test]
     fn guard_releases_on_drop() {
         let provider = InMemoryPinLockProvider::arc();
-        // The guard does NOT acquire — the caller is responsible for the
-        // acquire. The guard is the sole owner of the release path.
         let was_zero = provider.acquire("c");
         assert!(was_zero);
         {
@@ -216,7 +211,6 @@ mod tests {
         let shelf_id = committed.entry.shelf_id.clone();
 
         let provider = CachePinLockProvider::new(cache.clone());
-        // Two pins on the same capture each hold one reference.
         assert!(provider.acquire(&capture_id));
         assert!(provider.acquire(&capture_id));
         assert_eq!(
@@ -226,14 +220,12 @@ mod tests {
         assert_eq!(provider.active_locks(), 1);
         assert!(cache.is_protected_from_sweeper(&shelf_id));
 
-        // The first release drops one ref; the entry stays locked.
         assert!(provider.release(&capture_id));
         assert_eq!(cache.pin_guard_count(&shelf_id), 1);
         assert!(provider.release(&capture_id));
         assert_eq!(cache.pin_guard_count(&shelf_id), 0);
         assert!(!cache.is_protected_from_sweeper(&shelf_id));
 
-        // Releasing without a live ref reports false.
         assert!(!provider.release(&capture_id));
     }
 

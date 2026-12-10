@@ -274,8 +274,6 @@ impl SyntheticDragSource {
         let plan = script.outcome_for(call_index);
         let completed_at = self.now_ms();
 
-        // Release the file handle before returning. The leak guard below
-        // asserts the held_paths list is empty after the call.
         self.inner.held_paths.lock().clear();
 
         match plan {
@@ -290,10 +288,6 @@ impl SyntheticDragSource {
                 .completed(completed_at)
                 .with_target_effect(variant.target_effect())
                 .with_target_kind(variant.target_kind());
-                // Replay the recorded format requests into the diagnostics
-                // record. The synthetic adapter copies the test-provided
-                // timestamp verbatim so the diagnostics reflect the actual
-                // pull moments the test injected.
                 let recorded = self.inner.format_requests.lock().clone();
                 for (idx, fmt, at_ms) in recorded.iter() {
                     if *idx == call_index {
@@ -449,7 +443,6 @@ mod tests {
     fn format_request_is_recorded() {
         let (_dir, req) = with_temp_png();
         let source = SyntheticDragSource::new();
-        // Pre-load a request for the upcoming call (index 0).
         source.request_format(0, DragFormat::Hdrop, 5);
         source.request_format(0, DragFormat::DibV5, 12);
         let result = source.run(&req).expect("run");

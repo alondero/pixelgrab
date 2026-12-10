@@ -61,7 +61,6 @@ impl SyntheticFrame {
                 }
                 stream.finish()?;
             }
-            // writer is dropped here, releasing the borrow on `buf`.
         }
         Ok(buf)
     }
@@ -108,9 +107,6 @@ impl SyntheticCapture {
 
     /// Run the capture and return a deterministic `CaptureResolution`.
     pub fn run(&self, bounds: PhysicalBounds, capture_id: &str) -> CaptureResolution {
-        // The asset URL embeds a base64-encoded PNG so no filesystem is
-        // required for the synthetic path. Real desktop builds swap this for
-        // an `asset://localhost/...` URL.
         let png = self.frame.to_png().expect("synthetic png encode");
         let url = format!("data:image/png;base64,{}", base64_encode(&png));
         CaptureResolution {

@@ -111,24 +111,19 @@ impl CachePolicyStore {
         *self.inner.current.lock() = sanitized.clone();
         let root = self.inner.root.lock().clone();
         let Some(root) = root else {
-            // Without a root there's nothing to persist. The
-            // in-memory state is still updated so callers see the
-            // new value.
             return;
         };
         let store = self.clone();
-        self.inner.debouncer.schedule(move || {
-            match write_to_disk(&root, &sanitized) {
+        self.inner
+            .debouncer
+            .schedule(move || match write_to_disk(&root, &sanitized) {
                 Ok(()) => {
                     *store.inner.last_persisted.lock() = sanitized;
                 }
                 Err(_err) => {
-                    // Privacy: log the categorical kind, not the
-                    // error message (which can include the path).
                     log::warn!("cache policy debounced flush failed");
                 }
-            }
-        });
+            });
     }
 
     /// Force an immediate disk write of the current policy. Returns
@@ -212,8 +207,6 @@ pub(crate) fn write_to_disk(root: &Path, policy: &CachePolicy) -> Result<(), Pla
             let _ = fs::remove_file(&backup);
         }
         fs::rename(&primary, &backup).map_err(|_err| {
-            // Privacy: never interpolate the path into the error
-            // string — the IPC payload is the wire shape (AGENTS.md §9).
             PlatformError::new(PlatformErrorKind::Io, "rotate primary to backup")
         })?;
     }
@@ -378,8 +371,6 @@ mod tests {
         store.flush_blocking().expect("flush");
 
         let primary = std::fs::read_to_string(fs.join(PRIMARY_FILENAME)).expect("primary");
-        // The flush_blocking after update persisted the new
-        // value — the "cancel" path is no longer exposed.
         assert!(primary.contains(&format!("\"maxBytes\": {}", 7 * 1024 * 1024)));
     }
 

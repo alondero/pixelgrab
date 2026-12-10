@@ -56,14 +56,12 @@ mod tests {
 
     #[test]
     fn virtual_bounds_handles_negative_origin() {
-        // Secondary above and left of the primary; min=(0, -200).
         let layout = MonitorLayout::new(vec![
             desc("primary", 1920, 0, 2560, 1440, true),
             desc("secondary", 0, -200, 1920, 1080, false),
         ]);
         let v = layout.virtual_bounds().expect("bounds");
         assert_eq!(v.min, PhysicalPoint::new(0, -200));
-        // Primary's right edge is 1920 + 2560 = 4480; max y is 1440.
         assert_eq!(v.max, PhysicalPoint::new(4480, 1440));
         assert_eq!(v.width(), 4480);
         assert_eq!(v.height(), 1640);
@@ -84,14 +82,12 @@ mod tests {
     #[test]
     fn union_work_area_spans_every_monitor() {
         let mut secondary = desc("secondary", -1920, 0, 1920, 1080, false);
-        // Taskbar strip on the secondary too.
         secondary.work_area = PhysicalBounds::from_xywh(-1920, 0, 1920, 1032);
         let layout = MonitorLayout::new(vec![desc("primary", 0, 0, 1920, 1080, true), secondary]);
         let union = layout.union_work_area().expect("union");
         assert_eq!(union.origin.x, -1920);
         assert_eq!(union.origin.y, 0);
         assert_eq!(union.size.width, 3840);
-        // The union's bottom edge follows the taller monitor's work area.
         assert_eq!(union.size.height, 1080);
     }
 
@@ -101,17 +97,14 @@ mod tests {
         let b = MonitorLayout::new(vec![desc("primary", 0, 0, 1920, 1080, true)]);
         assert_eq!(a.fingerprint(), b.fingerprint());
 
-        // Resolution change.
         let resized = MonitorLayout::new(vec![desc("primary", 0, 0, 1680, 1050, true)]);
         assert_ne!(a.fingerprint(), resized.fingerprint());
 
-        // Taskbar (work-area) change alone must also register.
         let mut taskbar_changed = desc("primary", 0, 0, 1920, 1080, true);
         taskbar_changed.work_area = PhysicalBounds::from_xywh(0, 0, 1920, 1032);
         let taskbar_layout = MonitorLayout::new(vec![taskbar_changed]);
         assert_ne!(a.fingerprint(), taskbar_layout.fingerprint());
 
-        // DPI change registers.
         let mut dpi_changed = desc("primary", 0, 0, 1920, 1080, true);
         dpi_changed.scale_factor = 1.5;
         assert_ne!(

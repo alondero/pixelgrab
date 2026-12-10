@@ -107,8 +107,6 @@ impl QueueInner {
             }
         }
         self.cards.insert(0, entry);
-        // Shift every stored position up by one to account for the
-        // insertion at index 0.
         for slot in self.index.values_mut() {
             *slot += 1;
         }
@@ -167,7 +165,6 @@ impl ShelfQueueEngine {
     pub fn apply_timer_config(&self, config: ShelfTimerConfig) {
         *self.config.lock() = config;
         if config.lifetime_ms <= 0 {
-            // Turning off expiry also keeps screenshots already on the shelf.
             let mut inner = self.inner.lock();
             let now = inner.last_clock_ms;
             for card in &mut inner.cards {
@@ -217,10 +214,6 @@ impl ShelfQueueEngine {
         let cfg = *self.config.lock();
         let mut inner = self.inner.lock();
         let mut sorted = entries;
-        // Sort oldest-first; we push_front each entry in turn so the
-        // last item pushed lands at index 0 = newest. Stable sort so
-        // equal timestamps keep their input order, which is
-        // deterministic across runs.
         sorted.sort_by_key(|a| a.created_at_ms);
         inner.cards.clear();
         inner.index.clear();
@@ -289,8 +282,6 @@ impl ShelfQueueEngine {
     pub fn tick(&self, now_ms: i64) -> TickOutcome {
         let mut inner = self.inner.lock();
         let mut expired: Vec<ShelfId> = Vec::new();
-        // Walk newest-first. Order is deterministic (insertion order)
-        // so simultaneous expiry is reproducible.
         let stale_ids: Vec<(usize, ShelfId)> = inner
             .cards
             .iter()
@@ -298,12 +289,6 @@ impl ShelfQueueEngine {
             .filter(|(_, entry)| entry.timer.is_expired(now_ms))
             .map(|(idx, entry)| (idx, entry.entry.shelf_id.clone()))
             .collect();
-        // Remove in reverse so the indices of the trailing entries stay
-        // valid as we splice. Iterating the reversed list produces an
-        // oldest-first `expired` sequence; the trailing reverse flips
-        // it to newest-first so the caller dismisses cards in the
-        // same order they disappear from the UI (the most recent
-        // capture drops out first).
         for (idx, id) in stale_ids.into_iter().rev() {
             inner.remove_at(idx);
             expired.push(id);
@@ -486,9 +471,6 @@ mod tests {
         q.add(entry("a", "cap-a"), 0);
         q.add(entry("b", "cap-b"), 0);
         let outcome = q.tick(2_000);
-        // Newest-first ordering matches the user-visible
-        // disappearance order: the most recently committed card
-        // (b) drops out first, then the older one (a).
         assert_eq!(outcome.expired, vec!["b", "a"]);
         assert!(outcome.snapshot.is_empty());
         assert!(q.is_empty());
@@ -577,7 +559,6 @@ mod tests {
         q.add(entry("b", "cap-b"), 10);
         q.hover("a", 20);
         let _ = q.unhover("a", 30);
-        // Order is unchanged: b first, a second.
         assert_eq!(q.shelf_ids(), vec!["b", "a"]);
     }
 
@@ -588,7 +569,6 @@ mod tests {
         q.add(entry("b", "cap-b"), 10);
         q.hover("b", 100);
         let snap = q.dismiss("a", 100).unwrap();
-        // Card b is still paused after a is dismissed.
         let b = snap.cards.iter().find(|c| c.shelf_id == "b").unwrap();
         assert!(b.timer.paused_at_elapsed_ms.is_some());
     }

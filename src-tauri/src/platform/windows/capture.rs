@@ -63,7 +63,7 @@ struct EngineState {
 /// layout. The cap protects the process from a runaway enumeration
 /// (e.g. a virtual display driver reporting absurd sizes) and satisfies
 /// the tracer-03 acceptance criterion "Bound framebuffer allocation".
-pub const MAX_FRAMEBUFFER_PIXELS: u64 = 32 * 1024 * 1024 * 1024 / 4; // 32 GiB worth of pixels.
+pub const MAX_FRAMEBUFFER_PIXELS: u64 = 32 * 1024 * 1024 * 1024 / 4;
 
 /// Comfort cap on how many monitors a single composite pipeline accepts.
 /// `xcap` reports physical monitors; any number larger than this is a
@@ -169,9 +169,6 @@ impl CaptureEngine {
     pub fn invalidate_layout(&self) {
         let mut state = self.inner.lock();
         state.topology_dirty = true;
-        // Frozen pixels own their original bounds. A layout poll (even a
-        // real display change) cannot invalidate those immutable pixels.
-        // Only session completion/cancellation releases the capture.
     }
 
     /// Returns `true` when the cached layout has been invalidated since
@@ -235,9 +232,6 @@ impl CaptureEngine {
         let captured_at_ms = now_ms();
         let frame = match request.format {
             CaptureFormat::VirtualDesktop => {
-                // Per-monitor fan-out: the composite pipeline captures every
-                // monitor in parallel and blits the per-monitor frames
-                // into one RGBA virtual framebuffer.
                 let cached_layout = layout.clone();
                 let (rgba, composite_bounds) = composite_virtual_desktop(&cached_layout)?;
                 FrozenFrame {
@@ -257,10 +251,6 @@ impl CaptureEngine {
                 }
             }
         };
-        // Issue #63: bounded local asset transport — encode once, write
-        // the PNG under the frame cache root, and hand the webview a
-        // file path (loaded via the asset protocol) instead of a
-        // multi-megabyte base64 string crossing IPC.
         let png_bytes = encode_png(&frame.rgba, frame.bounds.size)?;
         let asset_url = {
             let state = self.inner.lock();
@@ -339,8 +329,6 @@ fn query_monitor_layout() -> Result<MonitorLayout, xcap::XCapError> {
         let height = monitor.height().unwrap_or(0);
         let scale_factor = monitor.scale_factor().unwrap_or(1.0);
         let bounds = PhysicalBounds::from_xywh(x, y, width, height);
-        // Placeholder until the `apply_work_areas` merge below replaces
-        // it with the real `rcWork` rect.
         let work_area = bounds;
         descriptors.push(MonitorDescriptor {
             id,
@@ -441,10 +429,6 @@ fn composite_virtual_desktop(layout: &MonitorLayout) -> PlatformResult<(Vec<u8>,
         .into());
     }
 
-    // Fan out: one capture per monitor on a worker thread. The
-    // `xcap::Monitor::capture_image` call is the long pole; parallel
-    // capture on a typical 2-monitor desktop takes the same wall-clock
-    // as the slowest monitor rather than the sum.
     let captures = capture_all_monitors_parallel(layout)?;
     let mut composite = vec![0u8; (buffer_size.width as usize) * (buffer_size.height as usize) * 4];
     for cap in &captures {
@@ -471,9 +455,6 @@ fn capture_all_monitors_parallel(layout: &MonitorLayout) -> PlatformResult<Vec<M
         .ok_or_else(|| CaptureError::MonitorEnumeration("no monitors detected".into()))?;
     let buffer_size = virtual_bounds.as_top_left_bounds().size;
 
-    // Spawn one thread per monitor. Each thread re-queries monitors and
-    // captures the one matching its target id; the main thread joins
-    // back into a single `MonitorCapture` list and blits.
     let handles: Vec<std::thread::JoinHandle<MonitorThreadResult>> = layout
         .monitors
         .iter()
@@ -504,10 +485,6 @@ fn capture_all_monitors_parallel(layout: &MonitorLayout) -> PlatformResult<Vec<M
         let xcap_image = match result.image {
             Ok(image) => image,
             Err(_err) => {
-                // Privacy: keep the monitor id (categorical) but replace
-                // the raw xcap error string with a stable kind. xcap
-                // errors can echo COM HRESULTs that are not telemetry we
-                // want to ship through the platform errors.
                 log::warn!(
                     "monitor {} capture failed: xcap capture_image returned an error",
                     result.monitor_id
@@ -639,8 +616,6 @@ fn copy_region(
 
 fn map_xcap_err(err: xcap::XCapError) -> PlatformError {
     use xcap::XCapError;
-    // The set of variants that exist on Windows is much smaller than the
-    // full union; the Windows-only enum drops the Linux / macOS variants.
     let kind = match &err {
         XCapError::InvalidCaptureRegion(_) => PlatformErrorKind::CoordinateTransform,
         XCapError::NotSupported => PlatformErrorKind::Unsupported,
@@ -820,7 +795,6 @@ mod tests {
         let crop = PhysicalBounds::from_xywh(2, 2, 4, 4);
         let pixels = frame.crop(&crop).expect("crop");
         assert_eq!(pixels.len(), 4 * 4 * 4);
-        // Top-left pixel of the crop should match (2, 2) of the source.
         assert_eq!(
             &pixels[0..4],
             &rgba[2 * 8 * 4 + 2 * 4..2 * 8 * 4 + 2 * 4 + 4]
@@ -874,7 +848,6 @@ mod tests {
             rgba: Arc::new(rgba.clone()),
             captured_at_ms: 0,
         });
-        // The display watcher invalidates on every poll, including unchanged layouts.
         platform.invalidate_layout();
         for _ in 0..3 {
             let (pixels, size) = platform

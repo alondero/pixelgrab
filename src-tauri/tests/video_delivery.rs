@@ -44,7 +44,6 @@ fn fixture() -> Fixture {
 
 /// Record and stop a synthetic video, then publish its card as the stop IPC does.
 fn record_video(fixture: &Fixture) -> CacheEntry {
-    // A recording starts from the overlay's selection.
     let session = fixture.app.session();
     session
         .request_capture(&pixelgrab_contracts::capture::CaptureRequest {

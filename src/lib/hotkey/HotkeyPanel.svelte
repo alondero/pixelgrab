@@ -13,21 +13,11 @@
   let bindings = $derived(store.value);
   let status = $derived(store.status);
 
-  // Per-action capture state. When `capturing === action` the
-  // panel is listening for the next chord the user types.
   let capturing = $state<HotkeyAction | null>(null);
 
-  // Display name of the chord currently typed. Surfaced in the
-  // preview so the user can see the canonical form before they
-  // confirm.
   let preview = $state<string | null>(null);
   let awaitingConfirmation = false;
 
-  // Lifecycle: when the user clicks "Rebind", we register a
-  // global keydown + keyup listener and let them type one chord.
-  // On Escape we abort; on Enter or space we accept the current
-  // preview. The global listeners are torn down on every exit
-  // path so the WebView does not leak listeners.
   let onKeyDown: ((event: KeyboardEvent) => void) | null = null;
   let onKeyUp: ((event: KeyboardEvent) => void) | null = null;
 
@@ -86,10 +76,6 @@
     if (event.metaKey) parts.push("Meta");
     if (event.altKey) parts.push("Alt");
     if (event.shiftKey) parts.push("Shift");
-    // `event.key` is always set on a real KeyboardEvent; the
-    // single-letter branch is taken when the pressed key is a
-    // printable character. Push it normalised to upper-case so
-    // the canonicaliser recognises it as the main key.
     parts.push(event.key === " " ? "SPACE" : event.key.toUpperCase());
     return canonicaliseChord(parts);
   }

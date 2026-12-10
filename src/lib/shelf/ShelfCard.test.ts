@@ -8,8 +8,6 @@ vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (path: string) => `asset://${path}`,
 }));
 
-// The shape the Rust shelf queue serialises (camelCase, media fields only
-// present on a video card).
 function card(extra: Partial<ShelfQueueCard> = {}): ShelfQueueCard {
   return {
     shelfId: "shelf-1",

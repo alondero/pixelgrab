@@ -121,7 +121,6 @@ fn every_window_builder_is_accounted_for() {
 
 #[test]
 fn main_static_window_is_hidden_at_boot() {
-    // The companion window starts hidden; the tray is the resident UI.
     let main = window_config("main").expect("main window is declared");
     assert_eq!(main["visible"].as_bool(), Some(false));
 }

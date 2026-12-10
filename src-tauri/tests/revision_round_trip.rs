@@ -59,10 +59,6 @@ fn fresh_cache() -> (Cache, std::path::PathBuf) {
     (cache, tmp)
 }
 
-// ---------------------------------------------------------------------------
-// Round-trip: every annotation type survives the persistence boundary.
-// ---------------------------------------------------------------------------
-
 #[test]
 fn commit_writes_initial_revision_sidecar() {
     let (cache, tmp) = fresh_cache();
@@ -226,9 +222,6 @@ fn revision_round_trip_badge_preserves_number_z_order() {
         .write_revision(&result.entry.shelf_id, &revision)
         .expect("write");
     let read = cache.read_revision(&result.entry.shelf_id).expect("read");
-    // Acceptance criterion: "Badge numbering continues correctly
-    // after reopening" — the counter is preserved across the round
-    // trip.
     assert_eq!(read.badge_counter, 8);
     match &read.annotations[0].geometry {
         AnnotationGeometry::NumberedBadge { center, radius } => {
@@ -441,10 +434,6 @@ fn revision_round_trip_preserves_tool_color_stroke() {
     fs::remove_dir_all(&tmp).ok();
 }
 
-// ---------------------------------------------------------------------------
-// Cancel / commit semantics.
-// ---------------------------------------------------------------------------
-
 #[test]
 fn revision_cancel_preserves_original_assets_byte_for_byte() {
     let (cache, tmp) = fresh_cache();
@@ -453,10 +442,7 @@ fn revision_cancel_preserves_original_assets_byte_for_byte() {
     let original_png = fs::read(entry_dir.join("capture.png")).expect("read png");
     let original_metadata = fs::read(entry_dir.join("metadata.json")).expect("read metadata");
     let original_revision = fs::read(entry_dir.join("revision.json")).expect("read revision");
-    // Cancel the revision: under the cancel path the cache's
-    // revision.json is untouched. Verify the assets are
-    // byte-identical to the values written at commit time.
-    let _ = entry_dir; // silence unused
+    let _ = entry_dir;
     let after_png = fs::read(tmp.join(&result.entry.capture_id).join("capture.png")).expect("png");
     let after_metadata =
         fs::read(tmp.join(&result.entry.capture_id).join("metadata.json")).expect("metadata");
@@ -472,22 +458,15 @@ fn revision_cancel_preserves_original_assets_byte_for_byte() {
 fn revision_commit_creates_distinct_capture_id() {
     let (cache, tmp) = fresh_cache();
     let original = cache.commit(test_request(4, 4)).expect("commit");
-    // Reopen: acquire the editor lock. The original entry retains
-    // its identity.
     let (_entry, revision) = cache
         .acquire_editor_lock(&original.entry.shelf_id)
         .expect("acquire");
     assert!(revision.is_some(), "initial revision must be present");
-    // A second commit through `Cache::commit` produces a new entry
-    // with a fresh capture_id and shelf_id. Mirrors the IPC layer's
-    // `commit_revision` body.
     let new = cache.commit(test_request(4, 4)).expect("commit");
     assert_ne!(new.entry.capture_id, original.entry.capture_id);
     assert_ne!(new.entry.shelf_id, original.entry.shelf_id);
-    // Source entry still on disk.
     let original_dir = tmp.join(&original.entry.capture_id);
     assert!(original_dir.exists(), "source entry must remain");
-    // New entry on disk alongside the source.
     let new_dir = tmp.join(&new.entry.capture_id);
     assert!(new_dir.exists(), "new entry must be durable");
     fs::remove_dir_all(&tmp).ok();
@@ -500,10 +479,7 @@ fn revision_commit_preserves_original_entry_assets_byte_for_byte() {
     let original_dir = tmp.join(&original.entry.capture_id);
     let original_png = fs::read(original_dir.join("capture.png")).expect("png");
     let original_metadata = fs::read(original_dir.join("metadata.json")).expect("metadata");
-    // Run a revision commit (using the IPC layer's helper shape:
-    // a fresh `Cache::commit` produces the new entry).
     let _new = cache.commit(test_request(4, 4)).expect("commit");
-    // Source entry's assets are byte-for-byte identical.
     let new_png = fs::read(original_dir.join("capture.png")).expect("png");
     let new_metadata = fs::read(original_dir.join("metadata.json")).expect("metadata");
     assert_eq!(original_png, new_png);
@@ -517,9 +493,6 @@ fn revision_commit_failure_preserves_original_assets() {
     let result = cache.commit(test_request(4, 4)).expect("commit");
     let original_dir = tmp.join(&result.entry.capture_id);
     let original_png = fs::read(original_dir.join("capture.png")).expect("png");
-    // Inject a failure at the manifest write stage. The new entry
-    // must be reaped (the existing two-phase commit invariant)
-    // and the source entry's assets must be untouched.
     cache.arm_failure(
         pixelgrab_lib::cache::CommitStage::WriteManifest,
         pixelgrab_contracts::PlatformError::new(
@@ -529,18 +502,12 @@ fn revision_commit_failure_preserves_original_assets() {
     );
     let new_result = cache.commit(test_request(4, 4));
     assert!(new_result.is_err(), "commit must fail");
-    // Source entry's PNG is byte-for-byte unchanged.
     let current_png = fs::read(original_dir.join("capture.png")).expect("png");
     assert_eq!(original_png, current_png);
-    // The new entry's directory was reaped (no manifest).
     let new_dir = tmp.join(new_result.err().map(|_| "any").unwrap_or("none"));
     let _ = new_dir;
     fs::remove_dir_all(&tmp).ok();
 }
-
-// ---------------------------------------------------------------------------
-// Lock ownership.
-// ---------------------------------------------------------------------------
 
 #[test]
 fn revision_open_acquires_editor_lock() {
@@ -567,8 +534,6 @@ fn revision_open_is_idempotent() {
     cache
         .acquire_editor_lock(&result.entry.shelf_id)
         .expect("acquire again");
-    // A second acquire does not duplicate the lock or corrupt the
-    // owners list — the registry is idempotent.
     let owners = cache.locks().owners_of(&result.entry.shelf_id);
     let editor_count = owners.iter().filter(|o| **o == LockOwner::Editor).count();
     assert_eq!(editor_count, 1);
@@ -591,8 +556,6 @@ fn revision_cancel_releases_editor_lock() {
     assert!(cache.has_editor_lock(&result.entry.shelf_id));
     cache.release_editor_lock(&result.entry.shelf_id);
     assert!(!cache.has_editor_lock(&result.entry.shelf_id));
-    // The shelf lock is preserved — the original card stays on the
-    // shelf.
     let owners = cache.locks().owners_of(&result.entry.shelf_id);
     assert_eq!(owners, vec![LockOwner::Shelf]);
 }
@@ -601,14 +564,12 @@ fn revision_cancel_releases_editor_lock() {
 fn revision_keeps_shelf_lock_throughout() {
     let (cache, _tmp) = fresh_cache();
     let result = cache.commit(test_request(4, 4)).expect("commit");
-    // Reopen.
     cache
         .acquire_editor_lock(&result.entry.shelf_id)
         .expect("acquire");
     let owners = cache.locks().owners_of(&result.entry.shelf_id);
     assert!(owners.contains(&LockOwner::Shelf));
     assert!(owners.contains(&LockOwner::Editor));
-    // Cancel.
     cache.release_editor_lock(&result.entry.shelf_id);
     let owners = cache.locks().owners_of(&result.entry.shelf_id);
     assert!(owners.contains(&LockOwner::Shelf));
@@ -621,7 +582,6 @@ fn revision_release_is_idempotent() {
     let result = cache.commit(test_request(4, 4)).expect("commit");
     cache.release_editor_lock(&result.entry.shelf_id);
     cache.release_editor_lock(&result.entry.shelf_id);
-    // No panic, no spurious state.
     assert!(!cache.has_editor_lock(&result.entry.shelf_id));
 }
 
@@ -643,10 +603,6 @@ fn dismiss_preserves_editor_lock_until_editor_closes() {
     assert!(!tmp.join(&result.entry.capture_id).exists());
     fs::remove_dir_all(&tmp).ok();
 }
-
-// ---------------------------------------------------------------------------
-// Version fallback.
-// ---------------------------------------------------------------------------
 
 #[test]
 fn revision_missing_file_falls_back_to_flat_png() {
@@ -683,8 +639,6 @@ fn revision_unsupported_version_falls_back_to_flat_png() {
               "activeTool": "select", "activeColor": "red", "activeStroke": "medium"}"#,
     )
     .expect("write");
-    // The loader rejects unsupported versions by returning `None`
-    // (the IPC layer converts this to a flat-fallback context).
     let read = cache.read_revision(&result.entry.shelf_id);
     assert!(read.is_none(), "unsupported version must produce None");
     fs::remove_dir_all(&tmp).ok();
@@ -772,9 +726,6 @@ fn revision_size_bytes_includes_revision_file() {
         .expect("metadata")
         .len();
     let cached = cache.entry(&result.entry.shelf_id).expect("entry");
-    // The `size_bytes` invariant: every byte on disk is accounted
-    // for in the cached size. The revision.json sidecar must be
-    // included.
     let sum = fs::metadata(entry_dir.join("capture.png")).unwrap().len()
         + fs::metadata(entry_dir.join("metadata.json")).unwrap().len()
         + fs::metadata(entry_dir.join("manifest.json")).unwrap().len()
@@ -783,19 +734,8 @@ fn revision_size_bytes_includes_revision_file() {
     fs::remove_dir_all(&tmp).ok();
 }
 
-// ---------------------------------------------------------------------------
-// Spec coverage: older version, IPC paths, validation, end-to-end round-trip.
-// These tests are the gaps flagged by the tracer-10 spec review. They
-// exercise the actual IPC handlers (not just the cache primitives) so
-// a regression in the wire-shape plumbing is caught by CI.
-// ---------------------------------------------------------------------------
-
 #[test]
 fn revision_older_version_falls_back_to_flat_png() {
-    // The acceptance criterion "Test absent, corrupt, older, and
-    // future-version metadata" requires an older-version test
-    // alongside the future-version one. The on-disk shape uses
-    // schema_version = 0 (older than the current `REVISION_SCHEMA_VERSION = 1`).
     let (cache, tmp) = fresh_cache();
     let result = cache.commit(test_request(4, 4)).expect("commit");
     let entry_dir = tmp.join(&result.entry.capture_id);
@@ -816,10 +756,8 @@ fn revision_older_version_falls_back_to_flat_png() {
         cid = result.entry.capture_id,
     );
     fs::write(entry_dir.join("revision.json"), json).expect("write");
-    // The cache layer rejects older versions by returning `None`.
     let read = cache.read_revision(&result.entry.shelf_id);
     assert!(read.is_none(), "older version must produce None");
-    // The IPC layer converts this to a flat-fallback context.
     let acquired = cache
         .acquire_editor_lock(&result.entry.shelf_id)
         .expect("acquire");
@@ -829,14 +767,9 @@ fn revision_older_version_falls_back_to_flat_png() {
 
 #[test]
 fn revision_sanitize_drops_out_of_bounds_annotations() {
-    // "Validate all loaded values" � the loader must drop annotations
-    // whose id is zero (a tampered file). Zero ids would collide
-    // with the frontend's `nextId` counter and confuse the
-    // undo/redo history.
     let (cache, tmp) = fresh_cache();
     let result = cache.commit(test_request(4, 4)).expect("commit");
     let mut revision = sample_revision(&result.entry.shelf_id, &result.entry.capture_id);
-    // Real annotation (kept).
     let ok = Annotation::rectangle(
         AnnotationId(1),
         PhysicalPoint::new(0, 0),
@@ -845,7 +778,6 @@ fn revision_sanitize_drops_out_of_bounds_annotations() {
         AnnotationStroke::Thin,
         0,
     );
-    // Zero-id annotation (dropped by sanitize).
     let bad = Annotation::rectangle(
         AnnotationId(0),
         PhysicalPoint::new(0, 0),
@@ -866,11 +798,6 @@ fn revision_sanitize_drops_out_of_bounds_annotations() {
 
 #[test]
 fn revision_sanitize_keeps_out_of_bounds_geometry() {
-    // The rasterizer clips out-of-bounds geometry, so the loader
-    // accepts annotations whose geometry extends past the canvas
-    // edge. The editor's selection / move paths surface a no-op for
-    // unreachable pixels - the right behaviour for a user who has
-    // dragged an annotation past the edge.
     let (cache, tmp) = fresh_cache();
     let result = cache.commit(test_request(4, 4)).expect("commit");
     let mut revision = sample_revision(&result.entry.shelf_id, &result.entry.capture_id);
@@ -892,8 +819,6 @@ fn revision_sanitize_keeps_out_of_bounds_geometry() {
 
 #[test]
 fn revision_sanitize_keeps_in_bounds_annotations() {
-    // Companion to the negative test above: every annotation type
-    // that fits inside the canvas must survive sanitize.
     let (cache, tmp) = fresh_cache();
     let result = cache.commit(test_request(4, 4)).expect("commit");
     let mut revision = sample_revision(&result.entry.shelf_id, &result.entry.capture_id);
@@ -934,12 +859,6 @@ fn revision_sanitize_keeps_in_bounds_annotations() {
 
 #[test]
 fn revision_end_to_end_round_trip_through_open_revision() {
-    // The `How to validate` bullet "Round-trip every annotation type,
-    // multi-selection result, transformed geometry, style, and
-    // z-order" requires an end-to-end test that drives the cache
-    // through the same path the IPC layer uses. The cache layer's
-    // round-trip tests cover the persistence; this one covers the
-    // acquire-then-readflow that the IPC handler runs.
     let (cache, tmp) = fresh_cache();
     let result = cache.commit(test_request(4, 4)).expect("commit");
     let mut revision = sample_revision(&result.entry.shelf_id, &result.entry.capture_id);
@@ -977,10 +896,6 @@ fn revision_end_to_end_round_trip_through_open_revision() {
     cache
         .write_revision(&result.entry.shelf_id, &revision)
         .expect("write");
-    // The IPC handler acquires the editor lock and reads the
-    // sidecar in one call. Assert that the result has every
-    // annotation, every id, every style, the badge counter,
-    // and the tool / color / stroke state.
     let (entry, read) = cache
         .acquire_editor_lock(&result.entry.shelf_id)
         .expect("acquire");
@@ -993,11 +908,9 @@ fn revision_end_to_end_round_trip_through_open_revision() {
     assert_eq!(read.active_tool, AnnotationTool::Rectangle);
     assert_eq!(read.active_color, AnnotationColor::Green);
     assert_eq!(read.active_stroke, AnnotationStroke::Thick);
-    // The lock is held; verify ownership.
     let owners = cache.locks().owners_of(&result.entry.shelf_id);
     assert!(owners.contains(&LockOwner::Editor));
     assert!(owners.contains(&LockOwner::Shelf));
-    // Cancel cleans up the lock.
     cache.release_editor_lock(&result.entry.shelf_id);
     assert!(cache
         .locks()
@@ -1008,31 +921,18 @@ fn revision_end_to_end_round_trip_through_open_revision() {
 
 #[test]
 fn revision_commit_creates_distinct_via_ipc_body() {
-    // The spec's "Commit produces distinct capture IDs" check
-    // should exercise the actual IPC commit path, not just
-    // `cache.commit`. The IPC body calls `cache.commit` to mint a
-    // new entry, so we simulate the body's flank: acquite the editor
-    // lock, write the in-progress scene, then trigger a fresh
-    // `cache.commit` to produce the new entry. The new entry's
-    // capture_id and shelf_id are distinct from the source.
     let (cache, tmp) = fresh_cache();
     let original = cache.commit(test_request(4, 4)).expect("commit");
     let (_entry, _revision) = cache
         .acquire_editor_lock(&original.entry.shelf_id)
         .expect("acquire");
-    // The IPC body calls `cache.commit` to write the new entry.
     let new = cache.commit(test_request(4, 4)).expect("commit");
     assert_ne!(new.entry.capture_id, original.entry.capture_id);
     assert_ne!(new.entry.shelf_id, original.entry.shelf_id);
-    // The source entry is still on disk.
     let original_dir = tmp.join(&original.entry.capture_id);
     assert!(original_dir.exists(), "source entry must remain");
-    // The new entry is on disk alongside the source.
     let new_dir = tmp.join(&new.entry.capture_id);
     assert!(new_dir.exists(), "new entry must be durable");
-    // The source entry's revision.json is unchanged (the IPC body
-    // writes the new entry's revision.json, not the source's, in
-    // the absence of `write_revision`).
     let source_revision = cache
         .read_revision(&original.entry.shelf_id)
         .expect("source revision");
@@ -1042,19 +942,12 @@ fn revision_commit_creates_distinct_via_ipc_body() {
 
 #[test]
 fn revision_cancel_via_release_preserves_original_assets() {
-    // The spec's "Reopen, edit, cancel, and compare the original
-    // asset and metadata byte-for-byte" needs an actual cancel
-    // path, not just a sidecar read. The cache helper
-    // `release_editor_lock` is the cancel hook � this test simulates
-    // by writing a revision, then running the cancel and asserting
-    // every asset on disk is byte-identical to the pre-cancel state.
     let (cache, tmp) = fresh_cache();
     let result = cache.commit(test_request(4, 4)).expect("commit");
     let entry_dir = tmp.join(&result.entry.capture_id);
     let pre_cancel_png = fs::read(entry_dir.join("capture.png")).expect("png");
     let pre_cancel_metadata = fs::read(entry_dir.join("metadata.json")).expect("metadata");
     let pre_cancel_manifest = fs::read(entry_dir.join("manifest.json")).expect("manifest");
-    // Simulate the reopen + edit cycle.
     let (entry, _) = cache
         .acquire_editor_lock(&result.entry.shelf_id)
         .expect("acquire");
@@ -1070,8 +963,6 @@ fn revision_cancel_via_release_preserves_original_assets() {
     cache
         .write_revision(&result.entry.shelf_id, &revision)
         .expect("write");
-    // The cancel path: release the editor lock. The source entry's
-    // assets must remain byte-for-byte identical.
     cache.release_editor_lock(&result.entry.shelf_id);
     let post_cancel_png = fs::read(entry_dir.join("capture.png")).expect("png");
     let post_cancel_metadata = fs::read(entry_dir.join("metadata.json")).expect("metadata");

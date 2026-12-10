@@ -1,8 +1,3 @@
-// Wire-shape types for the IPC. Must stay in sync with
-// `crates/pixelgrab-contracts/src/ipc.rs`. The contract tests in
-// `src/lib/ipc/types.test.ts` mirror the same assertions as the Rust-side
-// integration tests.
-
 export type CaptureFormat = "virtual_desktop" | "single_monitor" | "physical_region";
 
 export interface PhysicalPoint {
@@ -38,9 +33,6 @@ export interface MonitorLayout {
   monitors: MonitorDescriptor[];
 }
 
-/// Wire ids of the Rust `SessionState`, in declaration order. Paired with
-/// `session_state_wire_ids_match_the_typescript_mirror` in
-/// src-tauri/tests/ipc_contracts.rs.
 export const SESSION_STATES = [
   "idle",
   "capturing",
@@ -240,7 +232,6 @@ export interface CopyShelfCardResponse {
   pngBytes: number;
 }
 
-/// Mirrors `pixelgrab_contracts::OpenShelfMediaRequest`.
 export interface OpenShelfMediaRequest {
   shelfId: string;
 }
@@ -280,12 +271,6 @@ export interface UpdateShelfPreferencesRequest {
   commit?: boolean;
 }
 
-// ---------------------------------------------------------------------------
-// Hotkey bindings (tracer 14). Wire shape must mirror
-// `crates/pixelgrab-contracts/src/hotkey.rs`. Round-trip coverage lives in
-// `src/lib/hotkey/store.test.ts` and the Rust-side contract tests.
-// ---------------------------------------------------------------------------
-
 export interface HotkeyBindingsDto {
   schemaVersion: number;
   regionCapture?: string | null;
@@ -304,14 +289,6 @@ export interface HotkeyRegistryStatusDto {
   lastError?: string;
   conflictingAction?: string;
 }
-
-// ---------------------------------------------------------------------------
-// Secondary-launch intent (tracer 14). Mirrors
-// `pixelgrab_contracts::SecondaryLaunchIntent`. The single-instance
-// plugin emits one of these on the resident process when a secondary
-// process is launched, so the frontend can route through the same
-// workflow as the tray menu and shortcuts.
-// ---------------------------------------------------------------------------
 
 export type SecondaryLaunchIntent =
   | { kind: "default" }
@@ -395,14 +372,6 @@ export interface StartShelfDragResult {
   shouldDismiss: boolean;
 }
 
-// ---------------------------------------------------------------------------
-// Annotation primitives (tracer-04). Wire shape must mirror
-// `crates/pixelgrab-contracts/src/annotation.rs`. The contract tests in
-// `src/lib/ipc/types.test.ts` cover the JSON-shape half; the
-// semantics are covered by the store + history tests in
-// `src/lib/annotation/store.svelte.test.ts`.
-// ---------------------------------------------------------------------------
-
 export type AnnotationColor = "red" | "green" | "blue" | "yellow" | "white";
 
 export type AnnotationStroke = "thin" | "medium" | "thick";
@@ -453,10 +422,6 @@ export interface SaveCaptureAsResponse {
   path?: string;
   pngBytes: number;
 }
-
-// ---------------------------------------------------------------------------
-// Tracer-10: reopen / non-destructive revision IPC payloads.
-// ---------------------------------------------------------------------------
 
 /**
  * Wire shape for the `open_revision` IPC. The frontend sends the
@@ -621,6 +586,4 @@ export type IpcResponseOk<T> = { status: "ok"; data: T };
 export type IpcResponseErr = { status: "err"; error: PlatformErrorKind };
 export type IpcResponse<T> = IpcResponseOk<T> | IpcResponseErr;
 
-// Re-export the shelf card view so callers that already import from
-// `$lib/ipc/types` can use the event payload without a second import.
 export type { ShelfCardView } from "$lib/shelf/types";

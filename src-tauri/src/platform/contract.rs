@@ -227,9 +227,6 @@ pub trait PixelGrabPlatform: std::fmt::Debug + Send + Sync + std::any::Any {
         })?;
         buf.truncate(info.buffer_size());
         let size = PhysicalSize::new(info.width, info.height);
-        // Capture id is the file stem; it has no meaning to the
-        // synthetic adapter but is kept for parity with
-        // `publish_clipboard`.
         let capture_id = png_path
             .file_stem()
             .and_then(|s| s.to_str())

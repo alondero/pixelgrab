@@ -1,8 +1,3 @@
-// Pin store. Holds the open-pin view models and exposes command helpers
-// that translate user gestures into the typed IPC. The store is the
-// single source of truth for the UI; the Rust registry is the single
-// source of truth for the actual transform.
-
 import type { PinCommand, PinId, PinViewModel } from "./types";
 
 import {
@@ -108,8 +103,6 @@ class PinStore {
     }
   }
 
-  // Reset the store to a clean state. Used by tests to isolate one test's
-  // local state from the next.
   resetForTesting(): void {
     this.state = { pins: [], loading: false, lastError: null };
   }

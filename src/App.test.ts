@@ -1,12 +1,7 @@
-// Mount the main App against the mock IPC layer and verify the
-// tray-intent -> capture -> cancel flow renders the expected UI.
-
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 
-// Mock the IPC commands module so the component pulls in the deterministic
-// shell implementation instead of the Tauri runtime.
 vi.mock("$lib/ipc/commands", async () => {
   const shell = await import("$lib/ipc/shell.svelte");
   return {
@@ -40,8 +35,6 @@ vi.mock("$lib/ipc/commands", async () => {
   };
 });
 
-// Mock the @tauri-apps/api/event module so the App's onMount doesn't throw.
-// The captured `listen` handler map lets tests fire backend events.
 const eventHandlers = new Map<string, (event: { payload: unknown }) => void>();
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn((name: string, handler: (event: { payload: unknown }) => void) => {
@@ -137,10 +130,6 @@ describe("App", () => {
     await waitFor(() => expect(screen.queryByTestId("revision-editor")).toBeNull());
   });
 
-  // Tracer 15 closes the documentation-vs-implementation gap from
-  // `docs/ACCESSIBILITY.md`: every <button> in the main window
-  // must have either visible text content or an aria-label so a
-  // screen reader can announce a name for it.
   it("every button has either visible text or an aria-label", () => {
     const { container } = render(App);
     const buttons = container.querySelectorAll("button");
@@ -160,9 +149,6 @@ describe("App", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Clipboard unavailable");
   });
 
-  // Issue #63: the shelf card's Edit action forwards the reopened
-  // scene through `pixelgrab://revision-opened`; the main window must
-  // mount the revision editor for it.
   it("mounts the revision editor when a reopen event arrives", async () => {
     render(App);
     const handler = eventHandlers.get("pixelgrab://revision-opened");

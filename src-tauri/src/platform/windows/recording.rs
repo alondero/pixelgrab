@@ -97,11 +97,6 @@ const MIN_BITRATE: u64 = 500_000;
 /// Highest H.264 bitrate requested, in bits per second.
 const MAX_BITRATE: u64 = 40_000_000;
 
-// ---------------------------------------------------------------------------
-// Pure helpers. These carry the geometry and colour policy, so they are
-// unit tested without a desktop.
-// ---------------------------------------------------------------------------
-
 /// Texel rectangle of the recorded region inside a captured monitor frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameCrop {
@@ -145,7 +140,6 @@ fn compute_crop(
     let top = top.min(frame_height as i64 - 2).max(0);
     let mut width = width.max(MIN_EDGE as i64).min(frame_width as i64 - left);
     let mut height = height.max(MIN_EDGE as i64).min(frame_height as i64 - top);
-    // H.264 4:2:0 needs even dimensions.
     width &= !1;
     height &= !1;
     if width < MIN_EDGE as i64 || height < MIN_EDGE as i64 {
@@ -225,10 +219,6 @@ fn bgra_to_rgba(src: &[u8], stride: usize, width: u32, height: u32) -> Vec<u8> {
     }
     out
 }
-
-// ---------------------------------------------------------------------------
-// Session.
-// ---------------------------------------------------------------------------
 
 /// The monitor a recording captures.
 #[derive(Debug, Clone, Copy)]
@@ -394,9 +384,6 @@ impl Drop for WindowsRecordingSession {
         if self.finalized {
             return;
         }
-        // Cancellation: release the native resources and remove the
-        // partial container. A cancelled recording must not publish
-        // media.
         let _ = self.finish();
         let _ = std::fs::remove_file(&self.output_path);
         let _ = std::fs::remove_file(&self.thumbnail_path);
@@ -586,8 +573,6 @@ fn run_recording(
         .CreateCaptureSession(&item)
         .map_err(|err| win_err("create capture session", err))?;
     let _ = session.SetIsCursorCaptureEnabled(request.capture_cursor);
-    // The capture border is a Windows 11 feature; older builds reject
-    // the call, which is harmless.
     let _ = session.SetIsBorderRequired(false);
     let _ = session.SetMinUpdateInterval(windows::Foundation::TimeSpan {
         Duration: CAPTURE_INTERVAL_HNS,
@@ -599,9 +584,6 @@ fn run_recording(
     let mut encoder: Option<VideoEncoder> = None;
     let mut staging: Option<ID3D11Texture2D> = None;
     let mut staging_size: (u32, u32) = (0, 0);
-    // Windows Graphics Capture only delivers a frame when the screen
-    // changes, so the most recent frame is re-encoded on every interval;
-    // a still screen still records for its real duration.
     let mut latest: Option<Vec<u8>> = None;
 
     loop {
@@ -636,8 +618,6 @@ fn run_recording(
             }
         }
 
-        // The recorder lock is released before the encoder write so a
-        // slow encode can never stall the pause and status paths.
         let now = now_hns();
         let pts = {
             let mut state = shared.state.lock();
@@ -658,7 +638,6 @@ fn run_recording(
         };
         match (pts, encoder.as_ref(), latest.as_ref()) {
             (Some(pts), Some(encoder), Some(i420)) => encoder.write_frame(i420, pts)?,
-            // Nothing to write yet: yield before polling the pool again.
             _ => std::thread::sleep(Duration::from_millis(2)),
         }
     }
@@ -901,10 +880,6 @@ fn unmap_staging(context: &ID3D11DeviceContext, texture: &ID3D11Texture2D) {
     unsafe { context.Unmap(texture, 0) };
 }
 
-// ---------------------------------------------------------------------------
-// Encoder.
-// ---------------------------------------------------------------------------
-
 /// Media Foundation sink writer that encodes I420 frames into H.264/MP4.
 struct VideoEncoder {
     writer: IMFSinkWriter,
@@ -989,8 +964,6 @@ impl VideoEncoder {
             input
                 .SetUINT32(&MF_MT_ALL_SAMPLES_INDEPENDENT, 1)
                 .map_err(set)?;
-            // The frames are converted with the BT.709 studio-swing
-            // coefficients, so the stream is tagged BT.709 as well.
             input
                 .SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32)
                 .map_err(set)?;
@@ -1148,8 +1121,6 @@ mod tests {
 
     #[test]
     fn crop_grows_a_small_region_to_the_encoder_minimum() {
-        // The orchestrator already normalizes a region to at least
-        // 64x64, so this only guards the frame geometry.
         let crop = compute_crop(&region(0, 0, 32, 32), &target(0, 0, 1920, 1080), 1920, 1080)
             .expect("crop");
         assert_eq!(crop.width, 64);
@@ -1181,15 +1152,13 @@ mod tests {
         let stride = width as usize * 4;
         let mut pixels = vec![0u8; stride * height as usize];
         for pixel in pixels.chunks_exact_mut(4) {
-            pixel[0] = 0; // blue
-            pixel[1] = 128; // green
-            pixel[2] = 255; // red
+            pixel[0] = 0;
+            pixel[1] = 128;
+            pixel[2] = 255;
             pixel[3] = 255;
         }
         let i420 = bgra_to_i420(&pixels, stride, width, height);
         assert_eq!(i420.len(), (width * height * 3 / 2) as usize);
-        // Pure red: luma sits inside the studio range and the chroma
-        // planes differ from each other.
         assert!((16..=235).contains(&i420[0]));
         assert_ne!(i420[16], i420[20]);
     }

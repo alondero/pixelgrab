@@ -1,18 +1,3 @@
-// Verify the overlay window's mount + live-capture behaviour.
-//
-// Issue #60 collapsed the reveal contract into one backend seam
-// (`show_over_virtual_desktop` → `overlay_mounted`), so the frontend's
-// only job on mount is to read the snapshot — it never has to drive a
-// `Ready -> Selecting` transition.
-//
-// Issue #63 regression: the overlay webview is pre-allocated at boot
-// and stays alive (hidden) between captures. A mount-time-only
-// snapshot read means the SECOND capture never reaches the page — the
-// window is revealed with stale "No capture yet" content and the
-// session wedges in `Selecting`. The backend therefore emits
-// `pixelgrab://capture-ready` with the fresh capture; these tests pin
-// that contract.
-
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import type { PhysicalBounds } from "$lib/ipc/types";
@@ -27,7 +12,6 @@ const stageProps = vi.hoisted(() => ({
   },
 }));
 
-// Track every IPC call so we can assert on the orchestration order.
 const requestOverlay = vi.fn();
 const getSessionSnapshot = vi.fn();
 const requestCommit = vi.fn();
@@ -38,8 +22,6 @@ const getMonitorLayout = vi.fn();
 const startRegionRecording = vi.fn();
 const listen = vi.fn();
 
-// The mock both records `listen` calls (for assertion) and registers
-// handlers into a map so tests can fire backend events directly.
 type Handler = (event: { payload: unknown }) => void;
 const listeners = new Map<string, Handler[]>();
 
@@ -59,9 +41,6 @@ vi.mock("$lib/ipc/commands", () => ({
   startRegionRecording: (...args: unknown[]) => startRegionRecording(...args),
 }));
 
-// Konva requires an HTMLCanvasElement.getContext that jsdom does not
-// implement. Stub the stage out so the overlay mount still exercises
-// the lifecycle above the canvas.
 vi.mock("$lib/overlay/KonvaStage.svelte", () => ({
   default: (_anchor: unknown, props: NonNullable<typeof stageProps.current>) => {
     stageProps.current = props;
@@ -73,8 +52,6 @@ import { annotationStore } from "$lib/annotation/store.svelte";
 
 const REGION = { origin: { x: 100, y: 60 }, size: { width: 320, height: 240 } };
 
-/// Deliver a native capture-ready event, as a hotkey, tray or companion
-/// capture would.
 function publishCapture(captureId: string, mode?: "image" | "video") {
   listeners.get("pixelgrab://capture-ready")?.[0]({
     payload: {
@@ -138,7 +115,6 @@ describe("OverlayApp", () => {
       listeners.set(name, list);
       return Promise.resolve(() => {});
     });
-    // Boot-time snapshot: no capture has happened yet.
     getSessionSnapshot.mockResolvedValue({
       status: "ok",
       data: { state: "idle", lastCapture: undefined, selection: null },
@@ -146,8 +122,6 @@ describe("OverlayApp", () => {
   });
 
   it("shows a readable preparing message before the first capture arrives", async () => {
-    // Review finding: the placeholder once read "Preparing screenshot? …",
-    // which asks the user a question instead of describing the state.
     render(OverlayApp);
     const status = await screen.findByRole("status");
     expect(status.textContent?.trim()).toBe("Preparing screenshot… Press Esc to cancel.");
@@ -158,9 +132,6 @@ describe("OverlayApp", () => {
     await waitFor(() => {
       expect(getSessionSnapshot).toHaveBeenCalled();
     });
-    // Issue #60 acceptance criterion: the overlay must not call
-    // `requestOverlay`. The backend's `show_over_virtual_desktop`
-    // seam advances the session before the webview mounts.
     expect(requestOverlay).not.toHaveBeenCalled();
   });
 
@@ -238,7 +209,6 @@ describe("OverlayApp", () => {
 
     stageProps.current!.onSelectionChange(REGION);
     stageProps.current!.onSelectionComplete(REGION, false);
-    // Ready-to-record: nothing starts on release, the area can still move.
     const record = await screen.findByTestId("start-recording");
     expect(startRegionRecording).not.toHaveBeenCalled();
     expect(screen.queryByRole("toolbar")).not.toBeInTheDocument();
@@ -254,13 +224,11 @@ describe("OverlayApp", () => {
     await renderWithCapture("video");
     stageProps.current!.onSelectionChange(REGION);
     stageProps.current!.onSelectionComplete(REGION, true);
-    // Ctrl+C (clipboard) and Ctrl+S (save) have no video meaning.
     stageProps.current!.onCommit("clipboard");
     stageProps.current!.onSaveAs();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(startRegionRecording).not.toHaveBeenCalled();
     expect(saveCaptureAs).not.toHaveBeenCalled();
-    // The stage reports Enter as a shelf commit.
     stageProps.current!.onCommit("shelf");
     await waitFor(() => expect(startRegionRecording).toHaveBeenCalledTimes(1));
     expect(requestCommit).not.toHaveBeenCalled();
@@ -273,7 +241,6 @@ describe("OverlayApp", () => {
     expect(modeRadio("Screenshot")).toHaveAttribute("aria-checked", "true");
     expect(modeRadio("Video")).toHaveAttribute("aria-checked", "false");
     expect(stageProps.current!.recordMode).toBe(false);
-    // Only the chosen mode is a tab stop; arrows move within the group.
     expect(modeRadio("Screenshot")).toHaveAttribute("tabindex", "0");
     expect(modeRadio("Video")).toHaveAttribute("tabindex", "-1");
 
@@ -282,11 +249,9 @@ describe("OverlayApp", () => {
     expect(modeRadio("Video")).toHaveAttribute("tabindex", "0");
     expect(stageProps.current!.recordMode).toBe(true);
     expect(document.body.textContent).toContain("Drag to record");
-    // Edit before sharing is a still-only option.
     expect(screen.queryByRole("button", { name: /Edit before sharing/ })).not.toBeInTheDocument();
     expect(screen.getByTestId("mode-announcement").textContent).toContain("Video");
 
-    // Releasing after switching frames the area instead of committing a still.
     stageProps.current!.onSelectionChange(REGION);
     stageProps.current!.onSelectionComplete(REGION, false);
     expect(await screen.findByTestId("start-recording")).toBeInTheDocument();
@@ -321,7 +286,6 @@ describe("OverlayApp", () => {
     await fireEvent.keyDown(modeRadio("Screenshot"), { key: "ArrowRight" });
     expect(modeRadio("Video")).toHaveAttribute("aria-checked", "true");
     expect(document.activeElement).toBe(modeRadio("Video"));
-    // The stage listens on the window; the arrow must not reach it.
     expect(onWindowKey).not.toHaveBeenCalled();
     window.removeEventListener("keydown", onWindowKey);
   });
@@ -332,7 +296,6 @@ describe("OverlayApp", () => {
     stageProps.current!.onSelectionComplete(REGION, true);
     await fireEvent.click(modeRadio("Video"));
     modeRadio("Video").focus();
-    // The stage ignores Enter on a button, so the switch must handle it.
     await fireEvent.keyDown(modeRadio("Video"), { key: "Enter" });
     await waitFor(() =>
       expect(startRegionRecording).toHaveBeenCalledWith({ monitorId: "m1", region: REGION }),
@@ -357,7 +320,6 @@ describe("OverlayApp", () => {
   it("does nothing on Enter or Ctrl+Arrow at the switch without a reason to", async () => {
     await renderWithCapture();
     modeRadio("Screenshot").focus();
-    // No area yet: nothing to record or copy.
     await fireEvent.keyDown(modeRadio("Screenshot"), { key: "Enter" });
     await fireEvent.keyDown(modeRadio("Screenshot"), { key: "ArrowRight", ctrlKey: true });
     expect(modeRadio("Screenshot")).toHaveAttribute("aria-checked", "true");
@@ -390,8 +352,6 @@ describe("OverlayApp", () => {
     expect(annotationStore.annotations).toHaveLength(1);
 
     await fireEvent.keyDown(window, { key: "2" });
-    // The selected area is now ready to record; the still's tools are gone
-    // but its annotations are only hidden.
     expect(await screen.findByTestId("start-recording")).toBeInTheDocument();
     expect(screen.queryByRole("toolbar")).not.toBeInTheDocument();
     expect(stageProps.current!.recordMode).toBe(true);
@@ -453,8 +413,6 @@ describe("OverlayApp", () => {
         },
       },
     });
-    // The overlay is 1920 CSS px wide over 3840 physical px, so the
-    // primary display's centre is at 1440 CSS px, not the seam at 960.
     await waitFor(() => expect(screen.getByTestId("mode-bar").style.left).toBe("1440px"));
   });
 
