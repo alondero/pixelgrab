@@ -10,7 +10,6 @@
 //! for offline demos and the underlying architecture can be exercised without
 //! xcap.
 
-
 pub mod capture;
 pub mod clock;
 pub mod fs;
