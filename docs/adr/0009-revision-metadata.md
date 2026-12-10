@@ -7,6 +7,8 @@ Accepted (tracer-10, GitHub issue #22).
 Immutable source assets and visual revision lifetime are amended by
 [ADR-0012](0012-quick-capture-and-editable-sources.md).
 
+Amended by [ADR-0018](0018-cache-shelf-preferences-and-revision-decisions.md) (shelf dismissal keeps the `Editor` lock; it is not dropped on the dismiss path).
+
 ## Context
 
 After tracer-07, every committed capture yielded a one-card shelf. The

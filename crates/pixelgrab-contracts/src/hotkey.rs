@@ -99,17 +99,11 @@ fn modifier_table() -> &'static ModifierTable {
             HashMap::with_capacity(parsed.modifiers.len() * 6);
         let mut canonicals: Vec<&'static str> = Vec::with_capacity(parsed.modifiers.len());
         for entry in parsed.modifiers {
-            // Leak the canonical name once per entry so we can
-            // hand out `&'static str` without re-leaking on every
-            // lookup. Bounded by the modifier count (currently 4).
             let canonical_static: &'static str = Box::leak(entry.canonical.into_boxed_str());
             canonicals.push(canonical_static);
             for alias in entry.aliases {
                 map.insert(alias.to_ascii_lowercase(), canonical_static);
             }
-            // The canonical name itself maps to itself so
-            // `parse_binding("Alt+F4")` round-trips through the
-            // same table as `parse_binding("Option+F4")`.
             map.insert(canonical_static.to_ascii_lowercase(), canonical_static);
         }
         ModifierTable {
@@ -370,9 +364,6 @@ pub fn parse_binding(raw: &str) -> Option<String> {
         return None;
     }
 
-    // `global-hotkey` accepts both `+` and `,` separators. Normalise
-    // first so a user typing `Ctrl, Shift, S` parses the same as
-    // `Ctrl+Shift+S`.
     let normalised = trimmed.replace(',', "+");
     let parts: Vec<&str> = normalised
         .split('+')
@@ -391,7 +382,6 @@ pub fn parse_binding(raw: &str) -> Option<String> {
     for part in &parts {
         if let Some(modifier) = canonicalise_modifier(part) {
             if main_key.is_some() {
-                // Two non-modifier keys in the same chord is invalid.
                 return None;
             }
             modifiers.push(modifier);
@@ -407,16 +397,9 @@ pub fn parse_binding(raw: &str) -> Option<String> {
 
     let main_key = main_key?;
     if modifiers.is_empty() && !is_function_or_navigation_key(main_key) {
-        // A single letter or digit without a modifier is almost
-        // always an accidental binding (or a global hot-key that
-        // would steal the user's typing). Reject unless the main
-        // key is a function / navigation key, which `global-hotkey`
-        // explicitly supports as a self-bound accelerator.
         return None;
     }
 
-    // Canonicalise the modifier order so round-trips are
-    // deterministic (Ctrl then Alt then Shift then Win).
     modifiers.sort_by_key(|m| modifier_rank(m));
     let mut out = String::with_capacity(trimmed.len());
     for (idx, modifier) in modifiers.iter().enumerate() {
@@ -548,8 +531,6 @@ fn is_function_or_navigation_key(token: &str) -> bool {
 fn canonicalise_main_key(token: &str) -> String {
     let upper = token.to_ascii_uppercase();
     let ch = upper.chars().next().unwrap_or('?');
-    // Single-character alphabetic / digit / function-key chord
-    // shares the same canonical form: the upper-case token.
     if upper.len() == 1 && (ch.is_ascii_alphabetic() || ch.is_ascii_digit()) {
         return upper;
     }
@@ -565,11 +546,6 @@ fn humanise_token(token: &str) -> String {
     if token.is_empty() {
         return String::new();
     }
-    // Canonical modifier forms render in their short, mixed-case
-    // aliases. Keeping this table in sync with `canonicalise_modifier`
-    // is the simplest way to guarantee the display form is
-    // recognisable across locales. The lookup is case-insensitive so
-    // both canonical and uppercased variants short-circuit.
     let upper = token.to_ascii_uppercase();
     let alias = match upper.as_str() {
         "COMMANDORCONTROL" | "CTRL" | "CMD" | "COMMAND" | "CONTROL" | "CTL" => "Ctrl",
@@ -593,8 +569,6 @@ fn humanise_token(token: &str) -> String {
 /// platform internals.
 pub fn validate_for_storage(action: HotkeyAction, raw: &str) -> Result<String, PlatformError> {
     if raw.trim().is_empty() {
-        // An empty string is a request to unbind — accepted
-        // silently.
         return Err(PlatformError::new(
             crate::PlatformErrorKind::InvalidPayload,
             format!("{}: empty binding is not assignable", action.as_id()),
@@ -720,7 +694,6 @@ mod tests {
     fn parse_rejects_bare_letter_without_modifier() {
         for raw in ["S", "F12", "TAB", "Shift+", "", "   "] {
             if raw == "F12" || raw == "TAB" {
-                // F12 / nav keys are exempt from the modifier rule.
                 assert!(parse_binding(raw).is_some(), "{raw:?}");
             } else {
                 assert!(parse_binding(raw).is_none(), "{raw:?}");
@@ -792,7 +765,6 @@ mod tests {
         let changed = b.set(HotkeyAction::RegionCapture, Some("Ctrl+Alt+R".to_string()));
         assert!(changed);
         assert_eq!(b.region_capture.as_deref(), Some("CommandOrControl+Alt+R"));
-        // Untouched bindings still carry the defaults.
         assert!(b.full_screen_capture.is_some());
     }
 
@@ -817,12 +789,9 @@ mod tests {
     #[test]
     fn set_paused_reports_change() {
         let mut b = HotkeyBindings::defaults();
-        // First flip from defaults (false) to true is a change.
         assert!(b.set_paused(true));
         assert!(b.paused);
-        // Setting the same value again is a no-op.
         assert!(!b.set_paused(true));
-        // Flipping back to false is a change.
         assert!(b.set_paused(false));
         assert!(!b.paused);
     }
@@ -843,9 +812,6 @@ mod tests {
     /// criterion from issue #46.
     #[test]
     fn modifier_aliases_round_trip_via_shared_json() {
-        // Parse the same JSON the TS side imports. A drift
-        // between the file and the runtime table would surface
-        // as a missing alias here.
         let parsed: super::ModifierAliasTable =
             serde_json::from_str(super::MODIFIER_ALIASES_JSON).expect("shared JSON parses");
         assert!(
@@ -853,10 +819,6 @@ mod tests {
             "modifier alias table must not be empty"
         );
         for entry in &parsed.modifiers {
-            // Each alias canonicalises to the entry's canonical
-            // form via `parse_binding("<alias>+S")`. The
-            // canonicalised binding's modifier prefix must equal
-            // the canonical name.
             for alias in &entry.aliases {
                 let raw = format!("{alias}+S");
                 let parsed_binding =
@@ -867,7 +829,6 @@ mod tests {
                     entry.canonical
                 );
             }
-            // Canonical name itself round-trips.
             let self_binding =
                 parse_binding(&format!("{}+S", entry.canonical)).expect("canonical parses");
             assert!(
@@ -876,9 +837,6 @@ mod tests {
                 canonical = entry.canonical
             );
         }
-        // Rank order is preserved — canonicalise a chord with
-        // every modifier in arbitrary order and check the
-        // output is rank-sorted.
         let shuffled = "Super+Shift+Alt+CommandOrControl+S";
         let canonical = parse_binding(shuffled).expect("all-modifier chord parses");
         let parts: Vec<&str> = canonical.split('+').collect();

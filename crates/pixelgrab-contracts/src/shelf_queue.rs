@@ -322,14 +322,10 @@ mod tests {
     #[test]
     fn hover_freezes_remaining_and_unhover_recomputes_deadline() {
         let mut state = ShelfTimerState::started(0, config());
-        // Halfway through.
         state.hover(5_000);
         assert_eq!(state.paused_at_elapsed_ms, Some(5_000));
         assert_eq!(state.paused_remaining_ms, Some(5_000));
-        // While paused, the deadline does not advance.
         assert_eq!(state.remaining_ms(9_000), 5_000);
-        // Unhover 4 seconds later (paused for 4 s); remaining was 5 s,
-        // well above the 1 s grace, so the new deadline is now + 5 s.
         state.unhover(9_000, config());
         assert!(state.paused_at_elapsed_ms.is_none());
         assert_eq!(state.deadline_at_elapsed_ms, 14_000);
@@ -338,24 +334,18 @@ mod tests {
     #[test]
     fn unhover_with_small_remaining_bumps_to_grace() {
         let mut state = ShelfTimerState::started(0, config());
-        // 9.5 s in — 500 ms remaining.
         state.hover(9_500);
         assert_eq!(state.paused_remaining_ms, Some(500));
-        // Unhover 100 ms later — only 500 ms remaining, but grace is
-        // 1 s. The new deadline must extend to now + grace.
         state.unhover(9_600, config());
         assert_eq!(state.deadline_at_elapsed_ms, 10_600);
     }
 
     #[test]
     fn unhover_within_lifetime_does_not_extend_past_original_deadline() {
-        // The grace bump is a floor, not a ceiling. If the card had
-        // 8 s remaining at hover, the unhover should re-establish
-        // the full remaining, not bump it down to grace.
         let mut state = ShelfTimerState::started(0, config());
-        state.hover(2_000); // 8 s left
+        state.hover(2_000);
         state.unhover(2_500, config());
-        assert_eq!(state.deadline_at_elapsed_ms, 10_500); // now + 8 s
+        assert_eq!(state.deadline_at_elapsed_ms, 10_500);
     }
 
     #[test]
@@ -372,7 +362,6 @@ mod tests {
         let mut state = ShelfTimerState::started(0, config());
         assert!(!state.is_expired(9_999));
         assert!(state.is_expired(10_000));
-        // Hover freezes the deadline so a hovered card cannot expire.
         state.hover(10_500);
         assert!(!state.is_expired(20_000));
     }
@@ -417,7 +406,6 @@ mod tests {
         let json = serde_json::to_string(&state).unwrap();
         assert!(json.contains("\"addedAtElapsedMs\""));
         assert!(json.contains("\"deadlineAtElapsedMs\""));
-        // Optional fields are skipped while None.
         assert!(!json.contains("\"pausedAtElapsedMs\""));
     }
 
@@ -446,8 +434,6 @@ mod tests {
         assert!(json.contains("\"shelfId\":\"shelf\""));
         let parsed: ShelfQueueSnapshot = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed, snap);
-        // Size field stays named `size` on PhysicalSize — keep the
-        // behaviour stable across the snapshot boundary.
         assert_eq!(parsed.cards[0].bounds.size, PhysicalSize::new(4, 4));
     }
 }

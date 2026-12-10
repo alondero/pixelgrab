@@ -1,8 +1,3 @@
-// Companion test for PinWindow.svelte. The component is data-driven: it
-// reads `view` and emits gestures via the pin store. The pure contract
-// here is the mapping from `view.transform.position` to the rendered
-// `transform: translate(...)` string, and the gesture → command mapping.
-
 import { fireEvent, render } from "@testing-library/svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -38,13 +33,9 @@ const view: PinViewModel = {
   },
 };
 
-// Pointer capture retargets `pointerup`, and so `click`, to the capturing
-// element. If pressing a control inside the pin starts a window drag, the
-// control's own click never fires: the pin's close button did nothing.
 describe("PinWindow pointer handling", () => {
   const capture = vi.fn();
 
-  // jsdom has no PointerEvent; without one the events carry no button.
   if (typeof globalThis.PointerEvent === "undefined") {
     class TestPointerEvent extends MouseEvent {
       readonly pointerId: number;
@@ -94,7 +85,6 @@ describe("PinWindow pointer handling", () => {
 
 describe("PinWindow contract", () => {
   it("exposes the document limits used by the clamp() helper", () => {
-    // The component's local clamp() and the Rust registry must agree.
     expect(PIN_LIMITS.minZoom).toBeLessThan(PIN_LIMITS.maxZoom);
     expect(PIN_LIMITS.minOpacity).toBeLessThan(PIN_LIMITS.maxOpacity);
     expect(PIN_LIMITS.minOpacity).toBe(0.2);

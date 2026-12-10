@@ -83,8 +83,6 @@ pub fn write_atomic(final_path: &Path, bytes: &[u8]) -> Result<AtomicWriteOutcom
     }
 
     let tmp_path = tmp_path_for(final_path);
-    // If a previous crash left a `*.tmp` behind, remove it before
-    // starting a fresh write so the rename target is unambiguous.
     let _ = fs::remove_file(&tmp_path);
 
     let write_result = (|| -> Result<(), PlatformError> {
@@ -187,24 +185,19 @@ mod tests {
         write_atomic(&target, b"abc").expect("first write");
         let err = write_atomic(&target, b"xyz").unwrap_err();
         assert_eq!(err.kind, PlatformErrorKind::Io);
-        // Original bytes remain intact.
         assert_eq!(fs::read(&target).expect("read"), b"abc");
     }
 
     #[test]
     fn write_atomic_leaves_no_temp_on_failure() {
         let fs = IsolatedFilesystem::new("atomic-fail").expect("fs");
-        // Create a file at a path that will be a "parent" of our target,
-        // so `create_dir_all` fails when it tries to descend.
         let blocker = fs.join("blocker");
         std::fs::write(&blocker, b"i am a file, not a directory").expect("write blocker");
         let target = blocker.join("file.bin");
         let err = write_atomic(&target, b"abc").unwrap_err();
         assert_eq!(err.kind, PlatformErrorKind::Io);
-        // The temp file must not exist.
         let tmp = tmp_path_for(&target);
         assert!(!tmp.exists(), "temp file should be cleaned up on failure");
-        // The blocker file must remain intact.
         assert_eq!(
             std::fs::read(&blocker).expect("read blocker"),
             b"i am a file, not a directory",

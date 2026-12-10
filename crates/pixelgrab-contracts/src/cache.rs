@@ -249,10 +249,6 @@ impl ShelfPosition {
     pub const QUEUE_DOCK_HEADER_HEIGHT: u32 = 24;
 }
 
-// ---------------------------------------------------------------------------
-// Tracer 13: cache policy, statistics, and sweep outcomes.
-// ---------------------------------------------------------------------------
-
 /// On-disk schema version for [`CachePolicy`]. Bumped when adding or
 /// removing fields. The loader is tolerant of unknown fields, so
 /// additive changes don't require a bump; renaming or removing a field
@@ -276,19 +272,19 @@ pub const DEFAULT_LOW_WATER_RATIO: f32 = 0.8;
 pub const DEFAULT_SWEEP_INTERVAL_MS: i64 = 15 * 60 * 1000;
 /// Minimum allowed values for the policy fields. Used by `sanitize`
 /// to clamp a tampered settings file.
-pub const MIN_MAX_BYTES: u64 = 1024 * 1024; // 1 MiB floor
+pub const MIN_MAX_BYTES: u64 = 1024 * 1024;
 /// Minimum allowed entry count.
 pub const MIN_MAX_ENTRIES: u32 = 1;
 /// Minimum allowed entry age in milliseconds.
-pub const MIN_MAX_AGE_MS: i64 = 60 * 1000; // 1 minute floor
+pub const MIN_MAX_AGE_MS: i64 = 60 * 1000;
 /// Minimum allowed low-water ratio.
 pub const MIN_LOW_WATER_RATIO: f32 = 0.1;
 /// Maximum allowed low-water ratio.
 pub const MAX_LOW_WATER_RATIO: f32 = 1.0;
 /// Minimum allowed sweep interval in milliseconds.
-pub const MIN_SWEEP_INTERVAL_MS: i64 = 60 * 1000; // 1 minute floor
+pub const MIN_SWEEP_INTERVAL_MS: i64 = 60 * 1000;
 /// Maximum allowed sweep interval in milliseconds.
-pub const MAX_SWEEP_INTERVAL_MS: i64 = 24 * 60 * 60 * 1000; // 24 h ceiling
+pub const MAX_SWEEP_INTERVAL_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// The user's cache policy. Every field is independently clamped or
 /// defaulted by [`CachePolicy::sanitize`] so an invalid settings file
@@ -510,24 +506,16 @@ mod tests {
 
     #[test]
     fn shelf_position_sits_24px_inside_work_area() {
-        let monitor = monitor(
-            "primary", 0, 0, 1920, 1080, 0, 0, 1920, 1040, // taskbar is 40 px tall
-        );
+        let monitor = monitor("primary", 0, 0, 1920, 1080, 0, 0, 1920, 1040);
         let pos = ShelfPosition::inside_primary_work_area(&monitor);
-        // Right edge of the card must be 24 px left of the work-area's
-        // right edge.
         let right = i64::from(pos.x) + i64::from(pos.width);
         let wa_right = i64::from(pos.work_area.origin.x) + i64::from(pos.work_area.size.width);
         assert_eq!(wa_right - right, 24);
-        // Bottom edge of the card must be 24 px above the work-area's
-        // bottom edge.
         let bottom = i64::from(pos.y) + i64::from(pos.height);
         let wa_bottom = i64::from(pos.work_area.origin.y) + i64::from(pos.work_area.size.height);
         assert_eq!(wa_bottom - bottom, 24);
-        // The card must not cross the left or top of the work area.
         assert!(pos.x >= pos.work_area.origin.x + 24);
         assert!(pos.y >= pos.work_area.origin.y + 24);
-        // The width and height must be the documented defaults.
         assert_eq!(pos.width, ShelfPosition::DEFAULT_WIDTH);
         assert_eq!(pos.height, ShelfPosition::DEFAULT_HEIGHT);
         assert_eq!(pos.margin_px, 24);
@@ -537,20 +525,14 @@ mod tests {
     fn shelf_position_handles_negative_origin_work_area() {
         let monitor = monitor("primary", -1920, 0, 1920, 1080, -1920, 0, 1920, 1040);
         let pos = ShelfPosition::inside_primary_work_area(&monitor);
-        // Right edge stays 24 px inside the work-area's right edge even
-        // with a negative origin.
         let right = i64::from(pos.x) + i64::from(pos.width);
         let wa_right = i64::from(pos.work_area.origin.x) + i64::from(pos.work_area.size.width);
         assert_eq!(wa_right - right, 24);
-        // X must land inside the work area.
         assert!(pos.x >= pos.work_area.origin.x);
     }
 
     #[test]
     fn cache_policy_defaults_match_spec() {
-        // The defaults are pinned by the spec (issue #25). Bumping
-        // these without a coordinated front-end change is a breaking
-        // change.
         let p = CachePolicy::default();
         assert_eq!(p.schema_version, CACHE_POLICY_SCHEMA_VERSION);
         assert_eq!(p.max_bytes, DEFAULT_MAX_BYTES);

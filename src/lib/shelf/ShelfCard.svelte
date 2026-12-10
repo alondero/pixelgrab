@@ -3,19 +3,6 @@
   import { convertFileSrc as tauriConvertFileSrc } from "@tauri-apps/api/core";
   import { formatRemaining, remainingMs } from "./queue.svelte";
 
-  // One shelf card. Renders the thumbnail, the editable title, the
-  // countdown, and the quick-action buttons. The parent component
-  // (ShelfQueue) wires the `on*` callbacks to IPC commands.
-  //
-  // Issue #63: the card also exposes Pin (independent TopMost window),
-  // Edit (reopen for non-destructive revision), and a native drag
-  // gesture — a pointer press that moves past `DRAG_THRESHOLD_PX`
-  // fires `onDrag` exactly once per gesture; the backend owns the OLE
-  // drag loop from there.
-  //
-  // A video card (issue #84) opens in the default player from its
-  // thumbnail, Enter or Open, and offers no Pin or Edit: neither applies to
-  // an MP4. Copy, Save and drag deliver the MP4 file itself.
   let {
     card,
     nowMs,
@@ -48,7 +35,6 @@
 
   let isVideo = $derived(card.mediaKind === "video");
 
-  // The primary action: a video opens in the player, a still opens the editor.
   function activate(): void {
     if (isVideo) onOpen(card.shelfId);
     else onEdit(card);
@@ -56,8 +42,6 @@
 
   const DRAG_THRESHOLD_PX = 6;
 
-  // Native drag gesture state. One gesture = one pointerdown → up
-  // sequence; only a movement past the threshold fires the callback.
   let dragGestureActive = false;
   let dragFired = false;
   let dragStartX = 0;
@@ -142,9 +126,6 @@
     return (globalThis as unknown as { __TAURI__?: TauriGlobal }).__TAURI__;
   }
   function convertFileSrc(p: string): string {
-    // Tauri 2 does not expose `__TAURI__.core` unless the global API is
-    // explicitly enabled. Use the typed module API in packaged builds and
-    // retain the raw path fallback for unit tests / non-Tauri previews.
     try {
       return tauriConvertFileSrc(p);
     } catch {
@@ -152,7 +133,6 @@
     }
   }
 
-  /// Format a recorded duration as `m:ss` for the video badge.
   function formatDuration(ms: number): string {
     const total = Math.max(0, Math.floor(ms / 1000));
     const minutes = Math.floor(total / 60);
@@ -168,9 +148,6 @@
   let expired = $derived(remaining <= 0 && !paused);
 </script>
 
-<!-- A shelf card is a composite widget: it owns keyboard shortcuts while
-     its child buttons remain independently tabbable. `region` is the correct
-     accessible grouping even though Svelte cannot infer this interaction. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div

@@ -20,10 +20,6 @@ fn event_channel_constant_matches_frontend() {
 /// runtime in the binary and requires manual verification on Windows.
 #[test]
 fn forward_function_is_publicly_exported() {
-    // The function symbol must exist in the public API. If this stops
-    // compiling, a refactor has hidden the wiring. Tracer 14
-    // threaded the secondary-launch intent through the signature so
-    // the type pin keeps the hook closure aligned.
     fn _check() {
         let _f: for<'r> fn(
             &'r tauri::AppHandle<tauri::Wry>,

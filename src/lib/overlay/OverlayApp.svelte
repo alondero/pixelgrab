@@ -24,12 +24,6 @@
   } from "$lib/ipc/types";
 
   let capture = $state<CaptureResolutionDto | null>(null);
-  // Whether this capture produces a still image or a video recording.
-  // The entrypoint (hotkey, tray, companion) picks the starting mode and
-  // the backend stamps it onto the capture; the mode switch at the top of
-  // the overlay lets the user change it before recording starts. The
-  // backend does not need to know: a recording starts from the same
-  // selecting session either way.
   let captureMode = $state<CaptureMode>("image");
   let monitorLayout = $state<MonitorLayout | null>(null);
   let modeAnnouncement = $state("");
@@ -41,18 +35,11 @@
   let saveAsError = $state<string | null>(null);
   let lastSaveAsPath = $state<string | null>(null);
   let committing = $state(false);
-  // Konva uses CSS-pixel stage dimensions. The native overlay window is
-  // sized in physical pixels, so using a fixed 1920×1080 stage silently
-  // breaks mixed-DPI and non-1080p desktops. Track the actual webview
-  // viewport and let Konva's layer transform map it to physical capture
-  // pixels.
   let stageWidth = $state(1920);
   let stageHeight = $state(1080);
-  // Measured size of the floating edit bar, so it can be kept on screen.
   let barWidth = $state(0);
   let barHeight = $state(0);
 
-  /// The selection in WebView (CSS) pixels.
   const selectionCss = $derived.by(() => {
     if (!selection || !capture) return null;
     const sx = stageWidth / capture.bounds.size.width;
@@ -65,9 +52,6 @@
     };
   });
 
-  // The tools belong next to the area being edited, not at the far edge
-  // of a multi-monitor desktop. Prefer below the selection, then above
-  // it, then inside its bottom edge; always stay on screen.
   const barPosition = $derived.by(() => {
     const rect = selectionCss;
     if (!rect) return null;
@@ -86,26 +70,17 @@
     return { left, top };
   });
 
-  // A quick capture commits the moment the mouse is released; flashing
-  // the editing tools for that instant would only be noise.
   const showEditBar = $derived(
     selection !== null && captureMode !== "video" && (editBeforeSharing || !committing),
   );
-  // Video mode stops at Ready-to-record: the area can still be adjusted
-  // and nothing is recorded until the user presses Record or Enter.
   const showRecordBar = $derived(selection !== null && captureMode === "video");
   const annotationCount = $derived(annotationStore.annotations.length);
-  // Reselecting a video area discards a still's hidden annotations (they
-  // are crop-local), so say so before the user presses Escape.
   const reselectNote = $derived(
     captureMode === "video" && annotationCount > 0
       ? `(discards the screenshot's ${annotationCount} annotation${annotationCount === 1 ? "" : "s"})`
       : null,
   );
 
-  /// Centre the mode switch on the primary display. The overlay spans
-  /// the whole virtual desktop, so its own centre can fall on the seam
-  /// between two monitors.
   const modeBarAnchor = $derived.by(() => {
     if (!capture || !monitorLayout) return null;
     const primary =
@@ -125,9 +100,6 @@
     { id: "video", label: "Video", key: "2", hint: "Record a video of an area" },
   ];
 
-  /// Switch between a still capture and a recording before recording
-  /// starts. A selection carries over; a still's annotations are kept
-  /// (hidden while framing a video) and return when switching back.
   function setCaptureMode(next: CaptureMode) {
     if (!capture || next === captureMode || recording || committing) return;
     if (annotationStore.draft || annotationStore.transform) return;
@@ -155,8 +127,6 @@
     );
   }
 
-  /// `1` chooses Screenshot, `2` chooses Video and `M` toggles, as long
-  /// as no text is being typed and no modifier is held.
   function onWindowKeyDown(event: KeyboardEvent) {
     if (!capture) {
       if (event.key === "Escape") {
@@ -183,11 +153,6 @@
     setCaptureMode(next);
   }
 
-  /// Arrow keys move between the two modes, as in any radio group. They
-  /// must not also reach the stage, where they would nudge the area.
-  /// Clicking the switch leaves focus on it, so Enter there must still
-  /// mean Record (or Done) for an existing area, as it does everywhere
-  /// else in the overlay; the stage ignores Enter on a button.
   function onModeSwitchKeyDown(event: KeyboardEvent) {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.key === "Enter") {
@@ -240,33 +205,18 @@
     }
     syncViewport();
     window.addEventListener("resize", syncViewport);
-    // Issue #60: the overlay reveal contract is collapsed into one
-    // backend seam (`show_over_virtual_desktop` → `overlay_mounted`),
-    // so the frontend never has to drive the `Ready -> Selecting`
-    // transition. We just read the snapshot the orchestrator already
-    // stamped.
     async function refreshCapture() {
       const response = await getSessionSnapshot();
       if (response.status !== "ok") return;
-      // The event is authoritative once one has arrived. An initial snapshot
-      // request can resolve after `capture-ready`; it must not overwrite that
-      // newer capture with the pre-capture snapshot it observed.
       if (!capture) loadCapture(response.data.lastCapture ?? null);
     }
 
-    // The overlay is pre-allocated while the app is idle. Its Svelte tree
-    // therefore mounts before a capture exists; subscribe to the native
-    // capture-ready event so tray/global-shortcut captures hydrate the
-    // already-mounted overlay without a permanent polling loop.
     const unlistenCapture: Promise<UnlistenFn> = listen<CaptureResponse>(
       "pixelgrab://capture-ready",
       (event) => {
         loadCapture(event.payload.capture);
       },
     );
-    // Install the listener before reading the initial snapshot. Otherwise a
-    // capture can land between the read and listener registration, leaving
-    // the pre-warmed overlay permanently empty.
     void unlistenCapture.then(() => refreshCapture());
     return () => {
       unlistenCapture.then((fn) => fn());
@@ -283,7 +233,6 @@
 
   function onSelectionComplete(next: PhysicalBounds, editRequested: boolean) {
     selection = next;
-    // Video mode stays at Ready-to-record until Record or Enter.
     if (captureMode === "video") return;
     if (editRequested || editBeforeSharing) {
       editBeforeSharing = true;
@@ -292,9 +241,6 @@
     }
   }
 
-  /// Start a recording of the selected region. The backend owns the
-  /// region normalization; the overlay only names the monitor the
-  /// selection belongs to.
   async function onStartRecording(region: PhysicalBounds) {
     if (recording) return;
     recording = true;
@@ -325,17 +271,12 @@
 
   async function onCommit(target: CommitTarget = "shelf") {
     if (captureMode === "video") {
-      // Enter (and Done) means Record while framing a video. The
-      // clipboard-only shortcut has no video equivalent.
       if (target === "shelf" && selection) void onStartRecording(selection);
       return;
     }
     if (!selection || committing || annotationStore.draft) return;
     committing = true;
     commitError = null;
-    // Tracer 04: ship the editor's annotations alongside the crop so
-    // the Rust commit pipeline can flatten them onto the frozen
-    // framebuffer before publishing to the clipboard or the cache.
     const annotations = annotationStore.annotations.map((a) => ({
       id: a.id,
       geometry: a.geometry,
@@ -353,15 +294,10 @@
       });
       if (result.status === "err") {
         commitError = result.error.message;
-        // The backend has already returned the session to Idle and hidden
-        // the overlay on a terminal commit failure. Surface the error in the
-        // companion window so it cannot disappear with the overlay.
         await emit("pixelgrab://commit-failed", { message: result.error.message });
         await showMainWindow();
         return;
       }
-      // Successful commit cleans up the session so a fresh capture
-      // starts with no annotations, no badge counter, and no history.
       selection = null;
       annotationStore.reset();
     } catch {
@@ -376,20 +312,14 @@
     const result = await requestCancel();
     if (result.status === "ok") {
       if (result.data.action === "selection_cleared") {
-        // Staged escape: selection cleared, annotations retained.
         selection = null;
       } else if (result.data.action === "session_cancelled") {
-        // Full cancel: drop the in-flight annotations + draft too.
         selection = null;
         annotationStore.reset();
       }
     }
   }
 
-  /// Tracer-05: native Save As (Ctrl+S). Opens the platform's save
-  /// dialog, flattens the active crop + annotations, and writes a
-  /// PNG. Cancel returns Ok(None); a write failure is surfaced as a
-  /// categorical kind string.
   async function onSaveAs() {
     if (captureMode === "video") return;
     if (!selection || committing || annotationStore.draft) return;
@@ -419,7 +349,6 @@
         lastSaveAsPath = result.data.path;
         saveAsError = null;
       } else {
-        // User cancelled — session is unchanged.
         lastSaveAsPath = null;
       }
     } catch {
@@ -639,9 +568,6 @@
       inset 0 1px 0 rgba(255, 255, 255, 0.08);
     pointer-events: auto;
   }
-  /* The mode bar sits top-centre (on the primary display once the
-     monitor layout is known), where a capture tool's mode switch is
-     expected. */
   .hint {
     top: 0.75rem;
     left: 50%;
@@ -691,7 +617,6 @@
     cursor: wait;
     opacity: 0.6;
   }
-  /* The chosen mode is filled and bold, not only recoloured. */
   .mode[aria-checked="true"] {
     color: #ffffff;
     font-weight: 700;

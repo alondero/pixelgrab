@@ -31,9 +31,6 @@ fn synthetic_capture_without_root_falls_back_to_data_url() {
 
 #[test]
 fn startup_attach_routes_capture_frames_to_asset_files() {
-    // Regression: production startup set only the metadata cache root, so
-    // the capture platform never wrote frame files and every production
-    // capture shipped a multi-megabyte base64 data URL instead.
     let fs = IsolatedFilesystem::new("startup-attach").expect("fs");
     let platform: Arc<dyn PixelGrabPlatform> = Arc::new(SyntheticPlatform::new());
     let cache = pixelgrab_lib::cache::Cache::new();
@@ -55,9 +52,6 @@ fn startup_attach_routes_capture_frames_to_asset_files() {
 
 #[test]
 fn synthetic_capture_with_root_returns_local_asset_path() {
-    // Issue #63: with a configured cache root the freeze frame is
-    // persisted once and the resolution carries its file path — the
-    // multi-megabyte base64 payload never crosses IPC.
     let fs = IsolatedFilesystem::new("synthetic-asset-transport").expect("fs");
     let synthetic = Arc::new(SyntheticPlatform::new());
     synthetic.set_cache_root(fs.root().to_path_buf());
@@ -76,7 +70,6 @@ fn synthetic_capture_with_root_returns_local_asset_path() {
     let path = std::path::PathBuf::from(&resolution.asset_url);
     assert!(path.exists(), "frame file exists under frames/");
     assert!(path.starts_with(fs.root()));
-    // The frame decodes as a PNG.
     let bytes = std::fs::read(&path).expect("read frame");
     assert!(bytes.starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]));
 }
@@ -125,14 +118,8 @@ fn downcast_returns_synthetic() {
     let platform: Arc<dyn PixelGrabPlatform> = synthetic.clone();
     let downcast = SyntheticPlatform::downcast(platform).expect("synthetic");
     assert!(Arc::ptr_eq(&downcast, &synthetic));
-    // drop the downcasted Arc explicitly so the type-id check is exercised
     drop(downcast);
 }
-
-// =====================================================================
-// External drag (tracer-09). The synthetic drag source lives on the
-// same synthetic platform, so the drag tests live in this seam.
-// =====================================================================
 
 struct DragRepo {
     _fs: IsolatedFilesystem,
@@ -143,7 +130,6 @@ impl DragRepo {
     fn new(label: &str) -> Self {
         let fs = IsolatedFilesystem::new(label).expect("isolated fs");
         let png = fs.root().join("capture.png");
-        // PNG signature so the file handle is real.
         std::fs::write(&png, b"\x89PNG\r\n\x1a\n").expect("write png");
         Self { _fs: fs, png }
     }
@@ -296,9 +282,6 @@ fn outcome_plan_translates_to_wire_outcome() {
 #[test]
 fn cancel_rejected_cancelled_and_failed_retain_card() {
     use pixelgrab_contracts::drag::DragOutcome;
-    // The "dismiss card" rule is the only one that drives UX; the
-    // other three outcomes must return false so the shelf keeps the
-    // card for retry.
     for outcome in [
         DragOutcome::Rejected,
         DragOutcome::Cancelled,

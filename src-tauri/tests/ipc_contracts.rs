@@ -180,8 +180,6 @@ fn commit_intent_carries_annotation_list() {
         to_clipboard: true,
         save_as: false,
     };
-    // Round-trip via JSON to confirm every annotation survives the
-    // wire shape (camelCase + nested enum tags).
     let json = serde_json::to_string(&intent).expect("serialize");
     let parsed: RequestCommitIntent = serde_json::from_str(&json).expect("deserialize");
     assert_eq!(parsed.annotations.len(), 3);
@@ -198,8 +196,6 @@ fn commit_intent_carries_annotation_list() {
         AnnotationGeometry::NumberedBadge { .. }
     ));
     assert_eq!(parsed.annotations[2].number, Some(1));
-    // camelCase field names must be on the wire (the frontend mirror
-    // in `src/lib/ipc/types.ts` asserts the same shape).
     assert!(json.contains("\"zOrder\""));
     assert!(json.contains("\"color\":\"red\""));
 }
@@ -274,7 +270,6 @@ fn text_and_blur_annotations_round_trip_via_json() {
 #[test]
 fn save_capture_as_request_round_trips() {
     use pixelgrab_contracts::ipc::SaveCaptureAsRequest;
-    // Revision saves export the whole source, so the wire shape carries no crop.
     let req = SaveCaptureAsRequest {
         source_shelf_id: Some("editor-source".into()),
         crop: None,
@@ -289,7 +284,6 @@ fn save_capture_as_request_round_trips() {
     assert_eq!(parsed.source_shelf_id.as_deref(), Some("editor-source"));
     assert!(parsed.crop.is_none());
 
-    // A session save keeps its crop on the wire.
     let session = SaveCaptureAsRequest {
         source_shelf_id: None,
         crop: Some(PhysicalBounds::from_xywh(0, 0, 200, 100)),
@@ -340,10 +334,6 @@ fn capture_resolution_known_format() {
     assert!(json.contains("\"captureId\""));
     assert!(json.contains("\"capturedAtMs\""));
 }
-
-// ---------------------------------------------------------------------------
-// Tracer-10 contract pair tests for the reopen / revision IPC payloads.
-// ---------------------------------------------------------------------------
 
 #[test]
 fn open_revision_intent_serialises_camel_case() {
@@ -411,7 +401,6 @@ fn revision_context_dto_round_trips() {
     assert!(json.contains("\"locks\":[\"shelf\",\"editor\"]"));
     let parsed: RevisionContext = serde_json::from_str(&json).expect("parse");
     assert_eq!(parsed, context);
-    // The schema version is pinned even after the round-trip.
     assert_eq!(parsed.revision.schema_version, REVISION_SCHEMA_VERSION);
 }
 
@@ -548,12 +537,6 @@ fn commit_revision_result_carries_commit_outcome() {
 
 #[test]
 fn shelf_card_view_round_trips() {
-    // The `ShelfCardView` is the payload of the
-    // `pixelgrab://shelf-updated` event. The TypeScript mirror in
-    // `src/lib/shelf/types.ts` asserts the same shape; this is the
-    // Rust-side companion. The view is built via the `From<&CacheEntry>`
-    // impl so this test exercises the canonical conversion path the
-    // IPC layer uses (`emit_shelf_updated` calls `ShelfCardView::from`).
     let entry = pixelgrab_contracts::CacheEntry {
         capture_id: "capture-id".to_string(),
         shelf_id: "shelf-id".to_string(),
@@ -576,7 +559,6 @@ fn shelf_card_view_round_trips() {
     };
     let view: pixelgrab_lib::shelf::ShelfCardView = (&entry).into();
     let json = serde_json::to_string(&view).expect("serialize");
-    // Field names must be camelCase on the wire.
     assert!(json.contains("\"shelfId\""));
     assert!(json.contains("\"captureId\""));
     assert!(json.contains("\"pngPath\""));
@@ -584,13 +566,9 @@ fn shelf_card_view_round_trips() {
     assert!(json.contains("\"createdAtMs\":1700000000000"));
     assert!(json.contains("\"bounds\""));
     assert!(json.contains("\"metadata\""));
-    // The projection drops `bitmap_path`, `size`, `last_access_at_ms`,
-    // and `monitor_id` — they must NOT appear on the wire so the
-    // frontend contract stays slim.
     assert!(!json.contains("\"bitmapPath\""));
     assert!(!json.contains("\"lastAccessAtMs\""));
     assert!(!json.contains("\"monitorId\""));
-    // Round-trip.
     let parsed: pixelgrab_lib::shelf::ShelfCardView =
         serde_json::from_str(&json).expect("deserialize");
     assert_eq!(parsed.shelf_id, view.shelf_id);
@@ -600,19 +578,11 @@ fn shelf_card_view_round_trips() {
 
 #[test]
 fn shelf_cleared_event_round_trips() {
-    // The `ShelfClearedEvent` is the payload of the
-    // `pixelgrab://shelf-cleared` event. The TypeScript mirror in
-    // `src/lib/shelf/types.ts` asserts the same shape; this is the
-    // Rust-side companion. Without this test a `shelf_id` ↔
-    // `shelfId` rename would slip past CI silently because both
-    // sides declare the field inline.
     let event = pixelgrab_lib::shelf::ShelfClearedEvent {
         shelf_id: "shelf-id".to_string(),
     };
     let json = serde_json::to_string(&event).expect("serialize");
-    // Field names must be camelCase on the wire.
     assert!(json.contains("\"shelfId\":\"shelf-id\""));
-    // Round-trip.
     let parsed: pixelgrab_lib::shelf::ShelfClearedEvent =
         serde_json::from_str(&json).expect("deserialize");
     assert_eq!(parsed.shelf_id, event.shelf_id);
@@ -620,9 +590,6 @@ fn shelf_cleared_event_round_trips() {
 
 #[test]
 fn start_shelf_drag_intent_serialises_camel_case() {
-    // Issue #63: the frontend only names the shelf card; the Rust
-    // core builds the OLE payload from the committed cache entry so
-    // the heavy PNG / BGRA bytes never cross the IPC boundary.
     let intent = StartShelfDragIntent {
         shelf_id: "shelf-1".into(),
         dismiss_on_accepted: true,

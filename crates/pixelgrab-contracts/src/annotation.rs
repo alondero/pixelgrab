@@ -383,8 +383,6 @@ impl Annotation {
         radius: u32,
         z_order: i32,
     ) -> Self {
-        // Color + stroke are ignored by the blur rasterizer but kept
-        // on the wire for shape uniformity with the other variants.
         Self {
             id,
             geometry: AnnotationGeometry::Blur {
@@ -400,8 +398,6 @@ impl Annotation {
     }
 }
 
-// Re-export the physical types from the coordinate module so this file
-// is self-contained for downstream callers.
 pub use crate::coordinate::{PhysicalPoint, PhysicalSize};
 use crate::raster;
 
@@ -429,8 +425,6 @@ pub fn flatten_annotations(rgba: &[u8], size: PhysicalSize, annotations: &[Annot
         "flatten_annotations: rgba buffer length does not match declared size",
     );
     let mut sorted: Vec<&Annotation> = annotations.iter().collect();
-    // Highlights mark the screenshot itself, so they flatten beneath
-    // every other kind regardless of z-order.
     sorted.sort_by_key(|a| {
         let above_highlights = !matches!(a.geometry, AnnotationGeometry::Highlight { .. });
         (above_highlights, a.z_order, a.id.0)
@@ -527,7 +521,7 @@ mod tests {
             PhysicalSize::new(3, 3),
             AnnotationColor::Blue,
             AnnotationStroke::Thin,
-            0, // earlier z_order
+            0,
         );
         let a3 = Annotation::arrow(
             AnnotationId(3),
@@ -537,17 +531,12 @@ mod tests {
             AnnotationStroke::Thin,
             5,
         );
-        // Insert out of order: a1 (z=5), a2 (z=0), a3 (z=5).
         let out = flatten_annotations(&rgba, size, &[a1.clone(), a2.clone(), a3.clone()]);
-        // The rectangle's blue stroke must appear in the output — i.e.
-        // z=0 paints first. The 5x5 area around (2,2) should now contain
-        // non-zero bytes.
         let (r, _, _, _) = pixel_at(&out, 10, 2, 2);
         assert!(
             r > 0 || pixel_at(&out, 10, 2, 2).1 > 0,
             "rectangle with z=0 must be rasterized"
         );
-        // Determinism: rerun yields the same bytes.
         let again = flatten_annotations(&rgba, size, &[a1, a2, a3]);
         assert_eq!(out, again);
     }
@@ -589,7 +578,6 @@ mod tests {
             first, second,
             "identical input must produce identical output"
         );
-        // Output must differ from the input (annotations actually painted).
         assert_ne!(first, rgba);
     }
 
@@ -607,8 +595,6 @@ mod tests {
             0,
         );
         paint_annotation(&src, &mut rgba, size, &ann);
-        // Top-left corner (2,3) should be red; interior (4,4) should
-        // remain transparent because tracer-04 ships unfilled rectangles.
         let (r, g, b, a) = pixel_at(&rgba, 20, 2, 3);
         assert_eq!((r, g, b, a), (0xE5, 0x3B, 0x3B, 0xFF));
         let (_, _, _, a_mid) = pixel_at(&rgba, 20, 4, 4);
@@ -629,10 +615,8 @@ mod tests {
             0,
         );
         paint_annotation(&src, &mut rgba, size, &ann);
-        // A pixel mid-line should be painted (line passes through (10, 10)).
         let (_, g, _, _) = pixel_at(&rgba, 30, 10, 10);
         assert!(g > 0, "mid-line must be painted green");
-        // A pixel at the arrowhead should also be painted.
         let (_, g_tip, _, _) = pixel_at(&rgba, 30, 20, 20);
         assert!(g_tip > 0, "tip pixel must be painted");
     }
@@ -652,17 +636,13 @@ mod tests {
             0,
         );
         paint_annotation(&src, &mut rgba, size, &ann);
-        // The disc body is the badge colour.
         assert_eq!(
             pixel_at(&rgba, 60, 18, 30),
             AnnotationColor::Blue.rgba(),
             "badge body must be the fill colour"
         );
-        // The ring just inside the disc boundary contrasts with the fill:
-        // white on the dark blue badge.
         let (r, g, b, _) = pixel_at(&rgba, 60, 30, 30 + BADGE_RADIUS_PX - 2);
         assert_eq!((r, g, b), (0xFF, 0xFF, 0xFF), "badge ring must contrast");
-        // The numeral is drawn in the same contrast ink near the centre.
         let mut numeral_pixels = 0;
         for y in 22..38 {
             for x in 22..38 {
@@ -673,7 +653,6 @@ mod tests {
             }
         }
         assert!(numeral_pixels > 10, "badge numeral must be painted");
-        // Outside the disc nothing is touched.
         assert_eq!(pixel_at(&rgba, 60, 2, 2), (0, 0, 0, 0));
     }
 
@@ -704,13 +683,10 @@ mod tests {
     fn empty_annotation_list_returns_source_buffer() {
         let size = PhysicalSize::new(4, 4);
         let mut rgba = vec![0xAAu8; 4 * 4 * 4];
-        // Add a sentinel value to prove identity.
         rgba[10] = 0x77;
         let out = flatten_annotations(&rgba, size, &[]);
         assert_eq!(out, rgba);
     }
-
-    // --- Tracer-05 text + blur tests --------------------------------
 
     /// Build an RGBA buffer where the interior of the `text_box` is
     /// uniformly bright (white) and the rest is uniformly dark
@@ -721,7 +697,7 @@ mod tests {
         for y in 0..h {
             for x in 0..w {
                 let idx = ((y * w + x) as usize) * 4;
-                rgba[idx + 3] = 0xFF; // alpha opaque
+                rgba[idx + 3] = 0xFF;
                 if x >= box_origin.x as u32
                     && x < (box_origin.x + box_size.width as i32) as u32
                     && y >= box_origin.y as u32
@@ -773,7 +749,6 @@ mod tests {
     #[test]
     fn text_paints_colour_with_contrast_outline() {
         let size = PhysicalSize::new(160, 60);
-        // Red is a dark fill: white outline, even on a white background.
         let src = opaque(160, 60, 0x80);
         let ann = text_annotation("Hi", AnnotationColor::Red, AnnotationStroke::Medium);
         let out = flatten_annotations(&src, size, &[ann]);
@@ -787,7 +762,6 @@ mod tests {
             "dark text needs a light outline"
         );
 
-        // Yellow is a bright fill: dark outline.
         let ann = text_annotation("Hi", AnnotationColor::Yellow, AnnotationStroke::Medium);
         let out = flatten_annotations(&src, size, &[ann]);
         assert!(
@@ -809,7 +783,6 @@ mod tests {
                 (r, g, b) != (0x80, 0x80, 0x80)
             })
         };
-        // 20 px font, 25 px line height, 4 px origin + 4 px padding.
         assert!((8..33).any(&row_has_ink), "first line must paint");
         assert!((36..58).any(&row_has_ink), "second line must paint");
         assert!(!(70..90).any(&row_has_ink), "nothing below the second line");
@@ -897,7 +870,6 @@ mod tests {
                 let idx = ((y * w + x) as usize) * 4;
                 src[idx + 3] = 0xFF;
                 if x == 10 && (5..15).contains(&y) {
-                    // Single-column "secret" — only one pixel wide.
                     src[idx] = 0xFF;
                     src[idx + 1] = 0x00;
                     src[idx + 2] = 0xFF;
@@ -913,13 +885,10 @@ mod tests {
             AnnotationId(1),
             PhysicalPoint::new(5, 5),
             PhysicalSize::new(10, 10),
-            4, // 9×9 kernel
+            4,
             0,
         );
         paint_annotation(&src, &mut rgba, size, &ann);
-        // No pixel in the blur region may be the pure-secret magenta.
-        // The blur kernel's mean of (1 magenta + 80 gray) / 81 ≈ gray,
-        // so the output's R channel stays near 0x40.
         for y in 5..15 {
             for x in 5..15 {
                 let (r, g, b, _) = pixel_at(&rgba, w, x, y);
@@ -938,10 +907,8 @@ mod tests {
         let w = 20u32;
         let h = 10u32;
         let size = PhysicalSize::new(w, h);
-        // All bright source for an unambiguous mean.
         let src = vec![0xFFu8; (w * h * 4) as usize];
         let mut rgba = src.clone();
-        // Blur extends to x=30 (past the right edge).
         let ann = Annotation::blur(
             AnnotationId(1),
             PhysicalPoint::new(15, 0),
@@ -950,9 +917,6 @@ mod tests {
             0,
         );
         paint_annotation(&src, &mut rgba, size, &ann);
-        // The right-edge pixels (x=19) must average bright source +
-        // out-of-bounds (clipped). They should be bright (R=0xFF)
-        // because every in-bounds sample is bright.
         let (r, _, _, _) = pixel_at(&rgba, w, 19, 5);
         assert_eq!(r, 0xFF, "clipped average of bright pixels must be bright");
     }
@@ -970,7 +934,6 @@ mod tests {
         let size = PhysicalSize::new(w, h);
         let src = vec![0u8; (w * h * 4) as usize];
         let annotations = vec![
-            // An arrow at z=0 that lies *under* the blur region.
             Annotation::arrow(
                 AnnotationId(1),
                 PhysicalPoint::new(2, 10),
@@ -979,7 +942,6 @@ mod tests {
                 AnnotationStroke::Medium,
                 0,
             ),
-            // A blur at z=1 covering the arrow.
             Annotation::blur(
                 AnnotationId(2),
                 PhysicalPoint::new(0, 0),
@@ -989,9 +951,6 @@ mod tests {
             ),
         ];
         let out = flatten_annotations(&src, size, &annotations);
-        // No green pixel (the arrow colour) may survive inside the
-        // blur region. The arrow's green is at the centre column; the
-        // blur region covers the entire buffer.
         for y in 0..h {
             for x in 0..w {
                 let (_r, g, _b, _) = pixel_at(&out, w, x, y);
@@ -1073,8 +1032,6 @@ mod tests {
     /// a regression that happens to satisfy one geometry is caught.
     #[test]
     fn blur_leak_guard_at_multiple_secret_widths() {
-        // (src_w, src_h, blur_x, blur_y, blur_w, blur_h, blur_radius,
-        //  secret_x, secret_width)
         type Case = (u32, u32, u32, u32, u32, u32, u32, u32, u32);
         let cases: [Case; 4] = [
             (30, 20, 5, 5, 10, 10, 4, 10, 1),
@@ -1084,16 +1041,6 @@ mod tests {
         ];
         for (src_w, src_h, bx, by, bw, bh, radius, secret_x, secret_w) in cases {
             let size = PhysicalSize::new(src_w, src_h);
-            // Source: dark gray background with a high-contrast
-            // magenta block spanning the blur region. We pick the
-            // blur centre as the secret so the average stays magenta
-            // — every test pixel must show a non-magenta average
-            // *because* the blur replaces the source in `dst`, never
-            // because the surrounding gray dilutes a thin line.
-            // The blur rasterizer sampling from `src` and writing
-            // to `dst` is what we're guarding: the surrounding
-            // background is part of the test that the blur region
-            // gets replaced.
             let cy = by + bh / 2;
             let mut src = vec![0u8; (src_w * src_h * 4) as usize];
             for y in 0..src_h {
@@ -1125,7 +1072,6 @@ mod tests {
                 0,
             );
             paint_annotation(&src, &mut rgba, size, &ann);
-            // No pixel inside the blur region may be pure magenta.
             for y in by..by + bh {
                 for x in bx..bx + bw {
                     let (r, g, b, _) = pixel_at(&rgba, src_w, x, y);
@@ -1145,11 +1091,6 @@ mod tests {
     #[test]
     fn joint_text_and_blur_export_path() {
         let size = PhysicalSize::new(80, 60);
-        // Thin magenta "secret" line under the blur region so the
-        // 9×9 box-blur kernel averages mostly gray plus one column
-        // of magenta. The pure-magenta leak detection still holds
-        // because a uniform-secret block would simply average back
-        // to itself (no leak to detect).
         let mut src = vec![0u8; (80 * 60 * 4) as usize];
         for y in 0..60u32 {
             for x in 0..80u32 {
@@ -1185,7 +1126,6 @@ mod tests {
             ),
         ];
         let out = flatten_annotations(&src, size, &annotations);
-        // Blur region: no pure magenta survives.
         for y in 20..40 {
             for x in 30..60 {
                 let (r, g, b, _) = pixel_at(&out, 80, x, y);
@@ -1195,9 +1135,6 @@ mod tests {
                 );
             }
         }
-        // Text region must contain non-zero bytes (text actually
-        // painted). The plate + glyphs leave a fingerprint even
-        // when the source is uniform gray.
         let mut text_nonzero = 0;
         for y in 5..19u32 {
             for x in 5..55u32 {
@@ -1229,12 +1166,7 @@ mod tests {
             AnnotationStroke::Thin,
             0,
         );
-        // The renderer reads the geometry verbatim, so the same
-        // bytes come out whether the rectangle was drawn at 10×6
-        // or grown via the "se" handle.
         let out = flatten_annotations(&src, size, &[resized]);
-        // The new right edge (x = 12) must be painted mid-height, clear
-        // of the rounded corners.
         let idx = (6 * 20 + 12) as usize * 4;
         let r = out[idx];
         let g = out[idx + 1];
@@ -1258,7 +1190,6 @@ mod tests {
             AnnotationStroke::Medium,
             0,
         );
-        // Tracer-06 translate: move the arrow 20 px right and down.
         match &mut arrow.geometry {
             AnnotationGeometry::Arrow { tail, tip } => {
                 tail.x += 20;
@@ -1269,7 +1200,6 @@ mod tests {
             _ => unreachable!(),
         }
         let out = flatten_annotations(&src, size, &[arrow]);
-        // The new mid-point (25, 25) should be painted green.
         let idx = ((25 * 40 + 25) as usize) * 4;
         assert!(
             out[idx + 1] > 0,
@@ -1292,8 +1222,6 @@ mod tests {
             AnnotationStroke::Thin,
             0,
         );
-        // Tracer-06: only the body's translate handle is exposed for
-        // badges. Moving the centre must shift the painted pixel.
         match &mut badge.geometry {
             AnnotationGeometry::NumberedBadge { center, .. } => {
                 center.x += 20;
@@ -1302,7 +1230,6 @@ mod tests {
             _ => unreachable!(),
         }
         let out = flatten_annotations(&src, size, &[badge]);
-        // Old centre (20, 20) should NOT be painted.
         let old_idx = ((20 * 60 + 20) as usize) * 4;
         let or = out[old_idx];
         let og = out[old_idx + 1];
@@ -1312,7 +1239,6 @@ mod tests {
             (0, 0, 0),
             "old badge centre must be empty after translate"
         );
-        // New centre (40, 40) must be painted (blue).
         let new_idx = ((40 * 60 + 40) as usize) * 4;
         let nb = out[new_idx + 2];
         assert!(nb > 0, "new badge centre must be painted blue");
@@ -1351,8 +1277,6 @@ mod tests {
             4,
             0,
         );
-        // Tracer-06 resize: shrink the blur region to 12×12 so the
-        // secret column is still under the kernel.
         match &mut blur.geometry {
             AnnotationGeometry::Blur {
                 size: blur_size, ..
@@ -1363,7 +1287,6 @@ mod tests {
             _ => unreachable!(),
         }
         let out = flatten_annotations(&src, size, &[blur]);
-        // No pure magenta survives inside the resized blur region.
         for y in 5..17 {
             for x in 10..22 {
                 let idx = ((y * w + x) as usize) * 4;
@@ -1392,7 +1315,6 @@ mod tests {
             AnnotationStroke::Thin,
             0,
         );
-        // Two growth steps: 10×8 → 14×10 → 18×12.
         for w in [14u32, 18u32] {
             match &mut a.geometry {
                 AnnotationGeometry::Rectangle { size, .. } => {
@@ -1403,9 +1325,6 @@ mod tests {
             }
         }
         let out_a = flatten_annotations(&src, size, &[a.clone()]);
-        // Match against a freshly-constructed rectangle with the same
-        // final geometry — proves the rasterizer consumes the
-        // geometry verbatim regardless of how it was produced.
         let b = Annotation::rectangle(
             AnnotationId(1),
             PhysicalPoint::new(2, 2),
@@ -1429,10 +1348,6 @@ mod tests {
     fn z_order_mutations_flatten_in_resolved_order() {
         let size = PhysicalSize::new(20, 20);
         let src = vec![0u8; (20 * 20 * 4) as usize];
-        // Build two arrows then re-order via the bring-to-front
-        // semantic: a.zOrder starts low, b.zOrder starts high; after
-        // bring-to-front, the rasterizer must still paint the
-        // (id, z) pair in the same order.
         let mut a = Annotation::arrow(
             AnnotationId(1),
             PhysicalPoint::new(0, 0),
@@ -1449,12 +1364,9 @@ mod tests {
             AnnotationStroke::Thin,
             10,
         );
-        // Simulate "bring to front" by raising z beyond the max.
         a.z_order = 20;
         b.z_order = 5;
         let out = flatten_annotations(&src, size, &[a.clone(), b.clone()]);
-        // The lower z-order arrow (b at z=5) must paint first.
-        // The pixels at x=11..15 (b's line) should be green, not red.
         let mut found_green = false;
         for x in 10u32..16u32 {
             let idx = (x as usize) * 4;
@@ -1469,8 +1381,6 @@ mod tests {
             "green (z=5) arrow must paint at the resolved z-order"
         );
     }
-
-    // --- Shape quality and the newer annotation kinds --------------------
 
     /// Strokes are anti-aliased: a diagonal line has partially covered
     /// edge pixels instead of a hard staircase.
@@ -1532,10 +1442,8 @@ mod tests {
         );
         let out = flatten_annotations(&src, size, &[ann]);
         let (r, g, b, _) = AnnotationColor::Green.rgba();
-        // Leftmost and topmost points of the outline.
         assert_eq!(pixel_at(&out, 80, 10, 30), (r, g, b, 0xFF));
         assert_eq!(pixel_at(&out, 80, 40, 10), (r, g, b, 0xFF));
-        // Centre and bounding-box corner stay untouched.
         assert_eq!(pixel_at(&out, 80, 40, 30), (0, 0, 0, 0xFF));
         assert_eq!(pixel_at(&out, 80, 11, 11), (0, 0, 0, 0xFF));
     }
@@ -1546,7 +1454,6 @@ mod tests {
     fn highlight_multiplies_instead_of_covering() {
         let size = PhysicalSize::new(40, 20);
         let mut src = opaque(40, 20, 0xFF);
-        // A black "glyph" pixel under the highlight.
         let idx = (10 * 40 + 20) * 4;
         src[idx..idx + 3].copy_from_slice(&[0, 0, 0]);
         let ann = Annotation::highlight(

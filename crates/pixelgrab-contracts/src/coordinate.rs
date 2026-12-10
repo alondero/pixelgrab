@@ -284,15 +284,13 @@ mod tests {
 
     #[test]
     fn client_to_physical_uses_capture_origin_offset() {
-        // Capture buffer does not start at virtual-desktop origin (0, 0);
-        // the conversion must still produce the correct physical origin.
         let capture = PhysicalBounds::from_xywh(100, 200, 1920, 1080);
         let stage = ClientSize::new(960.0, 540.0);
         let client =
             ClientBounds::new(ClientPoint::new(120.0, 60.0), ClientSize::new(480.0, 240.0));
         let physical = transform::client_to_physical(&client, capture, stage);
-        assert_eq!(physical.origin.x, 340); // 100 + 240
-        assert_eq!(physical.origin.y, 320); // 200 + 120
+        assert_eq!(physical.origin.x, 340);
+        assert_eq!(physical.origin.y, 320);
         assert_eq!(physical.size.width, 960);
         assert_eq!(physical.size.height, 480);
     }
@@ -385,9 +383,6 @@ mod tests {
 
     #[test]
     fn capture_buffer_to_physical_round_trip() {
-        // Subtracting the capture origin then adding it back returns the
-        // original physical selection. The negative-origin layout is the
-        // relevant case for tracer-03; the round-trip must preserve it.
         let origin = PhysicalPoint::new(-1920, -200);
         let physical = PhysicalBounds::from_xywh(-1910, 100, 1920, 1080);
         let buffer = transform::physical_to_capture_buffer(&physical, origin);
@@ -397,8 +392,6 @@ mod tests {
 
     #[test]
     fn project_to_capture_buffer_clamps_outside() {
-        // A selection that lies entirely outside the captured buffer
-        // collapses to empty bounds instead of leaking negative coordinates.
         let origin = PhysicalPoint::new(0, 0);
         let buffer_size = PhysicalSize::new(1920, 1080);
         let physical = PhysicalBounds::from_xywh(2000, 1100, 50, 50);
@@ -408,8 +401,6 @@ mod tests {
 
     #[test]
     fn project_to_capture_buffer_keeps_partial_overlap() {
-        // A selection that straddles the buffer edge is clipped to the
-        // overlap rather than rejected outright.
         let origin = PhysicalPoint::new(0, 0);
         let buffer_size = PhysicalSize::new(1920, 1080);
         let physical = PhysicalBounds::from_xywh(1900, 1060, 40, 40);
@@ -432,9 +423,6 @@ mod tests {
 
     #[test]
     fn monitor_to_capture_buffer_clamps_to_buffer() {
-        // A monitor whose bounds exceed the captured buffer (e.g. a
-        // topology that has shrunk since the descriptor was cached) is
-        // clamped to the buffer extents rather than overflowing.
         let origin = PhysicalPoint::new(0, 0);
         let buffer_size = PhysicalSize::new(1920, 1080);
         let monitor = PhysicalBounds::from_xywh(1800, 1000, 500, 400);
@@ -447,15 +435,12 @@ mod tests {
 
     #[test]
     fn physical_to_logical_applies_scale_factor() {
-        // 100% scale: divisions are identity.
         let origin = PhysicalPoint::new(1920, 1080);
         let out = transform::physical_to_logical(&origin, 1.0);
         assert_eq!(out, origin);
-        // 200% scale: logical pixels are half the physical pixels.
         let origin = PhysicalPoint::new(1920, 1080);
         let out = transform::physical_to_logical(&origin, 2.0);
         assert_eq!(out, PhysicalPoint::new(960, 540));
-        // 125% scale: round-half-away-from-zero.
         let origin = PhysicalPoint::new(1250, 0);
         let out = transform::physical_to_logical(&origin, 1.25);
         assert_eq!(out, PhysicalPoint::new(1000, 0));
@@ -463,7 +448,6 @@ mod tests {
 
     #[test]
     fn physical_size_to_logical_zero_scale_factor_falls_back() {
-        // A zero or invalid scale factor must not divide by zero.
         let size = PhysicalSize::new(1920, 1080);
         let out = transform::physical_size_to_logical(size, 0.0);
         assert_eq!(out, size);
@@ -482,9 +466,6 @@ pub mod transform {
         if !value.is_finite() {
             return 0;
         }
-        // f64::round ties away from zero, which matches the "physical pixel
-        // ownership" rule documented in ADR-0003: every fractional component
-        // is resolved to the nearest pixel.
         let rounded = value.round();
         if rounded >= i32::MAX as f64 {
             i32::MAX
@@ -622,9 +603,6 @@ pub mod transform {
             monitor_bounds.size.width,
             monitor_bounds.size.height,
         );
-        // Clamp to the buffer: the source rectangle can't lie outside the
-        // destination, and we want the largest axis-aligned rectangle we
-        // can blit without copying pixel data that doesn't exist.
         let extent = PhysicalBounds::from_xywh(0, 0, buffer_size.width, buffer_size.height);
         projected.clamped_to(&extent)
     }

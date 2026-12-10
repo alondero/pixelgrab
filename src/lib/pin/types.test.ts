@@ -1,8 +1,3 @@
-// Contract-mirror tests for the pin wire shapes. The Rust-side fields
-// are checked in `src-tauri/tests/ipc_contracts.rs`; this file mirrors
-// the same field names on the TypeScript side so a rename on one side
-// without a matching rename on the other fails the test.
-
 import { describe, expect, it } from "vitest";
 
 import { PIN_LIMITS, type PinCommand, type PinViewModel } from "./types";

@@ -90,9 +90,6 @@ impl PinRegistry {
         let transform = PinTransform::at(position, source_size);
         let id = PinId(Uuid::new_v4().to_string());
 
-        // Capacity check before we acquire the cache lock — the lock is
-        // an external resource and we don't want to charge a ref when we
-        // have no slot to put the pin in.
         {
             let inner = self.inner.lock();
             if inner.pins.len() >= MAX_PINS {
@@ -103,10 +100,6 @@ impl PinRegistry {
             }
         }
 
-        // Acquire the cache lock. A double-open (re-pin of the same
-        // capture) reports `false` here — the provider's reference count
-        // holds the lock once for both pins. The guard is the sole
-        // release path: each pin closes its own ref.
         self.lock_provider.acquire(&source.capture_id);
         let lock = PinLockGuard::new(self.lock_provider.clone(), source.capture_id.clone());
 
@@ -345,10 +338,6 @@ mod tests {
                 initial_position: Some(pixelgrab_contracts::PhysicalPoint::new(100, 100)),
             })
             .expect("open");
-        // The cursor is at the centre of the window. The window is at
-        // (100, 100) with size 200x100, so the cursor's world position is
-        // (200, 150). The image pixel under the cursor before zoom is
-        // `(world_x - position) / zoom = 100 / 1.0 = 100`.
         let cursor_x = view.transform.window_size.width as f32 / 2.0;
         let cursor_y = view.transform.window_size.height as f32 / 2.0;
         let world_x: f32 = view.transform.position.x as f32 + cursor_x;
@@ -368,8 +357,6 @@ mod tests {
             )
             .expect("zoom");
         let after = registry.view(&view.id).expect("view");
-        // The cursor's world position is fixed across the zoom — the
-        // window moves to keep the image pixel under the cursor the same.
         let image_pixel_after_x =
             (world_x - after.transform.position.x as f32) / after.transform.zoom;
         let image_pixel_after_y =
@@ -446,8 +433,6 @@ mod tests {
         let provider = provider();
         let registry = PinRegistry::new(provider.clone());
         let view = registry.open(request("c")).expect("open");
-        // request() places the pin at (40, 40); a drag of (10, -20) lands
-        // it at (50, 20).
         registry
             .apply(&view.id, PinCommand::Drag { dx: 10, dy: -20 })
             .expect("drag");

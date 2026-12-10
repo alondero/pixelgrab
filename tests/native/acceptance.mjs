@@ -1,5 +1,3 @@
-// Opt-in Windows acceptance against the packaged production binary, real IPC,
-// real capture, Windows clipboard/dialogs and OLE. Never run this in CI.
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -225,9 +223,6 @@ try {
     assert.equal(pixels.red > 0, annotated, "Rectangle pixels must match the editable scene");
   }
 
-  // --- native OLE drag into a controlled receiver ------------------------
-  // Drags `surface` from the shelf onto a topmost WinForms receiver and
-  // returns the first dropped file path.
   async function dragToReceiver(surface) {
     const dropResult = join(root, `drop-${Date.now()}.json`);
     const receiver = startHelper("receiver", ["-OutputPath", dropResult]);
@@ -248,8 +243,6 @@ try {
         });
         return Number(stdout.trim());
       };
-      // A Windows notification toast can sit over the shelf's corner; wait
-      // for it to time out so the press reaches the shelf.
       try {
         await until(async () => (await ownerAt(fromX, fromY)) === app.pid, "covered");
       } catch {
@@ -264,7 +257,6 @@ try {
             "dismiss any Windows notification and rerun",
         );
       }
-      // Never drop into the user's own applications: the receiver must own the target.
       await until(
         async () => (await ownerAt("300", "220")) === receiver.pid,
         "The drop receiver is not the window under the drop point",
@@ -281,7 +273,6 @@ try {
     }
   }
 
-  // --- video delivery: Copy and drag hand over the MP4 itself -------------
   async function deliverRecordedVideo(card) {
     const sameFile = (a, b) =>
       a.replaceAll("/", "\\").toLowerCase() === b.replaceAll("/", "\\").toLowerCase();
@@ -302,7 +293,6 @@ try {
     console.info("PASS video card Copy and drag deliver the MP4 file to Windows applications");
   }
 
-  // --- region video recording -------------------------------------------
   async function recordRegionVideo() {
     const existing = new Set((await cards()).map((c) => c.shelfId));
     const before = existing.size;
@@ -330,7 +320,6 @@ try {
         "Windows cannot read the controlled desktop; wake/connect the display before native acceptance",
       );
 
-      // Select a region in video mode; resolves with the recording controls.
       async function startRecording() {
         await main.getByTestId("record-area").evaluate((button) => button.click());
         await overlay.waitForFunction(() => document.body.textContent.includes("Drag to record"), {
@@ -345,15 +334,12 @@ try {
         await overlay.mouse.down();
         await overlay.mouse.move(440, 380, { steps: 14 });
         await overlay.mouse.up();
-        // Ready-to-record: the release frames the area; Record starts it.
         await overlay.getByTestId("start-recording").click();
         const live = () =>
           context.pages().find((p) => p.url().includes("recorder.html") && !p.isClosed());
         try {
           await until(async () => Boolean(live()), "Recording controls did not open");
         } catch (error) {
-          // Report what the user would see; the overlay text carries any
-          // start failure, and the status shows whether a recording began.
           const overlayText = await overlay
             .evaluate(() => document.body.innerText)
             .catch(() => "(overlay unavailable)");
@@ -369,7 +355,6 @@ try {
         return hud;
       }
 
-      // Cancel discards the recording: no card, nothing left active.
       const cancelled = await startRecording();
       await delay(1000);
       await cancelled.getByTestId("recording-cancel").click();
@@ -383,7 +368,6 @@ try {
       );
       console.info("PASS cancelled region recording is discarded without a shelf card");
 
-      // Record, pause, resume, stop: paused time must not reach the video.
       const hud = await startRecording();
       const started = Date.now();
       await delay(1200);
@@ -406,7 +390,6 @@ try {
         "Recorded video was not delivered",
       );
 
-      // The shelf queue is newest-first, so select the card that is new.
       const card = (await cards()).find((c) => !existing.has(c.shelfId));
       assert.equal(card.mediaKind, "video", "Shelf card must be a video");
       assert.ok(card.durationMs >= 500, "Recorded video must have a real duration");
@@ -421,8 +404,6 @@ try {
       );
       assert.ok(mp4.includes(Buffer.from("moov")), "MP4 must contain a moov box");
       assert.ok(mp4.includes(Buffer.from("avc1")), "MP4 must contain an H.264 sample entry");
-      // A still screen must still record for its real duration: read the
-      // playback length from the movie header rather than trusting the card.
       const mvhd = mp4.indexOf(Buffer.from("mvhd"));
       assert.ok(mvhd > 0, "MP4 must contain a movie header");
       const v1 = mp4[mvhd + 4] === 1;
@@ -439,7 +420,6 @@ try {
         `recording: ${mp4.length} bytes, plays ${Math.round(playbackMs)} ms, card ${card.durationMs} ms, wall ${wallMs} ms, paused ${pausedMs} ms`,
       );
 
-      // The thumbnail is a real PNG of the recorded screen content.
       const thumb = await readFile(card.pngPath);
       assert.equal(thumb.subarray(1, 4).toString("latin1"), "PNG", "Thumbnail must be a PNG");
       const coral = await main.evaluate(
@@ -479,14 +459,10 @@ try {
     }
   }
 
-  // `--only=recording` runs the self-contained video block on its own, so a
-  // failure in an unrelated block cannot hide the recording result.
   if (process.argv.includes("--only=recording")) {
     await deliverRecordedVideo(await recordRegionVideo());
   } else {
     await capture();
-    // Cross the actual display-watcher interval before selecting. This failed
-    // in the original production adapter with "no frozen frame available".
     await delay(3500);
     await select(true);
     await overlay.getByTestId("tool-rectangle").click();
@@ -542,9 +518,6 @@ try {
       value: { Logical: { width: 840, height: 680 } },
     });
     await main.waitForFunction(() => innerWidth >= 830);
-    // The canvas HUD replaced the old zoom buttons: "Actual size 100%"
-    // sets an explicit zoom and Ctrl+0 returns to the fit-to-viewport
-    // scale.
     await main.getByRole("button", { name: "Actual size 100%" }).click();
     await main.keyboard.press("Control+0");
     await main.keyboard.press("Control+a");

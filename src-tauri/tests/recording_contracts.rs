@@ -71,10 +71,7 @@ fn recording_timeline_excludes_paused_time_and_stays_monotonic() {
     assert_eq!(timeline.timestamp_for_frame(1_800_000), None);
     timeline.resume(2_500_000);
 
-    // One millisecond of paused wall clock is removed from the media timeline.
     assert_eq!(timeline.timestamp_for_frame(2_500_000), Some(500_000));
-    // Duplicate/early frame times are clamped strictly monotonic rather than
-    // producing a non-increasing sample time.
     assert_eq!(timeline.timestamp_for_frame(2_500_000), Some(500_001));
     assert_eq!(timeline.duration_hns(2_533_333), 533_333);
 }

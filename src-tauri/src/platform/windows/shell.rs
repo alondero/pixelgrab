@@ -47,7 +47,6 @@ pub fn open_with_default_app(path: &Path) -> PlatformResult<()> {
             SW_SHOWNORMAL,
         )
     };
-    // Values above 32 mean success; lower values are documented error codes.
     if result as isize > 32 {
         Ok(())
     } else {

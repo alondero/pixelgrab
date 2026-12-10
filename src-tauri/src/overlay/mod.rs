@@ -131,11 +131,6 @@ fn show_positioned<R: Runtime>(
     })?;
     window.show().map_err(overlay_err)?;
     window.set_focus().map_err(overlay_err)?;
-    // The overlay window is already on screen — a state-machine
-    // rejection here would mean an in-flight cancel raced the
-    // transition, which is observable in logs but not fatal. The
-    // overlay stays visible; the orchestrator just stays in its
-    // current state.
     if let Err(err) = session.overlay_mounted() {
         log::warn!("overlay_mounted rejected after show: {err}");
     }

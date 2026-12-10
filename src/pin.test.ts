@@ -1,7 +1,3 @@
-// The pin window entrypoint must mount the pin image and follow pushed
-// view-model updates. It once shipped as a plain `.ts` module, so its
-// `$state` was never compiled: the window threw on load and stayed blank.
-
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PinViewModel } from "$lib/pin/types";
@@ -56,7 +52,6 @@ describe("pin window entrypoint", () => {
     mockGetPin.mockResolvedValue({ status: "ok", data: view("first.png") });
 
     await import("./pin.svelte");
-    // resetModules gives the entrypoint a fresh Svelte runtime; flush that one.
     const { flushSync } = await import("svelte");
     flushSync();
 

@@ -8,7 +8,6 @@
 //! See ADR-0002 (platform contracts) and ADR-0003 (physical-coordinate
 //! ownership) for the rationale.
 
-#![deny(missing_docs)]
 #![deny(rust_2018_idioms)]
 
 pub mod annotation;

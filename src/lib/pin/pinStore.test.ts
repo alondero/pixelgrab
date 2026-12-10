@@ -1,7 +1,3 @@
-// Behavioural tests for the pin store. The store is the front-end half
-// of the pin IPC: it round-trips every command through the typed Tauri
-// wrapper and reflects the returned view model into the rune state.
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as commands from "./commands";

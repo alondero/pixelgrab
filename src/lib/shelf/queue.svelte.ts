@@ -1,14 +1,3 @@
-// Per-card countdown state. The Rust core owns the authoritative
-// timer state and pushes updates via the `pixelgrab://shelf-queue-updated`
-// event; this module drives the visual countdown using `performance.now()`
-// and `requestAnimationFrame` so the UI never waits for a Rust round-trip
-// to redraw the seconds-remaining text.
-//
-// The frontend is not the sole expiry driver: the Rust core spawns a
-// background ticker in `pixelgrab_lib::spawn_shelf_ticker` that runs
-// `queue.tick` on its own clock so cards expire even when the webview
-// is hidden or throttled. The rAF loop here is purely cosmetic.
-
 import type { ShelfTimerConfig, ShelfTimerState } from "$lib/ipc/types";
 
 /**
@@ -92,9 +81,6 @@ export function createClockStore(): {
       return nowMs;
     },
     readNowMs() {
-      // This accessor intentionally does not read the reactive `nowMs` state.
-      // Expiry checks can sample the authoritative interpolated clock without
-      // subscribing themselves to the 60/144 Hz render ticker.
       return authoritativeAnchorMs + (nowElapsedMs() - localAnchorMs);
     },
     sync(authoritativeNowMs: number) {

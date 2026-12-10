@@ -34,10 +34,6 @@ fn tauri_config_declares_no_plugin_entries() {
     let value: serde_json::Value =
         serde_json::from_str(&raw).expect("tauri.conf.json must be valid JSON");
 
-    // An absent `plugins` key is safer still than an empty one: Tauri reads
-    // the block with `config.get(plugin.name()).cloned().unwrap_or_default()`,
-    // so a missing key arrives as JSON `null` — which the unit config type
-    // accepts. Only a *present* map can break startup, so nothing to check.
     let Some(plugins) = value.get("plugins") else {
         return;
     };

@@ -389,7 +389,6 @@ impl Cache {
                     }
                 }
             } else {
-                // Partial entry — reap.
                 log::warn!(
                     "reaping partial cache entry {} (no manifest)",
                     path.display()
@@ -431,11 +430,6 @@ impl Cache {
             let capture_id = Uuid::new_v4().to_string();
             root.join(&capture_id)
         };
-        // The directory may exist if a previous commit crashed after
-        // writing assets but before the manifest; the recovery scan
-        // reaps those on startup, but tests can hit this path with the
-        // recovery scan bypassed. Always start with a clean slate so
-        // the atomic-write helpers see an empty directory.
         if entry_dir.exists() {
             fs::remove_dir_all(&entry_dir).map_err(|err| {
                 PlatformError::from(CacheError::CommitFailed(format!(
@@ -466,11 +460,6 @@ impl Cache {
         let shelf_id = Uuid::new_v4().to_string();
         let created_at_ms = now_ms();
 
-        // Phase 1 — write assets. The whole asset phase is wrapped in
-        // a closure so any failure reaps the partial directory before
-        // propagating the error. The shelf only ever sees a commit
-        // after the manifest has landed, so a partial directory left
-        // behind would be a phantom-card regression.
         let asset_outcome: Result<Vec<u8>, PlatformError> =
             (|| -> Result<Vec<u8>, PlatformError> {
                 if let Some(err) = self.take_failure(CommitStage::EncodePng) {
@@ -486,11 +475,6 @@ impl Cache {
                     return Err(err);
                 }
                 write_atomic(&entry_dir.join(file_names::METADATA_JSON), &metadata_json)?;
-                // Tracer-10: write the initial empty revision sidecar
-                // so a reopen session has a baseline to round-trip.
-                // The wrapper `AssetWrite` stage keeps the existing
-                // fault-injection contract intact — every prior
-                // failure test still uses the same anchors.
                 let mut initial_revision = RevisionMetadata::empty(
                     shelf_id.clone(),
                     capture_id.clone(),
@@ -498,8 +482,6 @@ impl Cache {
                     request.size,
                 );
                 if let Some((source_rgba, mut revision)) = source {
-                    // Quick captures have identical source/export pixels.
-                    // Reuse that encoding instead of compressing the crop twice.
                     let source_png = if source_rgba == request.rgba {
                         png_bytes.clone()
                     } else {
@@ -521,18 +503,11 @@ impl Cache {
         let png_bytes = match asset_outcome {
             Ok(bytes) => bytes,
             Err(err) => {
-                // Phase 1 failed — reap the partial directory so no
-                // orphaned files survive the IPC call.
                 let _ = fs::remove_dir_all(&entry_dir);
                 return Err(err);
             }
         };
 
-        // Phase 2 — write the manifest (the publish sentinel). The
-        // manifest does not store its own byte size; the cache
-        // computes `size_bytes` from the on-disk file sizes when it
-        // loads an entry, so the manifest and the in-memory
-        // `PublicCacheEntry` cannot drift.
         let manifest = CacheManifest {
             capture_id: capture_id.clone(),
             shelf_id: shelf_id.clone(),
@@ -550,7 +525,6 @@ impl Cache {
         };
         let manifest_json = serde_json::to_vec_pretty(&manifest)?;
         if let Some(err) = self.take_failure(CommitStage::WriteManifest) {
-            // Phase 2 failed — reap the partial directory.
             let _ = fs::remove_dir_all(&entry_dir);
             return Err(err);
         }
@@ -560,15 +534,11 @@ impl Cache {
             Ok(AtomicWriteOutcome::Written { bytes, .. }) => bytes,
             Ok(AtomicWriteOutcome::AlreadyDurable { bytes, .. }) => bytes,
             Err(err) => {
-                // Phase 2 failed — reap the partial directory.
                 let _ = fs::remove_dir_all(&entry_dir);
                 return Err(err);
             }
         };
 
-        // Read the on-disk file sizes so `size_bytes` reflects the
-        // bytes the cache will actually serve on restart, not an
-        // estimate from in-memory buffer lengths.
         if let Some(err) = self.take_failure(CommitStage::ReadOnDiskSize) {
             let _ = fs::remove_dir_all(&entry_dir);
             return Err(err);
@@ -600,9 +570,6 @@ impl Cache {
             monitor_id: request.monitor_id,
         };
 
-        // Acquire the shelf lock and register the entry. The guard is stored
-        // inside the cache so the lock lives for the lifetime of the
-        // card; it is released only when `Cache::dismiss` is called.
         {
             let mut inner = self.inner.lock();
             inner.entries.insert(shelf_id.clone(), entry.clone());
@@ -765,8 +732,6 @@ impl Cache {
         let metadata_json = serde_json::to_vec_pretty(&metadata)?;
         write_atomic(&entry_dir.join(file_names::METADATA_JSON), &metadata_json)?;
 
-        // Read the on-disk file sizes so the persisted manifest and
-        // the in-memory entry agree on `size_bytes`.
         let png_size = file_size(&entry_dir.join(file_names::CAPTURE_PNG))?;
         let metadata_size = file_size(&entry_dir.join(file_names::METADATA_JSON))?;
         let revision_size = file_size(&entry_dir.join(file_names::REVISION_JSON))?;
@@ -822,11 +787,6 @@ impl Cache {
     /// entry directory if no other locks remain. The cached lock guard
     /// is dropped here so the dismissal truly releases the lock.
     pub fn dismiss(&self, shelf_id: &str) -> PlatformResult<super::locks::DismissOutcome> {
-        // Decide the directory to remove (if any) BEFORE taking the
-        // lock, so the recursive delete runs lock-free. The cache's
-        // mutex is not re-entrant, so we cannot hold it across the
-        // `fs::remove_dir_all` call and re-acquire afterward — we
-        // must drop it first.
         let dir_to_remove: Option<PathBuf> = {
             let inner = self.inner.lock();
             inner
@@ -837,17 +797,11 @@ impl Cache {
         };
         {
             let mut inner = self.inner.lock();
-            // Release the cache-owned shelf guard first so the lock
-            // count decrements before `try_dismiss` runs.
             inner.shelf_guards.remove(shelf_id);
-            // The open editor owns its own lifetime. Shelf dismissal must
-            // not release that lock or remove pixels still being edited.
             let outcome = inner.locks.try_dismiss(shelf_id);
             if outcome.removed {
                 inner.entries.remove(shelf_id);
             }
-            // `inner` is dropped here so the recursive delete below
-            // doesn't hold the cache lock.
             drop(inner);
             if outcome.removed {
                 if let Some(dir) = &dir_to_remove {
@@ -862,12 +816,6 @@ impl Cache {
         self.inner.lock().entries.values().cloned().collect()
     }
 
-    // -----------------------------------------------------------------------
-    // Tracer-10: revision lifecycle. The helpers below are the storage
-    // half of the reopen / commit / cancel flow. The IPC layer in
-    // `src-tauri/src/ipc/commands.rs` is the only caller.
-    // -----------------------------------------------------------------------
-
     /// Read the revision sidecar for the given shelf id. Returns
     /// `None` when the entry is unknown, the file is missing,
     /// the JSON is unparseable, or the schema version is
@@ -879,11 +827,6 @@ impl Cache {
         let path = entry_dir.join(file_names::REVISION_JSON);
         let bytes = fs::read(&path).ok()?;
         let parsed = serde_json::from_slice::<RevisionMetadata>(&bytes).ok()?;
-        // Reject unsupported versions BEFORE sanitizing so the
-        // IPC layer can fall back to the flat-PNG path. The
-        // acceptance criterion "Unsupported or missing metadata
-        // degrades safely to flattened-image editing" hinges on
-        // this branch.
         if parsed.schema_version != REVISION_SCHEMA_VERSION {
             return None;
         }
@@ -938,13 +881,8 @@ impl Cache {
         let sanitized = revision.sanitize();
         let json = serde_json::to_vec_pretty(&sanitized)?;
         let target = entry_dir.join(file_names::REVISION_JSON);
-        // `write_atomic` refuses to overwrite a file with
-        // different bytes; the revision payload changes on every
-        // edit, so we delete the existing file first.
         let _ = fs::remove_file(&target);
         write_atomic(&target, &json)?;
-        // Refresh `last_access_at_ms` so the sweeper sees the user's
-        // recent attention.
         let mut inner = self.inner.lock();
         if let Some(entry) = inner.entries.get_mut(shelf_id) {
             entry.last_access_at_ms = now_ms();
@@ -974,18 +912,10 @@ impl Cache {
                 format!("unknown shelf id: {shelf_id}"),
             )
         })?;
-        // Acquire the lock guard only if not already held. The
-        // underlying registry is idempotent, but we store one guard
-        // per shelf id — a second `insert` would replace the prior
-        // guard and silently change the lock release timing.
         if !inner.editor_guards.contains_key(shelf_id) {
             let guard = inner.locks.acquire(shelf_id.to_string(), LockOwner::Editor);
             inner.editor_guards.insert(shelf_id.to_string(), guard);
         }
-        // Read the revision sidecar off-disk (lock is held across
-        // the read so the response is consistent with the lock
-        // state). Tolerate a missing or unparseable file —
-        // `read_revision` returns `None` in that case.
         let entry_dir = PathBuf::from(&entry.png_path)
             .parent()
             .ok_or_else(|| {
@@ -1009,10 +939,6 @@ impl Cache {
     pub fn release_editor_lock(&self, shelf_id: &str) {
         let mut inner = self.inner.lock();
         inner.editor_guards.remove(shelf_id);
-        // The wrapper map drops the owned `LockGuard`, which fires
-        // the underlying `registry.release` on Drop. This is the
-        // parking_lot-safe pattern (the cache's mutex is
-        // non-reentrant).
     }
 
     /// True when the given entry currently holds an `Editor` lock.
@@ -1021,10 +947,6 @@ impl Cache {
     pub fn has_editor_lock(&self, shelf_id: &str) -> bool {
         self.inner.lock().editor_guards.contains_key(shelf_id)
     }
-
-    // ------------------------------------------------------------------
-    // Issue #63: pin + drag ownership on the shared lock registry.
-    // ------------------------------------------------------------------
 
     /// Resolve a committed entry by its capture id. The pin registry's
     /// cache-backed lock provider keys its `PinLockProvider` contract
@@ -1086,8 +1008,6 @@ impl Cache {
                 reclaimed = reclaimed.saturating_add(size);
             }
         }
-        // The directory itself is removed when empty so a fully reaped
-        // frames dir leaves no residue.
         let _ = fs::remove_dir(&frames_dir);
         reclaimed
     }
@@ -1122,12 +1042,7 @@ impl Cache {
     pub fn release_pin_guard(&self, shelf_id: &str) -> bool {
         let mut inner = self.inner.lock();
         match inner.pin_guards.get_mut(shelf_id) {
-            Some(guards) => {
-                guards.pop().is_some()
-                // The popped `LockGuard` fires the underlying
-                // `registry.release` on Drop — outside the cache mutex,
-                // matching the editor-guard pattern above.
-            }
+            Some(guards) => guards.pop().is_some(),
             None => false,
         }
     }
@@ -1307,9 +1222,6 @@ impl Cache {
         let read_dir = match fs::read_dir(&root) {
             Ok(d) => d,
             Err(_err) => {
-                // Privacy: never interpolate the path into the error
-                // string (AGENTS.md §9). The cache root is allowed in
-                // stable categorical kinds only.
                 return Err(PlatformError::from(CacheError::BadRoot(
                     "read_dir failed".to_string(),
                 )));
@@ -1325,7 +1237,6 @@ impl Cache {
             };
             let path = entry.path();
             if path.is_file() {
-                // Stale `.tmp` file at the root (atomic-write leftover).
                 if path.extension().and_then(|s| s.to_str()) == Some("tmp") {
                     match remove_file_with_size(&path) {
                         Ok(bytes) => {
@@ -1344,27 +1255,14 @@ impl Cache {
             }
             let manifest_path = path.join(file_names::MANIFEST_JSON);
             if manifest_path.exists() {
-                // Durable entry — scan for zero-byte assets inside.
                 outcome.zero_byte_assets_removed = outcome
                     .zero_byte_assets_removed
                     .saturating_add(reap_zero_byte_assets(&path));
-                // Empty entry directory (manifest present but no
-                // assets) is a corruption we can self-heal.
                 outcome.unindexed_dirs_removed = outcome
                     .unindexed_dirs_removed
                     .saturating_add(reap_empty_assets(&path));
                 continue;
             }
-            // Manifest-less directory: per the spec, identify and
-            // remove incomplete unindexed groups. Compute the bytes
-            // before the recursive delete so the outcome reflects the
-            // actual disk outcome even after the remove.
-            //
-            // Issue #63: the bounded transport's `frames/` directory is
-            // not an entry group — it has no manifest by design and is
-            // reaped on its own age policy (`reap_frame_assets`).
-            // Skipping it here stops the debris pass from deleting
-            // live capture frames.
             if matches!(
                 path.file_name().and_then(|s| s.to_str()),
                 Some("frames" | "recordings")
@@ -1402,7 +1300,6 @@ impl Cache {
         let shelf_ids: Vec<String> = self.inner.lock().entries.keys().cloned().collect();
         for shelf_id in shelf_ids {
             if self.is_protected_from_sweeper(&shelf_id) {
-                // Locked by a non-default owner — keep it.
                 continue;
             }
             let on_disk = self.entry_on_disk_size(&shelf_id);
@@ -1461,9 +1358,6 @@ impl Cache {
                 format!("unknown shelf id: {shelf_id}"),
             )
         })?;
-        // Prefer the entry's monitor when it is still present in the
-        // layout. Fall back to the primary monitor via the shared
-        // helper so primary-monitor selection has a single owner.
         let primary_id = Self::primary_monitor_id(layout)?;
         let monitor = layout
             .monitors
@@ -1525,9 +1419,6 @@ fn load_manifest(entry_dir: &Path) -> PlatformResult<PublicCacheEntry> {
     })?;
     let png_size = file_size(&entry_dir.join(file_names::CAPTURE_PNG)).unwrap_or(0);
     let metadata_size = file_size(&entry_dir.join(file_names::METADATA_JSON)).unwrap_or(0);
-    // `revision.json` is tracer-10; tolerate a missing file so an
-    // entry pre-dating the sidecar (e.g. committed before the
-    // branch landed) still loads cleanly.
     let revision_size = file_size(&entry_dir.join(file_names::REVISION_JSON)).unwrap_or(0);
     let source_size = file_size(&entry_dir.join(file_names::SOURCE_PNG)).unwrap_or(0);
     let total_size_bytes =
@@ -1623,7 +1514,6 @@ fn reap_zero_byte_assets(entry_dir: &Path) -> u32 {
             removed = removed.saturating_add(1);
         }
     }
-    // Stale `*.tmp` files inside an entry dir (atomic-write leftover).
     if let Ok(read_dir) = fs::read_dir(entry_dir) {
         for entry in read_dir.flatten() {
             let path = entry.path();
@@ -1712,12 +1602,6 @@ mod tests {
 
     #[test]
     fn bad_root_display_carries_path() {
-        // Regression guard for issue #52: the `set_cache_root` warn
-        // log relies on `CacheError::BadRoot`'s `Display` carrying the
-        // cache root path, so the setup hook can log `{err}` without
-        // re-injecting the path. If this test ever fails, the
-        // `src-tauri/src/lib.rs` startup log must be updated to keep
-        // the path on the wire.
         let fs = IsolatedFilesystem::new("cache-bad-root").expect("fs");
         let file_path = fs.root().join("not-a-directory.txt");
         std::fs::write(&file_path, b"blocks the mkdir").expect("seed");
@@ -1751,26 +1635,22 @@ mod tests {
             monitor_id: "primary".into(),
         };
         let result = cache.commit(req).expect("commit");
-        assert_eq!(result.entry.capture_id.len(), 36); // UUID v4 string
-                                                       // Manifest must exist on disk.
+        assert_eq!(result.entry.capture_id.len(), 36);
         let manifest_path = fs
             .root()
             .join(&result.entry.capture_id)
             .join(file_names::MANIFEST_JSON);
         assert!(manifest_path.exists(), "manifest is durable");
-        // Capture PNG must exist.
         let png_path = fs
             .root()
             .join(&result.entry.capture_id)
             .join(file_names::CAPTURE_PNG);
         assert!(png_path.exists(), "capture PNG is durable");
-        // Metadata file must exist.
         let metadata_path = fs
             .root()
             .join(&result.entry.capture_id)
             .join(file_names::METADATA_JSON);
         assert!(metadata_path.exists(), "metadata is durable");
-        // Entry is registered and the shelf lock is held.
         let locks = cache.locks();
         assert_eq!(
             locks.owners_of(&result.entry.shelf_id),
@@ -1781,8 +1661,6 @@ mod tests {
     #[test]
     fn load_or_recover_reaps_partial_entries() {
         let fs = IsolatedFilesystem::new("cache-recover").expect("fs");
-        // Simulate a crash after capture.png was written but before
-        // the manifest: drop a directory with just capture.png inside.
         let capture_id = "abcdef00-0000-0000-0000-000000000000";
         let entry_dir = fs.root().join(capture_id);
         fs::create_dir_all(&entry_dir).expect("mkdir");
@@ -1794,10 +1672,8 @@ mod tests {
             .expect("set root");
         cache.load_or_recover().expect("recover");
 
-        // The partial directory must be reaped.
         assert!(!entry_dir.exists(), "partial entry must be reaped");
 
-        // The cache has nothing to show.
         assert!(cache.entries().is_empty());
     }
 
@@ -1820,8 +1696,6 @@ mod tests {
             monitor_id: "primary".into(),
         };
         let committed = cache.commit(req).expect("commit");
-        // Simulate a process restart: drop the in-memory state and
-        // rescan from disk.
         let cache2 = Cache::new();
         cache2
             .set_cache_root(Some(fs.root().to_path_buf()))
@@ -1856,15 +1730,12 @@ mod tests {
         let committed = cache.commit(commit_request(4)).expect("commit");
         let shelf_id = committed.entry.shelf_id.clone();
 
-        // Two pins on the same capture each hold one reference.
         cache.acquire_pin_guard(&shelf_id).expect("first pin guard");
         cache
             .acquire_pin_guard(&shelf_id)
             .expect("second pin guard");
         assert_eq!(cache.pin_guard_count(&shelf_id), 2);
 
-        // A pinned entry is protected from the sweeper and cannot be
-        // dismissed while any pin guard is alive.
         assert!(cache.is_protected_from_sweeper(&shelf_id));
         let outcome = cache.dismiss(&shelf_id).expect("dismiss call");
         assert!(!outcome.removed, "pinned entry must survive dismissal");
@@ -1873,7 +1744,6 @@ mod tests {
             "pinned entry assets must stay on disk"
         );
 
-        // Release both refs; only the last release unlocks the entry.
         assert!(cache.release_pin_guard(&shelf_id));
         assert_eq!(cache.pin_guard_count(&shelf_id), 1);
         assert!(cache.is_protected_from_sweeper(&shelf_id));
@@ -1881,7 +1751,6 @@ mod tests {
         assert_eq!(cache.pin_guard_count(&shelf_id), 0);
         assert!(!cache.is_protected_from_sweeper(&shelf_id));
 
-        // Releasing without a live ref is a no-op returning false.
         assert!(!cache.release_pin_guard(&shelf_id));
 
         let outcome = cache.dismiss(&shelf_id).expect("dismiss call");

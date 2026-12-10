@@ -59,7 +59,6 @@ describe("RecordingHud", () => {
     const { getByTestId, getByRole, queryByTestId } = render(RecordingHud);
     await waitFor(() => expect(getByTestId("recording-state").textContent).toBe("REC"));
     await waitFor(() => expect(events.handlers.has("pixelgrab://recording-notice")).toBe(true));
-    // Fake only the notice's own timer; Testing Library polls with real ones.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       events.handlers.get("pixelgrab://recording-notice")?.({
@@ -99,7 +98,6 @@ describe("RecordingHud", () => {
     expect(alert.textContent).toContain("Recording failed");
     expect(getByTestId("recording-failed").getAttribute("title")).toBe("encode failed");
 
-    // The recording is over, but the poll must not close the message.
     ipc.getRegionRecordingStatus.mockResolvedValue({ status: "ok", data: null });
     await new Promise((done) => setTimeout(done, 300));
     expect(closeWindow).not.toHaveBeenCalled();

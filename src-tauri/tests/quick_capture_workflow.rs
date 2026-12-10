@@ -146,8 +146,6 @@ mod workflow_tests {
         .expect_err("reopen while recording");
         assert_eq!(err.kind, PlatformErrorKind::InvalidSessionState);
         assert!(!app.cache().has_editor_lock(&shelf_id));
-        // Tray left-click, global hotkeys, and second launches share this
-        // dispatcher.
         pixelgrab_lib::singleton::forward_to_existing_instance(
             handle,
             SecondaryLaunchIntent::CaptureRegion,
@@ -375,8 +373,6 @@ mod workflow_tests {
             result.outcome,
             pixelgrab_contracts::drag::DragOutcome::Accepted
         );
-        // The frontend sends its normal unhover notification after the drag
-        // command returns. That notification must not erase the retention floor.
         app.shelf_queue().unhover(&card.shelf_id, now_ms());
 
         let observed_at = now_ms();

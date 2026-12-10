@@ -159,7 +159,6 @@ describe("ShelfCard", () => {
       card: makeCard("shelf-4"),
       nowMs: 35_000,
     });
-    // 60s - 35s = 25s remaining.
     expect(getByTestId("shelf-countdown").textContent).toBe("25s");
   });
 
@@ -180,8 +179,6 @@ describe("ShelfCard", () => {
       pausedRemainingMs: 12_000,
     };
     const { getByTestId } = render(ShelfCard, { card, nowMs: 99_999 });
-    // While paused, the remaining is the captured value, not
-    // deadline - now (which would be negative).
     expect(getByTestId("shelf-countdown").textContent).toBe("12s");
   });
 
@@ -282,7 +279,6 @@ describe("ShelfQueue", () => {
     });
     const toggle = getByTestId("shelf-overflow");
     expect(toggle).toBeTruthy();
-    // Overflow cards are not rendered until the toggle is clicked.
     expect(toggle.querySelectorAll('[data-testid="shelf-card"]')).toHaveLength(0);
   });
 

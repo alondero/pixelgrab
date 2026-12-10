@@ -193,7 +193,7 @@ The CI pipeline runs them in this order: install -> static -> tests -> build.
 - Adhere to the rules in the linked `rust-toolchain.toml` (stable).
 - Use `thiserror` for structured errors and `PlatformError` for the IPC
   boundary.
-- Public APIs must have `///` docs.
+- No code comments; see ADR-0016 (superseded the `///` docs rule).
 - `unsafe` is forbidden except in platform-specific modules and must be
   commented with a `// SAFETY:` block.
 

@@ -39,8 +39,6 @@ pub fn create_pin_window<R: Runtime>(
 ) -> Result<(), String> {
     let label = pin_window_label(&view.id);
     if app.get_webview_window(&label).is_some() {
-        // Stale window from a previous incarnation: reuse it rather
-        // than failing the open.
         return sync_window_to_view(app, view);
     }
     let url = format!("pin.html?id={}", view.id.as_str());
@@ -62,10 +60,6 @@ pub fn create_pin_window<R: Runtime>(
         )
         .build()
         .map_err(|_| "pin window creation failed".to_string())?;
-    // The builder only accepts *logical* position/size, which on a
-    // scaled monitor would land the window offset from the requested
-    // physical transform. Re-apply the exact physical geometry now
-    // that the window exists (issue #63 mixed-DPI correctness).
     sync_window_to_view(app, view)?;
     emit_view(app, view);
     Ok(())

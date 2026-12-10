@@ -1,11 +1,3 @@
-// Svelte store for the hotkey bindings. Holds the live in-memory
-// state and proxies writes through the IPC so the Rust core
-// persists atomically. The frontend never owns the canonical
-// state — the registry has the OS handles.
-//
-// Mirrors `src/lib/preferences/store.svelte.ts` so a future
-// "settings as one panel" refactor stays a single import swap.
-
 import {
   getHotkeyBindings,
   getHotkeyStatus,
@@ -14,17 +6,8 @@ import {
 } from "$lib/ipc/commands";
 import type { HotkeyBindingsDto, HotkeyRegistryStatusDto } from "$lib/ipc/types";
 
-// Tracer 14 follow-up (issue #46): modifier aliases are owned by
-// `pixelgrab-contracts` and re-used here so the Svelte
-// canonicaliser cannot drift from the Rust parser. The Rust side
-// `include_str!`'s the same file from
-// `crates/pixelgrab-contracts/data/hotkey_modifiers.json`; the
-// Vite `$contracts` alias maps to the same directory so the JSON
-// import resolves to a single file on disk.
 import modifierAliases from "$contracts/data/hotkey_modifiers.json";
 
-// Default bindings used when the IPC fails to load. Mirrors
-// `HotkeyBindings::defaults()` on the Rust side.
 const DEFAULT_BINDINGS: HotkeyBindingsDto = {
   schemaVersion: 1,
   regionCapture: "CommandOrControl+Shift+S",
@@ -47,8 +30,6 @@ export const HOTKEY_LABELS: Record<HotkeyAction, string> = {
   shelf_toggle: "Toggle Shelf",
 };
 
-// Shape of the shared JSON file. `rank` defines the canonical
-// modifier order — must stay in lock-step with the Rust side.
 type ModifierAliasTable = {
   modifiers: Array<{ canonical: string; aliases: string[] }>;
   rank: string[];
@@ -56,11 +37,6 @@ type ModifierAliasTable = {
 
 const aliasTable = modifierAliases as ModifierAliasTable;
 
-// Reverse-lookup map: upper-cased alias → canonical name. Built
-// once at module load; the JSON import is resolved by Vite at
-// parse time so the table is stable for the lifetime of the
-// bundle. Reused on every `canonicaliseChord` call without
-// re-allocating.
 const ALIAS_TO_CANONICAL = new Map<string, string>();
 for (const entry of aliasTable.modifiers) {
   for (const alias of entry.aliases) {
@@ -105,10 +81,6 @@ export function setActionBinding(
   return next;
 }
 
-// Canonicalise a user-pressed chord into the Rust-side grammar.
-// Returns `null` when the chord has no main key (a bare modifier
-// press is not a binding). The implementation is intentionally
-// simple so the test suite can pin every accepted shape.
 export function canonicaliseChord(parts: string[]): string | null {
   const modifiers: string[] = [];
   let main: string | null = null;
@@ -120,21 +92,17 @@ export function canonicaliseChord(parts: string[]): string | null {
     } else if (!main) {
       main = token;
     } else {
-      return null; // two main keys
+      return null;
     }
   }
   if (!main) return null;
-  // Canonical modifier order — Ctrl, Alt, Shift, Meta (or
-  // whatever the shared JSON's `rank` array says).
   modifiers.sort(
     (a, b) =>
       (RANK_INDEX.get(a.toUpperCase()) ?? Number.MAX_SAFE_INTEGER) -
       (RANK_INDEX.get(b.toUpperCase()) ?? Number.MAX_SAFE_INTEGER),
   );
-  // Drop duplicate modifiers after normalisation.
   const unique = modifiers.filter((m, idx) => modifiers.indexOf(m) === idx);
   if (unique.length === 0) {
-    // Allow function / nav keys without a modifier.
     if (/^F\d+$/.test(main) || /^(TAB|ENTER|ESCAPE|SPACE)$/.test(main)) {
       return main;
     }
@@ -173,16 +141,12 @@ export function createHotkeyStore() {
     const response = await updateHotkeyBindings({ bindings: next });
     if (response.status === "ok") {
       current = { ...DEFAULT_BINDINGS, ...response.data };
-      // Refresh the status payload — the registry may have
-      // changed `active` if the rebind removed the only binding.
       const statusResponse = await getHotkeyStatus();
       if (statusResponse.status === "ok") {
         status = statusResponse.data;
       }
     } else {
       pendingError = response.error.message;
-      // Roll back the local copy so the UI mirrors the persisted
-      // state on the next refresh.
       await refresh();
     }
   }

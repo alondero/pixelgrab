@@ -1,7 +1,3 @@
-// Wire-shape types for the pin IPC. Must stay in sync with
-// `crates/pixelgrab-contracts/src/pin.rs`. The contract tests mirror the
-// same field names and bounds.
-
 import type { PhysicalBounds, PhysicalPoint, PhysicalSize } from "../ipc/types";
 
 export interface PinTransform {

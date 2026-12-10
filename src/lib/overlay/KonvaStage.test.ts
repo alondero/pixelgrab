@@ -1,8 +1,3 @@
-// Verify the KonvaStage component renders the stage container element. The
-// actual Konva stage requires HTMLCanvasElement.getContext which is not
-// implemented in jsdom. We mock the Konva module so the wrapper still
-// exercises the Svelte reactivity surface without touching the canvas.
-
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const stageSize = vi.hoisted(() => vi.fn());
@@ -10,7 +5,6 @@ const callOrder = vi.hoisted(() => [] as string[]);
 const drawnImageSizes = vi.hoisted(() => [] as Array<{ width: number; height: number }>);
 const pointer = vi.hoisted(() => ({ x: 0, y: 0 }));
 const fakeImage = vi.hoisted(() => ({ current: null as unknown }));
-// Every rectangle and layer the stage builds, in creation order.
 const rects = vi.hoisted(
   () => [] as Array<{ attrs: { stroke?: string }; shown: boolean; strokeColor: string }>,
 );
@@ -59,8 +53,6 @@ vi.mock("konva", () => {
       this.currentHeight = value.height;
       callOrder.push("stage.size");
       stageSize(value);
-      // Mirror Konva's Stage.prototype._resizeDOM, which synchronously draws
-      // every layer when the stage resizes.
       for (const layer of this.layers) {
         layer.draw();
       }
@@ -312,7 +304,6 @@ describe("KonvaStage", () => {
   describe("record mode", () => {
     const bounds = { origin: { x: 0, y: 0 }, size: { width: 100, height: 100 } };
 
-    /// Drag out a 70×50 area from (10, 10).
     function dragArea() {
       Object.assign(pointer, { x: 10, y: 10 });
       stageEvents.get("mousedown")!({ target: fakeImage.current, evt: {} });
@@ -321,7 +312,6 @@ describe("KonvaStage", () => {
       stageEvents.get("mouseup")!({ evt: {} });
     }
 
-    /// The crop frame is the only rectangle drawn in white for a still.
     const frame = () =>
       rects.find((r) => r.attrs.stroke === "white" || r.attrs.stroke === "#ff4d5e");
 
@@ -398,9 +388,6 @@ describe("KonvaStage", () => {
       await fireEvent.keyDown(window, { key: "Escape" });
       expect(onSelectionChange).toHaveBeenLastCalledWith(null);
       expect(onCancel).not.toHaveBeenCalled();
-      // Reselecting drops the still's hidden annotations, as recrop does in
-      // Screenshot mode: they are crop-local and cannot follow a new area.
-      // The record bar says so before the user presses Escape.
       expect(annotationStore.annotations).toHaveLength(0);
     });
 
@@ -415,7 +402,6 @@ describe("KonvaStage", () => {
       };
       const { rerender } = render(KonvaStage, { props });
       expect(frame()?.strokeColor).toBe("white");
-      // Layers: image, highlight, overlay (frame), annotations, selection.
       const annotationLayers = [layers[1], layers[3], layers[4]];
       expect(annotationLayers.every((l) => l.shown)).toBe(true);
 

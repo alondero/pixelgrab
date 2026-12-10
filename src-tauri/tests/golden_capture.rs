@@ -24,7 +24,6 @@ fn golden_synthetic_capture_matches_reference() {
         GOLDEN_WIDTH,
         GOLDEN_HEIGHT,
     );
-    // Deterministic gradient identical to the reference image.
     let mut rgba = Vec::with_capacity((GOLDEN_WIDTH * GOLDEN_HEIGHT * 4) as usize);
     for y in 0..GOLDEN_HEIGHT {
         for x in 0..GOLDEN_WIDTH {

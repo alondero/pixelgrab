@@ -72,7 +72,6 @@ fn round_trip_through_disk() {
     store.update(next.clone(), None);
     store.flush_blocking().expect("flush");
 
-    // Fresh store reads the persisted state.
     let reloaded = PreferencesStore::new();
     reloaded
         .set_root(fs.root().to_path_buf())
@@ -83,9 +82,6 @@ fn round_trip_through_disk() {
 #[test]
 fn backup_recovers_from_corrupt_primary() {
     let fs = IsolatedFilesystem::new("prefs-backup-recover").expect("fs");
-    // Two writes are required for the second to rotate the first
-    // into the backup slot. After the rotation, corrupting the
-    // primary leaves the backup intact.
     let store = PreferencesStore::new();
     store.set_root(fs.root().to_path_buf()).expect("set root");
     let first = ShelfPreferences {
@@ -102,7 +98,6 @@ fn backup_recovers_from_corrupt_primary() {
     store
         .flush_blocking()
         .expect("flush 2 — rotates first into backup");
-    // Corrupt the primary after the backup rotation has preserved it.
     std::fs::write(fs.join(PRIMARY_FILENAME), b"not json").expect("corrupt");
 
     let reloaded = PreferencesStore::new();
@@ -110,10 +105,6 @@ fn backup_recovers_from_corrupt_primary() {
         .set_root(fs.root().to_path_buf())
         .expect("set root");
     assert_eq!(reloaded.current().lifetime_seconds, 30);
-    // First write did not have a previous primary, so the only
-    // backup is the value written by flush 2 → 90. After flush 2
-    // rotates the (corrupted-by-flush-1's absence? no — flush 1's
-    // value) primary into backup, the backup is the 30 value.
     drop(first);
 }
 
@@ -185,14 +176,6 @@ fn debounce_coalesces_rapid_updates() {
         };
         store.update(next, None);
     }
-    // No flush yet; debounce window is 500 ms. The earlier version
-    // slept `PERSIST_DEBOUNCE + 200 ms` then read the file
-    // unconditionally — too tight on slow CI runners (cargo build
-    // startup + the debouncer's worker-thread spinup can easily eat
-    // the 200 ms slack), so the read sometimes hit NotFound. Poll for
-    // the file with a generous ceiling (10× the debounce window) so
-    // a healthy box still finishes in ~700 ms while a slow one
-    // doesn't flake.
     let path = fs.join(PRIMARY_FILENAME);
     let deadline = std::time::Instant::now() + (PERSIST_DEBOUNCE * 10);
     let body = loop {
@@ -208,7 +191,6 @@ fn debounce_coalesces_rapid_updates() {
         }
         std::thread::sleep(Duration::from_millis(25));
     };
-    // The most recent update had lifetime_seconds = 24.
     assert!(body.contains("\"lifetimeSeconds\": 24"));
 }
 
@@ -234,7 +216,6 @@ fn cancel_pending_discards_update() {
     let store = PreferencesStore::new();
     store.set_root(fs.root().to_path_buf()).expect("set root");
 
-    // Write the defaults to disk so we have a known starting point.
     store.flush_blocking().expect("seed");
 
     let next = ShelfPreferences {
@@ -245,7 +226,6 @@ fn cancel_pending_discards_update() {
     store.cancel_pending();
     store.flush_blocking().expect("flush");
     let body = std::fs::read_to_string(fs.join(PRIMARY_FILENAME)).expect("read");
-    // Cancelled update was not persisted; defaults remain.
     assert!(body.contains("\"lifetimeSeconds\": 60"));
 }
 
@@ -260,8 +240,6 @@ fn shutdown_inside_debounce_window_is_not_lost() {
         ..ShelfPreferences::default()
     };
     store.update(next, None);
-    // Process is "exiting" inside the debounce window — flush_blocking
-    // drains the pending write so the change survives.
     store.flush_blocking().expect("flush");
 
     let reloaded = PreferencesStore::new();
@@ -339,12 +317,9 @@ fn missing_monitor_falls_back_to_primary_without_erasing_preference() {
         ..ShelfPreferences::default()
     };
     let layout = sample_layout();
-    // The named monitor is absent; resolver falls back to primary.
     let chosen = pixelgrab_lib::ipc::commands::resolve_preferred_monitor(&prefs, &layout, None)
         .expect("chosen");
     assert_eq!(chosen.id, "primary");
-    // The preference is intentionally NOT cleared — the user's
-    // selection survives a temporary disconnect.
     assert_eq!(prefs.target_monitor_id.as_deref(), Some("missing-monitor"));
 }
 
@@ -368,8 +343,6 @@ fn cursor_target_resolves_to_the_monitor_under_the_pointer() {
         ..ShelfPreferences::default()
     };
     let layout = sample_layout();
-    // The secondary monitor sits to the right of the primary; a pointer
-    // at (2500, 300) is over the secondary.
     let chosen = pixelgrab_lib::ipc::commands::resolve_preferred_monitor(
         &prefs,
         &layout,
@@ -378,7 +351,6 @@ fn cursor_target_resolves_to_the_monitor_under_the_pointer() {
     .expect("chosen");
     assert_eq!(chosen.id, "secondary");
 
-    // A pointer on the primary resolves back to the primary.
     let chosen = pixelgrab_lib::ipc::commands::resolve_preferred_monitor(
         &prefs,
         &layout,
@@ -404,7 +376,7 @@ fn cursor_target_without_a_cursor_falls_back_to_primary() {
 fn commit_reapplies_timer_config_to_queue() {
     let queue = ShelfQueueEngine::default();
     let prefs = ShelfPreferences {
-        lifetime_seconds: 12_345, // 12.345 s
+        lifetime_seconds: 12_345,
         auto_dismiss_enabled: true,
         ..ShelfPreferences::default()
     };
@@ -428,11 +400,8 @@ fn commit_zero_lifetime_means_no_auto_dismiss() {
         grace_ms: DEFAULT_HOVER_GRACE_MS,
     };
     queue.apply_timer_config(cfg);
-    // Auto-dismiss disabled → lifetime is zero, cards never expire.
     assert_eq!(queue.config().lifetime_ms, 0);
 
-    // Existing timer state is unaffected by the config change — the
-    // existing card's deadline is what it was when added.
     let now = 0;
     let timer = ShelfTimerState::started(
         now,
@@ -446,9 +415,6 @@ fn commit_zero_lifetime_means_no_auto_dismiss() {
 
 #[test]
 fn sanitize_drops_unknown_corner_value() {
-    // serde rejects unknown enum variants by default, so the JSON
-    // would fail to parse — but the loader recovers by returning the
-    // defaults. This is the "unknown field" recovery path.
     let fs = IsolatedFilesystem::new("prefs-bad-corner").expect("fs");
     std::fs::write(
         fs.join(PRIMARY_FILENAME),
@@ -458,14 +424,11 @@ fn sanitize_drops_unknown_corner_value() {
 
     let store = PreferencesStore::new();
     store.set_root(fs.root().to_path_buf()).expect("set root");
-    // Unknown corner → primary file failed to parse → defaults.
     assert_eq!(store.current(), ShelfPreferences::default());
 }
 
 #[test]
 fn cache_continues_to_function_alongside_preferences() {
-    // Smoke test: the cache and preferences store are independent —
-    // setting the cache root does not poison the preferences store.
     let fs = IsolatedFilesystem::new("prefs-with-cache").expect("fs");
     let cache = Cache::new();
     cache

@@ -1,9 +1,3 @@
-// Annotation toolbar rendering tests. Verifies the toolbar renders the
-// expected tool/colour/stroke/history controls, surfaces the right
-// aria-pressed state when the store changes, and reflects undo/redo
-// availability. The toolbar never calls the IPC layer directly — it
-// always drives the `annotationStore` rune object.
-
 import { describe, it, expect, beforeEach } from "vitest";
 import { render } from "@testing-library/svelte";
 import { tick } from "svelte";
@@ -24,8 +18,6 @@ describe("AnnotationToolbar", () => {
   });
 
   it("shows each tool's single-key shortcut on its button", () => {
-    // Review finding: the shortcut hint slot once rendered the tool label
-    // ("Arrow") instead of the key ("A"), hiding the shortcut from users.
     const { getByTestId } = render(AnnotationToolbar, { visible: true });
     const expected: Array<[string, string]> = [
       ["tool-select", "V"],
@@ -76,7 +68,6 @@ describe("AnnotationToolbar", () => {
     annotationStore.updateDraft({ x: 150, y: 150 });
     annotationStore.commitDraft();
     const ids = annotationStore.annotations.map((a) => a.id);
-    // Select the second rectangle (which is blue).
     annotationStore.selectOnly(ids[1]);
     const { getByTestId } = render(AnnotationToolbar, { visible: true });
     const blue = getByTestId("color-blue");
@@ -96,8 +87,6 @@ describe("AnnotationToolbar", () => {
     annotationStore.selectAll();
     const { getByTestId } = render(AnnotationToolbar, { visible: true });
     expect(getByTestId("color-state").getAttribute("data-state")).toBe("mixed");
-    // The swatches carry the indeterminate marker so the styling
-    // layer can dashed-border the active swatch.
     expect(getByTestId("color-red").getAttribute("data-active")).toBe("mixed");
   });
 
@@ -122,9 +111,6 @@ describe("AnnotationToolbar", () => {
     expect((getByTestId("undo") as HTMLButtonElement).disabled).toBe(true);
     expect((getByTestId("redo") as HTMLButtonElement).disabled).toBe(true);
 
-    // beginDraft + commitDraft alone push history (pointer-move
-    // frames do not). setTool is intentionally NOT used here
-    // because it is also a history-pushing action.
     annotationStore.beginDraft("arrow", { x: 0, y: 0 });
     annotationStore.updateDraft({ x: 100, y: 0 });
     annotationStore.commitDraft();
@@ -137,9 +123,6 @@ describe("AnnotationToolbar", () => {
   });
 
   it("palette hex values mirror the Rust AnnotationColor::rgba constants", () => {
-    // Pin the frontend palette so a one-byte drift on either side of
-    // the IPC line fails CI. The Rust-side pin lives in
-    // `src-tauri/tests/ipc_contracts.rs::annotation_palette_and_stroke_widths_are_pinned`.
     const render2 = render(AnnotationToolbar, { visible: true });
     const swatches = render2.container.querySelectorAll(
       '[data-testid^="color-"]',
@@ -147,10 +130,6 @@ describe("AnnotationToolbar", () => {
     const swatchMap = new Map<string, string>();
     swatches.forEach((el) => {
       const id = el.getAttribute("data-testid")!.replace("color-", "");
-      // jsdom exposes the inline `style` as a CSSStyleDeclaration; the
-      // custom property `--swatch` lives there. We use
-      // `getPropertyValue` so the assertion stays robust against
-      // whitespace / order changes.
       const value = (el.style as CSSStyleDeclaration).getPropertyValue("--swatch");
       swatchMap.set(id, value.trim().toLowerCase());
     });

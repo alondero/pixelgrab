@@ -162,8 +162,6 @@ fn commit_video_publishes_mp4_thumbnail_duration_and_recording_safe_media_kind()
     let staging = root.join("recordings").join("session-a");
     fs::create_dir_all(&staging).expect("mkdir");
     fs::write(staging.join("capture.mp4"), b"\0\0\0\x18ftypisom-video").expect("mp4");
-    // 1×1 transparent PNG fixture; the cache copies bytes verbatim and does
-    // not need to decode the thumbnail during commit.
     fs::write(staging.join("thumb.png"), b"png-bytes").expect("thumb");
 
     let cache = Cache::new();
@@ -192,7 +190,6 @@ fn commit_video_publishes_mp4_thumbnail_duration_and_recording_safe_media_kind()
         vec![LockOwner::Shelf]
     );
 
-    // Restart: video manifests reload with their media identity and assets.
     let reloaded = Cache::new();
     reloaded.set_cache_root(Some(root.clone())).expect("root");
     reloaded.load_or_recover().expect("recover");

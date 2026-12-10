@@ -1,9 +1,3 @@
-// WebdriverIO configuration for packaged-app acceptance tests.
-//
-// Tracer-01 only ships the synthetic capture flow. Subsequent tracers
-// expand the spec list. The Tauri service drives the real packaged binary
-// so the acceptance seam is the production app, not a development build.
-
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 

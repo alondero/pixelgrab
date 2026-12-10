@@ -50,3 +50,10 @@ What other options were considered? Why were they rejected?
 - [ADR-0013](0013-video-region-recording.md) — Video region recording
 - [ADR-0014](0014-bundle-identifier-and-data-directory.md) — Bundle identifier and per-app data directory rename
 - [ADR-0015](0015-annotation-rendering-and-tools.md) — Anti-aliased annotation rendering, embedded font, and the wider tool set
+- [ADR-0016](0016-no-code-comments.md) — No code comments (ratcheted lint; decisions live in ADRs)
+- [ADR-0017](0017-capture-overlay-coordinate-and-session-lifecycle-decisions.md) — Capture, overlay, coordinate and session-lifecycle implementation decisions
+- [ADR-0018](0018-cache-shelf-preferences-and-revision-decisions.md) — Cache, shelf, preferences and revision implementation decisions
+- [ADR-0019](0019-windows-platform-drag-recording-and-tray-decisions.md) — Windows platform, drag, recording and tray implementation decisions
+- [ADR-0020](0020-hotkey-and-ipc-wire-decisions.md) — Hotkey and IPC wire implementation decisions
+- [ADR-0021](0021-frontend-ui-annotation-preview-and-pin-window.md) — Frontend UI, annotation preview and pin window implementation decisions
+- [ADR-0022](0022-test-and-build-tooling.md) — Test and build tooling implementation decisions

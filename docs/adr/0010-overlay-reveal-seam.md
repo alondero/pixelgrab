@@ -6,6 +6,8 @@ Accepted (tracer-15 follow-up, GitHub issue #60). Amended by ADR-0011: the revea
 reveal split introduced during tracer-01 (overlay mount + state advance
 via separate IPC).
 
+Amended by [ADR-0017](0017-capture-overlay-coordinate-and-session-lifecycle-decisions.md) (single-monitor, region and fallback reveals use `show_over_bounds`, which shares the show and `Ready → Selecting` step).
+
 ## Context
 
 The overlay reveal contract was historically split across two Rust

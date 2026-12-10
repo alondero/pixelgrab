@@ -1,0 +1,442 @@
+{
+  "crates/pixelgrab-contracts/src/annotation.rs": {
+    "rust/no-comments": {
+      "count": 214
+    }
+  },
+  "crates/pixelgrab-contracts/src/cache.rs": {
+    "rust/no-comments": {
+      "count": 188
+    }
+  },
+  "crates/pixelgrab-contracts/src/capture.rs": {
+    "rust/no-comments": {
+      "count": 17
+    }
+  },
+  "crates/pixelgrab-contracts/src/coordinate.rs": {
+    "rust/no-comments": {
+      "count": 109
+    }
+  },
+  "crates/pixelgrab-contracts/src/drag.rs": {
+    "rust/no-comments": {
+      "count": 121
+    }
+  },
+  "crates/pixelgrab-contracts/src/error.rs": {
+    "rust/no-comments": {
+      "count": 23
+    }
+  },
+  "crates/pixelgrab-contracts/src/hotkey.rs": {
+    "rust/no-comments": {
+      "count": 172
+    }
+  },
+  "crates/pixelgrab-contracts/src/ipc.rs": {
+    "rust/no-comments": {
+      "count": 324
+    }
+  },
+  "crates/pixelgrab-contracts/src/lib.rs": {
+    "rust/no-comments": {
+      "count": 9
+    }
+  },
+  "crates/pixelgrab-contracts/src/monitor.rs": {
+    "rust/no-comments": {
+      "count": 29
+    }
+  },
+  "crates/pixelgrab-contracts/src/pin.rs": {
+    "rust/no-comments": {
+      "count": 123
+    }
+  },
+  "crates/pixelgrab-contracts/src/raster.rs": {
+    "rust/no-comments": {
+      "count": 77
+    }
+  },
+  "crates/pixelgrab-contracts/src/recording.rs": {
+    "rust/no-comments": {
+      "count": 77
+    }
+  },
+  "crates/pixelgrab-contracts/src/revision.rs": {
+    "rust/no-comments": {
+      "count": 110
+    }
+  },
+  "crates/pixelgrab-contracts/src/session.rs": {
+    "rust/no-comments": {
+      "count": 63
+    }
+  },
+  "crates/pixelgrab-contracts/src/shelf_preferences.rs": {
+    "rust/no-comments": {
+      "count": 94
+    }
+  },
+  "crates/pixelgrab-contracts/src/shelf_queue.rs": {
+    "rust/no-comments": {
+      "count": 124
+    }
+  },
+  "crates/pixelgrab-test-support/src/bin/trace.rs": {
+    "rust/no-comments": {
+      "count": 4
+    }
+  },
+  "crates/pixelgrab-test-support/src/capture.rs": {
+    "rust/no-comments": {
+      "count": 23
+    }
+  },
+  "crates/pixelgrab-test-support/src/clock.rs": {
+    "rust/no-comments": {
+      "count": 8
+    }
+  },
+  "crates/pixelgrab-test-support/src/fs.rs": {
+    "rust/no-comments": {
+      "count": 10
+    }
+  },
+  "crates/pixelgrab-test-support/src/layout.rs": {
+    "rust/no-comments": {
+      "count": 27
+    }
+  },
+  "crates/pixelgrab-test-support/src/lib.rs": {
+    "rust/no-comments": {
+      "count": 11
+    }
+  },
+  "src-tauri/src/cache/atomic.rs": {
+    "rust/no-comments": {
+      "count": 35
+    }
+  },
+  "src-tauri/src/cache/locks.rs": {
+    "rust/no-comments": {
+      "count": 91
+    }
+  },
+  "src-tauri/src/cache/mod.rs": {
+    "rust/no-comments": {
+      "count": 9
+    }
+  },
+  "src-tauri/src/cache/policy.rs": {
+    "rust/no-comments": {
+      "count": 60
+    }
+  },
+  "src-tauri/src/cache/store.rs": {
+    "rust/no-comments": {
+      "count": 351
+    }
+  },
+  "src-tauri/src/cache/sweeper.rs": {
+    "rust/no-comments": {
+      "count": 79
+    }
+  },
+  "src-tauri/src/display.rs": {
+    "rust/no-comments": {
+      "count": 37
+    }
+  },
+  "src-tauri/src/error.rs": {
+    "rust/no-comments": {
+      "count": 10
+    }
+  },
+  "src-tauri/src/hotkey/mod.rs": {
+    "rust/no-comments": {
+      "count": 126
+    }
+  },
+  "src-tauri/src/hotkey/store.rs": {
+    "rust/no-comments": {
+      "count": 62
+    }
+  },
+  "src-tauri/src/hotkey/tauri_backend.rs": {
+    "rust/no-comments": {
+      "count": 103
+    }
+  },
+  "src-tauri/src/ipc/commands.rs": {
+    "rust/no-comments": {
+      "count": 315
+    }
+  },
+  "src-tauri/src/ipc/mod.rs": {
+    "rust/no-comments": {
+      "count": 2
+    }
+  },
+  "src-tauri/src/lib.rs": {
+    "rust/no-comments": {
+      "count": 151
+    }
+  },
+  "src-tauri/src/main.rs": {
+    "rust/no-comments": {
+      "count": 1
+    }
+  },
+  "src-tauri/src/overlay/mod.rs": {
+    "rust/no-comments": {
+      "count": 44
+    }
+  },
+  "src-tauri/src/pin/lock.rs": {
+    "rust/no-comments": {
+      "count": 36
+    }
+  },
+  "src-tauri/src/pin/mod.rs": {
+    "rust/no-comments": {
+      "count": 8
+    }
+  },
+  "src-tauri/src/pin/registry.rs": {
+    "rust/no-comments": {
+      "count": 42
+    }
+  },
+  "src-tauri/src/pin/window.rs": {
+    "rust/no-comments": {
+      "count": 34
+    }
+  },
+  "src-tauri/src/platform/asset.rs": {
+    "rust/no-comments": {
+      "count": 28
+    }
+  },
+  "src-tauri/src/platform/contract.rs": {
+    "rust/no-comments": {
+      "count": 108
+    }
+  },
+  "src-tauri/src/platform/drag_synthetic.rs": {
+    "rust/no-comments": {
+      "count": 83
+    }
+  },
+  "src-tauri/src/platform/mod.rs": {
+    "rust/no-comments": {
+      "count": 4
+    }
+  },
+  "src-tauri/src/platform/recording_synthetic.rs": {
+    "rust/no-comments": {
+      "count": 8
+    }
+  },
+  "src-tauri/src/platform/synthetic.rs": {
+    "rust/no-comments": {
+      "count": 72
+    }
+  },
+  "src-tauri/src/platform/windows/capture.rs": {
+    "rust/no-comments": {
+      "count": 134
+    }
+  },
+  "src-tauri/src/platform/windows/display_affinity.rs": {
+    "rust/no-comments": {
+      "count": 12
+    }
+  },
+  "src-tauri/src/platform/windows/drag.rs": {
+    "rust/no-comments": {
+      "count": 107
+    }
+  },
+  "src-tauri/src/platform/windows/mod.rs": {
+    "rust/no-comments": {
+      "count": 4
+    }
+  },
+  "src-tauri/src/platform/windows/platform.rs": {
+    "rust/no-comments": {
+      "count": 39
+    }
+  },
+  "src-tauri/src/platform/windows/recording.rs": {
+    "rust/no-comments": {
+      "count": 146
+    }
+  },
+  "src-tauri/src/platform/windows/shell.rs": {
+    "rust/no-comments": {
+      "count": 12
+    }
+  },
+  "src-tauri/src/platform/windows/work_area.rs": {
+    "rust/no-comments": {
+      "count": 47
+    }
+  },
+  "src-tauri/src/preferences/debouncer.rs": {
+    "rust/no-comments": {
+      "count": 43
+    }
+  },
+  "src-tauri/src/preferences/mod.rs": {
+    "rust/no-comments": {
+      "count": 6
+    }
+  },
+  "src-tauri/src/preferences/store.rs": {
+    "rust/no-comments": {
+      "count": 84
+    }
+  },
+  "src-tauri/src/recording.rs": {
+    "rust/no-comments": {
+      "count": 52
+    }
+  },
+  "src-tauri/src/recording/hud.rs": {
+    "rust/no-comments": {
+      "count": 35
+    }
+  },
+  "src-tauri/src/session/mod.rs": {
+    "rust/no-comments": {
+      "count": 3
+    }
+  },
+  "src-tauri/src/session/state.rs": {
+    "rust/no-comments": {
+      "count": 95
+    }
+  },
+  "src-tauri/src/shelf/delivery.rs": {
+    "rust/no-comments": {
+      "count": 10
+    }
+  },
+  "src-tauri/src/shelf/mod.rs": {
+    "rust/no-comments": {
+      "count": 53
+    }
+  },
+  "src-tauri/src/shelf/queue.rs": {
+    "rust/no-comments": {
+      "count": 94
+    }
+  },
+  "src-tauri/src/singleton.rs": {
+    "rust/no-comments": {
+      "count": 39
+    }
+  },
+  "src-tauri/src/tray/mod.rs": {
+    "rust/no-comments": {
+      "count": 94
+    }
+  },
+  "src-tauri/tests/cache_atomic.rs": {
+    "rust/no-comments": {
+      "count": 16
+    }
+  },
+  "src-tauri/tests/golden_capture.rs": {
+    "rust/no-comments": {
+      "count": 2
+    }
+  },
+  "src-tauri/tests/hotkey_lifecycle.rs": {
+    "rust/no-comments": {
+      "count": 33
+    }
+  },
+  "src-tauri/tests/ipc_contracts.rs": {
+    "rust/no-comments": {
+      "count": 12
+    }
+  },
+  "src-tauri/tests/pin_lifecycle.rs": {
+    "rust/no-comments": {
+      "count": 5
+    }
+  },
+  "src-tauri/tests/quick_capture_workflow.rs": {
+    "rust/no-comments": {
+      "count": 2
+    }
+  },
+  "src-tauri/tests/recording_cache.rs": {
+    "rust/no-comments": {
+      "count": 6
+    }
+  },
+  "src-tauri/tests/recording_contracts.rs": {
+    "rust/no-comments": {
+      "count": 1
+    }
+  },
+  "src-tauri/tests/recording_orchestrator.rs": {
+    "rust/no-comments": {
+      "count": 7
+    }
+  },
+  "src-tauri/tests/revision_round_trip.rs": {
+    "rust/no-comments": {
+      "count": 10
+    }
+  },
+  "src-tauri/tests/session_lifecycle.rs": {
+    "rust/no-comments": {
+      "count": 11
+    }
+  },
+  "src-tauri/tests/shelf_preferences_integration.rs": {
+    "rust/no-comments": {
+      "count": 19
+    }
+  },
+  "src-tauri/tests/shelf_queue_integration.rs": {
+    "rust/no-comments": {
+      "count": 17
+    }
+  },
+  "src-tauri/tests/singleton_rejection.rs": {
+    "rust/no-comments": {
+      "count": 12
+    }
+  },
+  "src-tauri/tests/synthetic_capture.rs": {
+    "rust/no-comments": {
+      "count": 5
+    }
+  },
+  "src-tauri/tests/tauri_config.rs": {
+    "rust/no-comments": {
+      "count": 29
+    }
+  },
+  "src-tauri/tests/video_delivery.rs": {
+    "rust/no-comments": {
+      "count": 6
+    }
+  },
+  "src-tauri/tests/virtual_desktop_capture.rs": {
+    "rust/no-comments": {
+      "count": 13
+    }
+  },
+  "src-tauri/tests/window_config.rs": {
+    "rust/no-comments": {
+      "count": 23
+    }
+  }
+}

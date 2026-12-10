@@ -1,10 +1,3 @@
-// Pure annotation geometry shared by the store, the canvas preview and the
-// tests. Every constant here mirrors the export rasterizer in
-// `crates/pixelgrab-contracts/src/raster.rs`; change both together so the
-// preview and the flattened image stay identical.
-//
-// All coordinates are crop-local physical pixels.
-
 import fontCoverage from "$contracts/data/fonts/coverage.json";
 import fontUrl from "$contracts/data/fonts/LiberationSans-Bold.ttf?url";
 import type {
@@ -117,8 +110,6 @@ export function badgeFontPx(radius: number, digits: number): number {
   return radius * 0.7;
 }
 
-// --- Embedded font -------------------------------------------------------
-
 let fontReady: Promise<boolean> | null = null;
 
 /**
@@ -198,8 +189,6 @@ export function measureTextBox(text: string, stroke: AnnotationStroke): Physical
     height: Math.ceil(lines.length * fontPx * TEXT_LINE_HEIGHT) + pad * 2,
   };
 }
-
-// --- Geometry ------------------------------------------------------------
 
 type BoxGeometry = Extract<AnnotationGeometry, { origin: PhysicalPoint; size: PhysicalSize }>;
 type SegmentGeometry = Extract<AnnotationGeometry, { tail: PhysicalPoint; tip: PhysicalPoint }>;
@@ -322,7 +311,6 @@ export function hitsAnnotation(
     if (k2 === 0) return Math.min(rx, ry) <= reach;
     return Math.abs((k1 * (k1 - 1)) / k2) <= reach;
   }
-  // Highlight, blur and text are solid: anywhere inside grabs them.
   return inRect(p, rect, 0);
 }
 

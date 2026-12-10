@@ -1,18 +1,3 @@
-// Annotation store tests. Cover the acceptance criteria from tracer-04
-// through tracer-06:
-//   - Numbered badges increment from 1 within each capture session.
-//   - Toolbar changes affect subsequent annotations predictably.
-//   - Ctrl+Z / Ctrl+Shift+Z operate on complete user actions.
-//   - A new action after undo discards the obsolete redo branch.
-//   - A fresh session begins with no annotations or inherited history.
-//   - Text + Blur (tracer-05) participate in the same history semantics
-//     and ship with their own degenerate-draft rules.
-//   - Selection + transform + batch style + delete + z-order (tracer-06)
-//     are all undoable and produce a single history entry per gesture.
-//
-// The store uses Svelte 5 runes; we import it from `store.svelte.ts`
-// after resetting it via `annotationStore.reset()` in `beforeEach`.
-
 import { describe, it, expect, beforeEach } from "vitest";
 import { annotationStore } from "./store.svelte";
 import type { RevisionMetadata } from "$lib/ipc/types";
@@ -65,7 +50,6 @@ describe("annotationStore", () => {
     expect(annotationStore.badgeCounter).toBe(1);
     expect(annotationStore.canUndo).toBe(false);
     expect(annotationStore.canRedo).toBe(false);
-    // A capture opens ready to draw: the arrow is the most-used mark.
     expect(annotationStore.tool).toBe("arrow");
     expect(annotationStore.color).toBe("red");
     expect(annotationStore.stroke).toBe("medium");
@@ -88,13 +72,10 @@ describe("annotationStore", () => {
   it("does not enter history on pointer-move frames", () => {
     annotationStore.setTool("arrow");
     annotationStore.beginDraft("arrow", { x: 0, y: 0 });
-    // Many pointer-moves update the draft, but only the pointerup
-    // (commitDraft) creates a history entry.
     for (let i = 0; i < 50; i += 1) {
       annotationStore.updateDraft({ x: i, y: i });
     }
     annotationStore.commitDraft();
-    // After a single commit, exactly one history entry exists.
     expect(annotationStore.canUndo).toBe(true);
     expect(annotationStore.canRedo).toBe(false);
     annotationStore.undo();
@@ -139,7 +120,6 @@ describe("annotationStore", () => {
     expect(first.color).toBe("red");
     expect(first.stroke).toBe("thin");
 
-    // Subsequent style change + new annotation.
     annotationStore.setColor("blue");
     annotationStore.setStroke("thick");
     annotationStore.beginDraft("arrow", { x: 100, y: 0 });
@@ -156,9 +136,6 @@ describe("annotationStore", () => {
     annotationStore.beginDraft("arrow", { x: 0, y: 0 });
     annotationStore.updateDraft({ x: 100, y: 0 });
     annotationStore.commitDraft();
-    // Snapshot a deep copy because the store mutates the array in
-    // place on subsequent commits; the live reference would otherwise
-    // pick up the second annotation.
     const committed = structuredClone($state.snapshot(annotationStore.annotations));
 
     annotationStore.beginDraft("arrow", { x: 0, y: 0 });
@@ -259,7 +236,6 @@ describe("annotationStore", () => {
     annotationStore.setColor("green");
     annotationStore.setTool("arrow");
 
-    // Undo removes the rectangle and leaves the toolbar alone.
     annotationStore.undo();
     expect(annotationStore.annotations).toHaveLength(0);
     expect(annotationStore.color).toBe("green");
@@ -273,7 +249,6 @@ describe("annotationStore", () => {
     expect(annotationStore.color).toBe("yellow");
     annotationStore.setColor("green");
     annotationStore.setTool("arrow");
-    // Shapes return to their colour; the marker remembers its own.
     expect(annotationStore.color).toBe("red");
     annotationStore.setTool("highlight");
     expect(annotationStore.color).toBe("green");
@@ -299,8 +274,6 @@ describe("annotationStore", () => {
     annotationStore.commitDraft();
     expect(annotationStore.annotations).toHaveLength(0);
   });
-
-  // --- Tracer-05: text + blur ----------------------------------------
 
   it("places a text draft with a click; its box comes from the measured text", () => {
     annotationStore.setTool("text");
@@ -333,16 +306,12 @@ describe("annotationStore", () => {
 
   it("commitText with empty payload discards the draft without history", () => {
     annotationStore.setTool("text");
-    // Snapshot the history depth so the test isolates commitText's
-    // effect (setTool itself pushes history on the tool change).
     const undoBefore = annotationStore.canUndo;
     annotationStore.beginDraft("text", { x: 10, y: 10 });
     annotationStore.updateDraft({ x: 100, y: 50 });
     annotationStore.commitText("");
     expect(annotationStore.draft).toBeNull();
     expect(annotationStore.annotations).toHaveLength(0);
-    // commitText on an empty payload must not create a new history
-    // entry beyond what setTool already recorded.
     expect(annotationStore.canUndo).toBe(undoBefore);
   });
 
@@ -382,8 +351,6 @@ describe("annotationStore", () => {
     annotationStore.beginDraft("rectangle", { x: 0, y: 0 });
     annotationStore.updateDraft({ x: 100, y: 100 });
     annotationStore.commitText("should-not-promote");
-    // Rectangle draft is still there — commitText must not promote
-    // a non-text draft.
     expect(annotationStore.draft).not.toBeNull();
     expect(annotationStore.annotations).toHaveLength(0);
   });
@@ -433,11 +400,6 @@ describe("annotationStore", () => {
     expect(annotationStore.annotations[1].geometry.kind).toBe("blur");
   });
 
-  // --- Tracer-06: selection -----------------------------------------
-
-  /// Helper: seed two committed rectangles at known positions so the
-  /// selection tests can exercise boundary cases without repeating
-  /// the beginDraft dance.
   function seedRectangleRects() {
     annotationStore.setTool("rectangle");
     annotationStore.beginDraft("rectangle", { x: 10, y: 10 });
@@ -460,8 +422,6 @@ describe("annotationStore", () => {
     const undoBefore = annotationStore.canUndo;
     annotationStore.selectOnly(null);
     expect(annotationStore.selection.size).toBe(0);
-    // Clearing the selection does not push history — it's a passive
-    // state mutation that the user can recreate by re-clicking.
     expect(annotationStore.canUndo).toBe(undoBefore);
   });
 
@@ -497,12 +457,6 @@ describe("annotationStore", () => {
   it("selectMarquee replace mode swaps the selection set", () => {
     const ids = seedRectangleRects();
     annotationStore.selectOnly(ids[0]);
-    // Three rectangle rects from seedRectangleRects():
-    //   ids[0] at (10,10)-(60,40)
-    //   ids[1] at (100,100)-(180,160)
-    //   ids[2] at (200,200)-(220,220)
-    // A marquee that overlaps only the third rect should leave just
-    // the third selected.
     annotationStore.selectMarquee(
       { origin: { x: 195, y: 195 }, size: { width: 50, height: 50 } },
       "replace",
@@ -523,8 +477,6 @@ describe("annotationStore", () => {
       { origin: { x: 80, y: 80 }, size: { width: 100, height: 100 } },
       "add",
     );
-    // First rect (10..60) AND second rect (100..180) — both
-    // intersect the combined marquee.
     expect(annotationStore.selection.size).toBe(2);
     expect(annotationStore.isSelected(ids[0])).toBe(true);
     expect(annotationStore.isSelected(ids[1])).toBe(true);
@@ -542,8 +494,6 @@ describe("annotationStore", () => {
     annotationStore.selectAdd(ids[1]);
     const bounds = annotationStore.selectionBounds();
     expect(bounds).not.toBeNull();
-    // Rects span (10,10)-(60,40) and (100,100)-(180,160). The union
-    // is (10,10)-(180,160).
     expect(bounds).toEqual({
       origin: { x: 10, y: 10 },
       size: { width: 170, height: 150 },
@@ -556,7 +506,6 @@ describe("annotationStore", () => {
 
   it("selectionColor / selectionStroke report uniform, mixed, and null", () => {
     const ids = seedRectangleRects();
-    // Default colour is red, stroke is medium.
     annotationStore.setColor("red");
     annotationStore.setStroke("medium");
     annotationStore.selectOnly(ids[0]);
@@ -568,15 +517,12 @@ describe("annotationStore", () => {
     annotationStore.selectOnly(ids[0]);
     annotationStore.applyColorToSelection("blue");
     expect(annotationStore.selectionColor()).toBe("blue");
-    // Select two rectangles that already have different colours;
-    // the resolver should report "mixed".
     annotationStore.selectOnly(ids[0]);
     annotationStore.applyColorToSelection("red");
     annotationStore.selectOnly(ids[1]);
     annotationStore.applyColorToSelection("blue");
     annotationStore.selectAdd(ids[0]);
     expect(annotationStore.selectionColor()).toBe("mixed");
-    // And the stroke side too.
     annotationStore.selectOnly(ids[0]);
     annotationStore.applyStrokeToSelection("thin");
     annotationStore.selectOnly(ids[1]);
@@ -584,8 +530,6 @@ describe("annotationStore", () => {
     annotationStore.selectAdd(ids[0]);
     expect(annotationStore.selectionStroke()).toBe("mixed");
   });
-
-  // --- Tracer-06: per-geometry handle contract ----------------------
 
   it("exposes the correct handle set for each geometry", () => {
     annotationStore.setTool("arrow");
@@ -617,7 +561,6 @@ describe("annotationStore", () => {
     annotationStore.updateDraft({ x: 50, y: 50 });
     annotationStore.commitText("hi");
     const text = annotationStore.annotations[2];
-    // Text is sized by its content, so it only moves.
     expect(annotationStore.handlesFor(text)).toEqual(["move"]);
 
     annotationStore.setTool("numbered_badge");
@@ -644,8 +587,6 @@ describe("annotationStore", () => {
     ]);
   });
 
-  // --- Tracer-06: per-annotation transform --------------------------
-
   it("8-handle rectangle resize keeps stroke width intact and clamps min size", () => {
     annotationStore.setTool("rectangle");
     annotationStore.beginDraft("rectangle", { x: 10, y: 10 });
@@ -659,8 +600,6 @@ describe("annotationStore", () => {
     const updated = annotationStore.annotations[0];
     if (updated.geometry.kind === "rectangle") {
       expect(updated.geometry.size).toEqual({ width: 190, height: 90 });
-      // The stroke width lives on the annotation, not the geometry,
-      // so a transform must not mutate it.
       expect(updated.stroke).toBe("medium");
     } else {
       throw new Error("expected rectangle geometry");
@@ -673,8 +612,6 @@ describe("annotationStore", () => {
     annotationStore.updateDraft({ x: 110, y: 60 });
     annotationStore.commitDraft();
     const id = annotationStore.annotations[0].id;
-    // Transform ten times by the same delta and assert the geometry
-    // matches a single transform by the same final delta.
     for (let i = 0; i < 10; i += 1) {
       annotationStore.selectOnly(id);
       annotationStore.beginTransform(id, "se", { x: 110, y: 60 });
@@ -825,7 +762,6 @@ describe("annotationStore", () => {
     annotationStore.beginTranslateSelection({ x: 10, y: 20 });
     annotationStore.endTranslateSelection();
     annotationStore.undo();
-    // The single undo removed the rectangle, not a phantom move.
     expect(annotationStore.annotations).toHaveLength(0);
   });
 
@@ -838,21 +774,16 @@ describe("annotationStore", () => {
     const undoBefore = annotationStore.canUndo;
     annotationStore.selectOnly(id);
     annotationStore.beginTransform(id, "se", { x: 110, y: 60 });
-    // Many frames...
     for (let i = 0; i < 20; i += 1) {
       annotationStore.updateTransform({ x: 110 + i, y: 60 + i });
     }
     annotationStore.endTransform();
     expect(annotationStore.canUndo).toBe(true);
-    // A single undo restores the original size — confirming the
-    // gesture is one undoable action even though it spanned 20
-    // pointer-move frames.
     annotationStore.undo();
     const back = annotationStore.annotations[0];
     if (back.geometry.kind === "rectangle") {
       expect(back.geometry.size).toEqual({ width: 100, height: 50 });
     }
-    // The undo depth is back to what it was before the transform.
     expect(annotationStore.canUndo).toBe(undoBefore);
   });
 
@@ -867,8 +798,6 @@ describe("annotationStore", () => {
     annotationStore.beginTransform(id, "se", { x: 110, y: 60 });
     annotationStore.updateTransform({ x: 220, y: 110 });
     annotationStore.cancelTransform();
-    // The snapshot pushed at gesture start was popped back off, so
-    // the undo depth is exactly what it was before the gesture.
     expect(annotationStore.canUndo).toBe(undoBefore);
     expect(annotationStore.annotations[0].geometry).toMatchObject({
       kind: "rectangle",
@@ -876,8 +805,6 @@ describe("annotationStore", () => {
       size: { width: 100, height: 50 },
     });
   });
-
-  // --- Tracer-06: multi-select translate ----------------------------
 
   it("beginTranslateSelection moves every selected annotation by the same delta", () => {
     const ids = seedRectangleRects();
@@ -899,7 +826,6 @@ describe("annotationStore", () => {
     annotationStore.selectOnly(ids[0]);
     annotationStore.selectAdd(ids[1]);
     annotationStore.beginTranslateSelection({ x: 0, y: 0 });
-    // Emulate a jittery pointer that advances by 10 px per frame.
     for (let i = 1; i <= 10; i += 1) {
       annotationStore.updateTranslateSelection({ x: i * 10, y: i * 5 });
     }
@@ -919,16 +845,12 @@ describe("annotationStore", () => {
     annotationStore.endTranslateSelection();
     const undoBefore = annotationStore.canUndo;
     annotationStore.undo();
-    // After undo, the original positions are back.
     const a0 = annotationStore.annotations[0];
     if (a0.geometry.kind === "rectangle") {
       expect(a0.geometry.origin).toEqual({ x: 10, y: 10 });
     }
-    // Then undo again should restore the pre-select state.
     expect(annotationStore.canUndo).toBe(undoBefore ? true : false);
   });
-
-  // --- Tracer-06: batch style + delete + z-order -------------------
 
   it("applyColorToSelection updates every selected annotation in one history entry", () => {
     seedRectangleRects();
@@ -938,7 +860,6 @@ describe("annotationStore", () => {
       expect(a.color).toBe("blue");
     }
     annotationStore.undo();
-    // Every annotation reverts to "red" (the default).
     for (const a of annotationStore.annotations) {
       expect(a.color).toBe("red");
     }
@@ -998,23 +919,18 @@ describe("annotationStore", () => {
 
   it("transform + delete + z-order chain round-trips through undo/redo", () => {
     const ids = seedRectangleRects();
-    // Transform.
     annotationStore.selectOnly(ids[0]);
     annotationStore.beginTransform(ids[0], "se", { x: 60, y: 40 });
     annotationStore.updateTransform({ x: 100, y: 80 });
     annotationStore.endTransform();
-    // Delete.
     annotationStore.selectOnly(ids[1]);
     annotationStore.deleteSelection();
-    // Raise.
     annotationStore.selectOnly(ids[0]);
     annotationStore.raiseSelection();
     const undoBefore = annotationStore.canUndo;
     annotationStore.undo();
     annotationStore.undo();
     annotationStore.undo();
-    // After three undos: z-order back, second rect restored, rect
-    // back to original size.
     expect(annotationStore.annotations).toHaveLength(3);
     const a0 = annotationStore.annotations[0];
     if (a0.geometry.kind === "rectangle") {

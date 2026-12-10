@@ -47,8 +47,12 @@ root. Read this guide first, then only references relevant to your change.
 
 ## Standards
 
-- Rust: public APIs have `///` docs; use `cargo fmt` and warning-free clippy.
-  `unsafe` is restricted to platform modules with a `// SAFETY:` explanation.
+- No code comments, doc comments included ([ADR-0016](docs/adr/0016-no-code-comments.md)).
+  Record a non-obvious decision in an ADR; file an issue for a shortcut instead
+  of excusing it. Only `// SAFETY:` and tool directives are exempt. Existing
+  comments are ratcheted: after removing some, run `pnpm lint:prune-comments`.
+- Rust: use `cargo fmt` and warning-free clippy. `unsafe` is restricted to
+  platform modules with a `// SAFETY:` explanation.
 - TypeScript: strict types, no `any`; Svelte 5 runes, no legacy `$:`. Components
   live in `src/lib/<feature>/`; shared reactive state uses `*.svelte.ts`.
   Tests live beside frontend code. ESLint and Prettier must pass.
@@ -78,6 +82,7 @@ Native acceptance uses a controlled desktop and records only sanitized evidence.
 | Frozen dependency install                           | `pnpm install --frozen-lockfile`              |
 | Agent infrastructure check (no dependencies needed) | `node scripts/check-agent-infra.mjs`          |
 | Frontend format, lint, types, tests                 | `pnpm ci:check`                               |
+| Lower the comment ratchet after deleting comments   | `pnpm lint:prune-comments`                    |
 | Rust format, clippy, tests with synthetic adapter   | `pnpm ci:rust`                                |
 | Both source suites                                  | `pnpm ci:all`                                 |
 | License policy                                      | `pnpm licenses:check`                         |

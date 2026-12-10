@@ -13,13 +13,8 @@
 
   let status = $state<RecordingStatus | null>(null);
   let error = $state<string | null>(null);
-  /// Set when the recording ended without producing a video. The backend
-  /// leaves this window open so the failure is seen, not silently lost.
   let failure = $state<string | null>(null);
   let busy = $state(false);
-  /// Brief non-error notice from the backend, such as a capture refused
-  /// while this recording runs. Mirrors `RECORDING_NOTICE_EVENT` in
-  /// src-tauri/src/recording/hud.rs.
   let notice = $state<string | null>(null);
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   const NOTICE_EVENT = "pixelgrab://recording-notice";
@@ -41,21 +36,15 @@
     return minutes + ":" + String(seconds).padStart(2, "0");
   }
 
-  /// Poll the backend for the live recording state. The backend owns the
-  /// elapsed time, so the HUD never keeps a clock of its own.
   async function refresh() {
     if (failure !== null) return;
     const response = await getRegionRecordingStatus();
     if (response.status !== "ok") return;
     if (!response.data) {
-      // The recording is over. The backend closes this window, but the
-      // close can race the poll, so close it again here.
       if (!busy) await closeWindow();
       return;
     }
     status = response.data;
-    // The recorder stopped on its own (a capture or encoder failure):
-    // collect the outcome so the reason is shown.
     if (response.data.state === "stopped" && !busy) await stop();
   }
 

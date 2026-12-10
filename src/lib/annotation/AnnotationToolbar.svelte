@@ -1,12 +1,4 @@
 <script lang="ts">
-  // Studio annotation toolbar shared by both the floating capture overlay
-  // and the full-bleed revision editor. In `embedded` mode it melts into
-  // the editor's unified top chrome bar; in floating mode (default) it
-  // renders as a frosted dark pill over the frozen desktop.
-  //
-  // Keyboard shortcuts are bound by the parent (KonvaStage) so the
-  // toolbar stays focused on rendering and accessible click/keyboard use.
-
   import { annotationStore } from "./store.svelte";
   import type { AnnotationColor, AnnotationStroke, AnnotationTool } from "$lib/ipc/types";
 
@@ -46,8 +38,6 @@
     { id: "thick", label: "Large", px: 8 },
   ];
 
-  // Resolved toolbar state sourced from the selection. With an empty
-  // selection we fall back to the next-draw colour / stroke.
   const selectionColor = $derived(annotationStore.selectionColor());
   const selectionStroke = $derived(annotationStore.selectionStroke());
   const activeColor = $derived(selectionColor === null ? annotationStore.color : selectionColor);

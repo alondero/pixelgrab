@@ -55,7 +55,6 @@ describe("pickMonitorForRegion", () => {
       monitor("left", -1920, 0, 1920, 1080),
       monitor("right", 0, 0, 1920, 1080),
     ]);
-    // 100 pixels on the left monitor, 900 on the right one.
     expect(pickMonitorForRegion(screens, bounds(-100, 0, 1000, 200))?.id).toBe("right");
   });
 

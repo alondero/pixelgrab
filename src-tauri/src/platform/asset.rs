@@ -48,16 +48,10 @@ pub fn write_capture_asset(
     match cache_root {
         Some(root) => {
             let dir: PathBuf = root.join(FRAMES_DIR);
-            // Privacy (AGENTS.md §9, §17 precedent): the io::Error's
-            // Display can embed the absolute path on Windows — keep
-            // only categorical kinds.
             std::fs::create_dir_all(&dir).map_err(|_| {
                 PlatformError::new(PlatformErrorKind::Io, "frame dir create failed")
             })?;
             let path = dir.join(format!("{capture_id}.png"));
-            // Write-then-rename keeps a crashed encode from leaving a
-            // half-written frame behind (same pattern as the cache's
-            // atomic writes).
             let tmp = dir.join(format!("{capture_id}.png.tmp"));
             std::fs::write(&tmp, png_bytes)
                 .map_err(|_| PlatformError::new(PlatformErrorKind::Io, "frame write failed"))?;
@@ -111,7 +105,6 @@ mod tests {
     use pixelgrab_test_support::fs::IsolatedFilesystem;
 
     fn tiny_png() -> Vec<u8> {
-        // A valid-enough header sequence; the transport never decodes.
         vec![137, 80, 78, 71, 13, 10, 26, 10, 0, 1, 2, 3]
     }
 
@@ -177,7 +170,6 @@ mod tests {
         let oversized = vec![0u8; MAX_CAPTURE_ASSET_BYTES + 1];
         let err = write_capture_asset(Some(fs.root()), "cap-3", &oversized).unwrap_err();
         assert_eq!(err.kind, PlatformErrorKind::InvalidPayload);
-        // Nothing was written.
         assert!(!fs.root().join(FRAMES_DIR).join("cap-3.png").exists());
     }
 }

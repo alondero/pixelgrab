@@ -35,10 +35,6 @@
 //! stack — the macro API has changed several times between versions
 //! and the hand-rolled surface is small enough to maintain.
 
-// Windows API naming uses uppercase acronyms (`HRESULT`, `FORMATETC`)
-// that the Rust naming lint flags. The structs and constants below
-// mirror the Win32 ABI verbatim so the COM vtable layout matches the
-// platform's expectations.
 #![allow(non_camel_case_types)]
 #![allow(non_snake_case)]
 #![allow(clippy::upper_case_acronyms)]
@@ -57,11 +53,6 @@ use pixelgrab_contracts::{
     },
     PlatformError, PlatformErrorKind, PlatformResult,
 };
-
-// ============================================================
-// Raw FFI declarations. The only Windows API surface used here
-// is the OLE drag pipeline; everything else is local.
-// ============================================================
 
 type HRESULT = i32;
 type HGLOBAL = *mut c_void;
@@ -245,10 +236,6 @@ extern "system" {
     ) -> HRESULT;
 }
 
-// ============================================================
-// Domain types.
-// ============================================================
-
 /// Custom clipboard formats registered once at first drag and cached for
 /// the lifetime of the process. Windows image consumers conventionally use
 /// `PNG`; some MIME-oriented consumers look for `image/png`. Both PNG names
@@ -323,7 +310,6 @@ impl OleState {
         }
         let started_at_ms = now_ms();
         let offered = request.offered_formats();
-        // Only image drags carry PNG bytes; a recording is offered as a file.
         let registered_png_bytes = if offered.contains(&DragFormat::RegisteredPng) {
             std::fs::read(&png_path).map_err(|_| {
                 PlatformError::new(
@@ -417,15 +403,7 @@ fn encode_hdrop(path: &PathBuf) -> Vec<u8> {
     let path_w: Vec<u16> = path_str.encode_utf16().chain(std::iter::once(0)).collect();
     let path_bytes: Vec<u8> = path_w.iter().flat_map(|w| w.to_le_bytes()).collect();
     let mut header = [0u8; 20];
-    // DROPFILES.pFiles = 20 (right after the header).
     header[0..4].copy_from_slice(&20u32.to_le_bytes());
-    // DROPFILES layout: pFiles (0..4), pt (4..12), fNC (12..16),
-    // fWide (16..20). `pt` is left at (0,0) in client-area coordinates, so
-    // `fNC` (which selects screen-space non-client coordinates when set)
-    // stays zero. `fWide` signals that the list below is UTF-16LE; writing
-    // it at offset 12 set `fNC` instead and left the list advertised as
-    // ANSI, so targets decoded the UTF-16 bytes as single-byte text and saw
-    // a NUL between every path character.
     header[16..20].copy_from_slice(&1u32.to_le_bytes());
     let mut out = Vec::with_capacity(header.len() + path_bytes.len() + 2);
     out.extend_from_slice(&header);
@@ -438,26 +416,21 @@ fn encode_hdrop(path: &PathBuf) -> Vec<u8> {
 /// `BITMAPV5HEADER` followed by the pixel data.
 fn encode_dib_v5(bgra: &[u8], width: u32, height: u32) -> Vec<u8> {
     let mut header = [0u8; 124];
-    header[0..4].copy_from_slice(&124u32.to_le_bytes()); // bV5Size
+    header[0..4].copy_from_slice(&124u32.to_le_bytes());
     header[4..8].copy_from_slice(&width.to_le_bytes());
-    // A negative DIB height declares top-down rows. The shared RGBA source
-    // and the BGRA buffer are both top-down; a positive height made bitmap
-    // consumers display the capture vertically flipped.
     header[8..12].copy_from_slice(&(-(height as i32)).to_le_bytes());
-    header[12..14].copy_from_slice(&1u16.to_le_bytes()); // planes
-    header[14..16].copy_from_slice(&32u16.to_le_bytes()); // bV5BitCount
-    header[16..20].copy_from_slice(&3u32.to_le_bytes()); // BI_BITFIELDS
+    header[12..14].copy_from_slice(&1u16.to_le_bytes());
+    header[14..16].copy_from_slice(&32u16.to_le_bytes());
+    header[16..20].copy_from_slice(&3u32.to_le_bytes());
     header[20..24].copy_from_slice(&(bgra.len() as u32).to_le_bytes());
-    header[24..28].copy_from_slice(&0u32.to_le_bytes()); // bV5XPelsPerMeter
-    header[28..32].copy_from_slice(&0u32.to_le_bytes()); // bV5YPelsPerMeter
-                                                         // BITMAPV5HEADER places the channel masks immediately after
-                                                         // bV5ClrImportant. Offsets 56+ are bV5CSType / endpoints, not masks.
-    header[40..44].copy_from_slice(&0x00FF_0000u32.to_le_bytes()); // red mask
-    header[44..48].copy_from_slice(&0x0000_FF00u32.to_le_bytes()); // green mask
-    header[48..52].copy_from_slice(&0x0000_00FFu32.to_le_bytes()); // blue mask
-    header[52..56].copy_from_slice(&0xFF00_0000u32.to_le_bytes()); // alpha mask
-    header[56..60].copy_from_slice(&0x7352_4742u32.to_le_bytes()); // LCS_sRGB
-    header[108..112].copy_from_slice(&4u32.to_le_bytes()); // LCS_GM_IMAGES
+    header[24..28].copy_from_slice(&0u32.to_le_bytes());
+    header[28..32].copy_from_slice(&0u32.to_le_bytes());
+    header[40..44].copy_from_slice(&0x00FF_0000u32.to_le_bytes());
+    header[44..48].copy_from_slice(&0x0000_FF00u32.to_le_bytes());
+    header[48..52].copy_from_slice(&0x0000_00FFu32.to_le_bytes());
+    header[52..56].copy_from_slice(&0xFF00_0000u32.to_le_bytes());
+    header[56..60].copy_from_slice(&0x7352_4742u32.to_le_bytes());
+    header[108..112].copy_from_slice(&4u32.to_le_bytes());
     let mut out = Vec::with_capacity(header.len() + bgra.len());
     out.extend_from_slice(&header);
     out.extend_from_slice(bgra);
@@ -505,10 +478,6 @@ fn medium_with_hglobal(pmedium: *mut STGMEDIUM, bytes: &[u8]) -> HRESULT {
     medium.pUnkForRelease = std::ptr::null_mut();
     S_OK
 }
-
-// ============================================================
-// IDataObject implementation.
-// ============================================================
 
 #[repr(C)]
 struct PixelGrabDataObject {
@@ -671,7 +640,6 @@ unsafe extern "system" fn data_object_enum_format_etc(
     dwdirection: DWORD,
     ppenumformatetc: *mut *mut c_void,
 ) -> HRESULT {
-    // Only the data-side enumerator (DATADIR_GET = 1) is supported.
     if dwdirection != 1 {
         return E_NOTIMPL;
     }
@@ -710,10 +678,6 @@ unsafe extern "system" fn data_object_enum_d_advise(
 ) -> HRESULT {
     OLE_E_ADVISENOTSUPPORTED
 }
-
-// ============================================================
-// IDropSource implementation.
-// ============================================================
 
 #[repr(C)]
 struct PixelGrabDropSource {
@@ -812,10 +776,6 @@ unsafe extern "system" fn drop_source_give_feedback(
     DRAGDROP_S_USEDEFAULTCURSORS
 }
 
-// ============================================================
-// IEnumFORMATETC implementation.
-// ============================================================
-
 #[repr(C)]
 struct FormatEnumerator {
     vtable: *const IEnumFORMATETCVtbl,
@@ -903,10 +863,6 @@ fn offered_formats() -> [FORMATETC; 6] {
         ptd: std::ptr::null_mut(),
         dwAspect: DVASPECT_CONTENT,
         lindex: -1,
-        // CF_HDROP is a DROPFILES structure in global memory. Advertising
-        // TYMED_FILE here while GetData returned TYMED_HGLOBAL caused Shell,
-        // Chromium, and Electron targets to reject the format during
-        // negotiation before they ever requested the bytes.
         tymed: TYMED_HGLOBAL,
     };
     let standard_png = FORMATETC {
@@ -1043,10 +999,6 @@ unsafe extern "system" fn format_enum_clone(
     S_OK
 }
 
-// ============================================================
-// Drag loop.
-// ============================================================
-
 /// Translate the `DoDragDrop` HRESULT into a `DragOutcome`.
 fn translate_hr(hr: HRESULT) -> pixelgrab_contracts::drag::DragOutcome {
     use pixelgrab_contracts::drag::DragOutcome;
@@ -1095,11 +1047,6 @@ fn classify_target() -> DragTargetKind {
 /// when the `DataObject` and `DropSource` are dropped at the end of
 /// the function.
 pub fn run_drag(request: &DragRequest) -> PlatformResult<DragResult> {
-    // Microsoft requires OleInitialize on the thread that calls
-    // DoDragDrop. Tauri normally dispatches this synchronous command on its
-    // STA UI thread, but relying on transitive WebView initialization made
-    // the drag path fail on machines where that thread had not entered OLE.
-    // S_OK and S_FALSE are both successful and each must be balanced.
     // SAFETY: a null reserved pointer is required by OleInitialize. The
     // successful call is balanced on this same thread by OleGuard below.
     let ole_hr = unsafe { OleInitialize(std::ptr::null_mut()) };
@@ -1119,10 +1066,6 @@ pub fn run_drag(request: &DragRequest) -> PlatformResult<DragResult> {
     }
     let _ole_guard = OleGuard;
     let state = Arc::new(OleState::new(request)?);
-    // Transfer the initial COM references out of Rust's Box ownership. The
-    // matching Release calls below are the sole owners of these allocations;
-    // a Rust `drop(Box)` would bypass COM reference counting and can double
-    // free an object released by the OLE runtime.
     let data_object_ptr =
         Box::into_raw(Box::new(PixelGrabDataObject::new(state.clone()))).cast::<c_void>();
     let drop_source_ptr = Box::into_raw(Box::new(PixelGrabDropSource::new())).cast::<c_void>();
@@ -1158,9 +1101,6 @@ pub fn run_drag(request: &DragRequest) -> PlatformResult<DragResult> {
         let rel = (completed_at - state.started_at_ms).max(0);
         diag.record_format_request(fmt, rel);
     }
-    // Balance the caller-owned initial references. Any references retained
-    // by OLE or a target have already been accounted for through AddRef and
-    // will release independently through the vtables.
     // SAFETY: both pointers came from Box::into_raw above and remain valid
     // until their initial COM references are released exactly once here.
     unsafe {
@@ -1386,11 +1326,8 @@ mod tests {
     fn encode_hdrop_writes_pfiles_offset() {
         let path = PathBuf::from("C:\\cache\\cap.png");
         let bytes = encode_hdrop(&path);
-        // Header (20) + UTF-16LE path bytes (16 chars × 2 + 2 null terminator)
-        // + trailing double-null (2).
         let expected_path_bytes = (path.to_string_lossy().len() + 1) * 2;
         assert_eq!(bytes.len(), 20 + expected_path_bytes + 2);
-        // pFiles = 20; fNC = 0 because pt is client-space (0,0); fWide = 1.
         assert_eq!(&bytes[0..4], &20u32.to_le_bytes());
         assert_eq!(&bytes[12..16], &0u32.to_le_bytes());
         assert_eq!(&bytes[16..20], &1u32.to_le_bytes());
@@ -1407,7 +1344,6 @@ mod tests {
             "C:\\Users\\example\\AppData\\Local\\com.alondero.pixelgrab\\cache\\capture-café.png",
         );
         let bytes = encode_hdrop(&path);
-        // A wide list ends with the path's NUL plus the list terminator.
         assert!(
             bytes.ends_with(&[0, 0, 0, 0]),
             "CF_HDROP must end with a wide double NUL"
@@ -1437,9 +1373,6 @@ mod tests {
         // SAFETY: `block.0` is a live global block owned by the guard.
         let ptr = unsafe { GlobalLock(block.0) };
         assert!(!ptr.is_null(), "GlobalLock failed");
-        // A moveable block returns a data pointer distinct from its handle;
-        // fixed memory returns the handle itself. This guards the GMEM flag
-        // used by the production allocation path.
         assert_ne!(
             ptr, block.0,
             "medium_with_hglobal must allocate a moveable block"

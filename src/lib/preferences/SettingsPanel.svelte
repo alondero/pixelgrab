@@ -11,20 +11,8 @@
     MIN_VISIBLE_CARDS,
   } from "./constants";
 
-  // Settings panel UI. Renders controls for every user-facing
-  // preference (corner picker, display dropdown, margin slider,
-  // auto-dismiss toggle + lifetime presets + progress toggle,
-  // visible-card stepper) and wires them through the preferences
-  // store. Changes update the Rust core immediately (in-memory +
-  // debounced disk write); the "Apply" button force-flushes the
-  // pending debounce and reapplies the timer config so a process
-  // that exits immediately afterwards cannot lose the change.
   let { store }: { store: PreferencesStore } = $props();
 
-  // The store is the single source of truth. We read its current
-  // value via the `value` getter and call `applyPatch` to update
-  // it. The Rust core mirrors the in-memory state with its own
-  // copy, so the disk write is debounced without blocking the UI.
   let prefs = $derived(store.value);
 
   const CORNERS: { value: ShelfCorner; label: string }[] = [
@@ -75,9 +63,6 @@
     void store.commitPreferences();
   }
 
-  // Live placement preview mirroring the vertical corner sticky dock geometry
-  // (`placement_for_overflow`: 204px logical dock width, 126px per sticky,
-  // 8px gaps, 24px dock header + 16px outer padding on a 1920x1040 work area).
   const PREVIEW_W = 320;
   const PREVIEW_H = 180;
   const TASKBAR_H = 12;
@@ -149,7 +134,6 @@
       }}
     >
       <option value="">Primary (follow)</option>
-      <!-- Issue #63: anchor to whichever monitor the pointer is over. -->
       <option value="cursor" data-testid="display-option-cursor">Cursor monitor</option>
       {#if prefs.targetMonitorId && prefs.targetMonitorId !== "" && prefs.targetMonitorId !== "cursor"}
         <option value={prefs.targetMonitorId}>
@@ -159,7 +143,6 @@
     </select>
   </fieldset>
 
-  <!-- Issue #63: live placement preview. -->
   <fieldset>
     <legend>Placement preview</legend>
     <svg

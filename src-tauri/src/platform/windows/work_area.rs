@@ -110,11 +110,9 @@ mod tests {
         let merged = apply_work_areas(&layout, &raw);
         assert_eq!(merged.monitors[0].id, "m1");
         assert_eq!(merged.monitors[1].id, "m2");
-        // Primary keeps its position; taskbar strip removed from height.
         assert_eq!(merged.monitors[0].work_area.size.height, 1032);
         assert_eq!(merged.monitors[0].work_area.size.width, 1920);
         assert_eq!(merged.monitors[1].work_area.size.height, 1032);
-        // Full bounds are untouched.
         assert_eq!(merged.monitors[1].bounds.size.height, 1080);
     }
 
@@ -130,7 +128,6 @@ mod tests {
         let layout = MonitorLayout::new(vec![descriptor("m1", 0, 0, 1920, 1080)]);
         let raw = vec![RawMonitorArea {
             monitor: (0, 0, 1920, 1080),
-            // Zero-height work area would strand every window; ignore it.
             work: (0, 0, 1920, 0),
         }];
         let merged = apply_work_areas(&layout, &raw);
@@ -163,11 +160,6 @@ mod tests {
         assert_eq!(ffi::query_raw_work_areas().len(), capture.len());
     }
 }
-
-// ---------------------------------------------------------------------------
-// Windows FFI. Compiled only on Windows targets; the pure merge above is
-// what the test suite exercises everywhere.
-// ---------------------------------------------------------------------------
 
 #[cfg(target_os = "windows")]
 pub(crate) mod ffi {
@@ -214,8 +206,6 @@ pub(crate) mod ffi {
     /// pointer we passed to `EnumDisplayMonitors`. We only read Win32
     /// structs and push into our own mutex-guarded vector.
     unsafe extern "system" fn enum_callback(
-        // `MONITORENUMPROC` passes the monitor first and the device
-        // context second.
         hmonitor: Hmonitor,
         _hdc: isize,
         _rect: *mut Rect,
@@ -257,7 +247,7 @@ pub(crate) mod ffi {
                 });
             }
         }
-        1 // continue enumeration
+        1
     }
 
     /// Query every monitor's full + work rects from the OS.

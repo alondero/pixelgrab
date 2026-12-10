@@ -1,10 +1,9 @@
-// ESLint flat config. Uses typescript-eslint and eslint-plugin-svelte.
-// Keeps the rule surface narrow so tracer-01 produces a green baseline.
 import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 import svelte from "eslint-plugin-svelte";
 import svelteParser from "svelte-eslint-parser";
 import globals from "globals";
+import noComments from "./scripts/lint/no-comments.mjs";
 
 export default [
   {
@@ -17,8 +16,6 @@ export default [
       "src-tauri/**",
       "src-tauri/gen/**",
       "**/*.cjs",
-      "scripts/generate-icons.mjs",
-      "scripts/generate-ico.mjs",
       ".claude/**",
       ".tmp_*/**",
       ".playwright-cli/**",
@@ -38,7 +35,11 @@ export default [
         sourceType: "module",
       },
     },
+    plugins: {
+      pixelgrab: { rules: { "no-comments": noComments } },
+    },
     rules: {
+      "pixelgrab/no-comments": "error",
       "@typescript-eslint/no-unused-vars": [
         "error",
         { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
@@ -64,6 +65,14 @@ export default [
     files: ["src/**/*.test.ts", "src/**/*.spec.ts"],
     rules: {
       "@typescript-eslint/no-explicit-any": "off",
+    },
+  },
+  {
+    files: ["scripts/generate-icons.mjs", "scripts/generate-ico.mjs"],
+    rules: {
+      "no-console": "off",
+      "no-constant-condition": "off",
+      "@typescript-eslint/no-unused-expressions": "off",
     },
   },
 ];

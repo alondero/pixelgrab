@@ -1,7 +1,3 @@
-// Svelte 5 rune-based session store. The store is the single source of truth
-// for the UI's view of the capture session. Components read it via the
-// exported `session` object and call the IPC commands to mutate it.
-
 import type { SessionSnapshot } from "$lib/ipc/types";
 
 interface SessionStore {

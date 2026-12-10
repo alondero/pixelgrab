@@ -1,8 +1,3 @@
-// Smoke tests for the SettingsPanel component. We exercise the
-// controlled-component contract (click → store.applyPatch) by
-// substituting a fake store; the round-trip tests against the real
-// Rust core live in `src-tauri/tests/shelf_preferences_integration.rs`.
-
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
@@ -28,8 +23,6 @@ function fakeStore(value: ShelfPreferencesDto = SAMPLE): {
 } {
   const applyPatch = vi.fn(async () => {});
   const commitPreferences = vi.fn(async () => {});
-  // The component reads `store.value`, `store.loading`, `store.error`,
-  // and calls `store.refresh`, `store.applyPatch`, `store.commitPreferences`.
   const store = {
     get value() {
       return value;
@@ -113,7 +106,6 @@ describe("SettingsPanel", () => {
     expect(screen.getByTestId("auto-dismiss-toggle")).toBeTruthy();
   });
 
-  // Issue #63: cursor-monitor targeting.
   it("offers a cursor-monitor option in the display picker", () => {
     const { store } = fakeStore();
     render(SettingsPanel, { store });
@@ -129,7 +121,6 @@ describe("SettingsPanel", () => {
     expect(applyPatch).toHaveBeenCalledWith({ targetMonitorId: "cursor" });
   });
 
-  // Issue #63: live placement preview.
   it("renders a placement preview whose shelf rect sits at the chosen corner", () => {
     const { store } = fakeStore();
     render(SettingsPanel, { store });
@@ -137,7 +128,6 @@ describe("SettingsPanel", () => {
     expect(preview).toBeTruthy();
     const rect = screen.getByTestId("placement-rect");
     expect(rect.getAttribute("data-corner")).toBe("bottom_right");
-    // Margin is reflected on the preview so the user sees the gap.
     expect(rect.getAttribute("data-margin")).toBe("24");
   });
 

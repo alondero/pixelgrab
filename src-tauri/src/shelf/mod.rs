@@ -79,8 +79,6 @@ pub fn show_queue<R: Runtime>(app: &AppHandle<R>, position: &ShelfPosition) -> t
     };
     window.set_position(tauri::PhysicalPosition::new(position.x, position.y))?;
     window.set_size(tauri::PhysicalSize::new(position.width, position.height))?;
-    // Re-assert topmost after overlay hide or another app taking focus so
-    // the sticky dock stays visible above terminal agent windows.
     let _ = window.set_always_on_top(true);
     window.show()?;
     Ok(())

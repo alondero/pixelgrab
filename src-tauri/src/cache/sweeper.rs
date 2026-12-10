@@ -85,9 +85,6 @@ pub struct CacheSweeper {
     clock: Arc<dyn WallClock>,
 }
 
-// Manual `Debug` impl — `Arc<dyn WallClock>` doesn't satisfy the
-// auto-derive blanket impl, and the struct is otherwise simple
-// enough to write by hand.
 impl std::fmt::Debug for CacheSweeper {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CacheSweeper")
@@ -165,8 +162,6 @@ impl CacheSweeper {
     /// `Cache` — used by the run-time wiring in `lib.rs`.
     pub fn recover_startup(&self) -> PlatformResult<SweepOutcome> {
         let mut outcome = self.cache.recover_debris()?;
-        // Issue #63: frame assets cannot survive a process restart —
-        // the frozen framebuffer they back is gone. Reap them all.
         let reaped = self.cache.reap_frame_assets(None, self.clock.now_ms());
         outcome.bytes_reclaimed = outcome.bytes_reclaimed.saturating_add(reaped);
         let policy = self.policy_store.current();
@@ -184,8 +179,6 @@ impl CacheSweeper {
             policy: policy.clone(),
         };
         let mut outcome = self.evict_expired(&policy, now_ms);
-        // Issue #63: orphaned frame assets older than one sweep
-        // interval are debris — a capture session completes in seconds.
         let reaped = self
             .cache
             .reap_frame_assets(Some(policy.sweep_interval_ms), now_ms);
@@ -193,8 +186,6 @@ impl CacheSweeper {
         if !snapshot.within_low_water() {
             outcome.merge(&self.evict_for_quota(&policy, now_ms));
         } else {
-            // Snapshot was within the low-water targets — but the
-            // recovery debris may still have left junk on disk.
             let _ = self.cache.recover_debris();
         }
         outcome
@@ -242,10 +233,7 @@ impl CacheSweeper {
                         outcome.bytes_reclaimed = outcome.bytes_reclaimed.saturating_add(bytes);
                     }
                 }
-                Ok(_) => {
-                    // Locked by something we didn't catch (e.g. a
-                    // shelf lock that hasn't been dropped yet). Skip.
-                }
+                Ok(_) => {}
                 Err(_err) => {
                     outcome.partial_failures = outcome.partial_failures.saturating_add(1);
                 }
@@ -273,16 +261,12 @@ impl CacheSweeper {
             if snapshot.within_low_water() {
                 break;
             }
-            // Pick the oldest entry that is not yet evicted and is
-            // not protected by a non-default lock owner.
             let pick = candidates
                 .iter()
                 .filter(|e| !evicted_ids.contains(&e.shelf_id))
                 .filter(|e| !self.cache.is_protected_from_sweeper(&e.shelf_id))
                 .min_by_key(|e| e.last_access_at_ms);
             let Some(target) = pick else {
-                // Every remaining entry is locked — break to avoid
-                // an infinite loop.
                 break;
             };
             let on_disk = self.cache.entry_on_disk_size(&target.shelf_id);
@@ -296,8 +280,6 @@ impl CacheSweeper {
                     evicted_ids.push(target_id);
                 }
                 Ok(_) => {
-                    // Race with another lock holder — break so we
-                    // don't overshoot the target.
                     break;
                 }
                 Err(_err) => {
@@ -341,8 +323,6 @@ impl MergeOutcome for SweepOutcome {
 fn sweep_loop(sweeper: CacheSweeper, stop_flag: Arc<Mutex<bool>>) {
     loop {
         let interval = sweeper.policy_store.current().sweep_interval_ms.max(1_000);
-        // Sleep in 100 ms slices so `stop` reacts quickly even when
-        // the interval is the documented 15-minute default.
         let mut slept_ms: i64 = 0;
         let slice_ms = 100i64;
         loop {
@@ -438,8 +418,6 @@ mod tests {
 
     #[test]
     fn startup_recovery_reaps_every_frame_asset() {
-        // Issue #63: frame assets back a frozen framebuffer that cannot
-        // survive a restart; recovery reaps them all.
         let fs = IsolatedFilesystem::new("sweeper-frames-startup").expect("fs");
         seed_frame(&fs, "a.png");
         seed_frame(&fs, "b.png.tmp");
@@ -450,7 +428,7 @@ mod tests {
         let policy_store = Arc::new(CachePolicyStore::new());
         let sweeper = make_sweeper(&Arc::new(cache.clone()), &policy_store);
         let outcome = sweeper.recover_startup().expect("recover");
-        assert_eq!(outcome.bytes_reclaimed, 18); // 9 bytes x 2 files
+        assert_eq!(outcome.bytes_reclaimed, 18);
         assert!(!fs.root().join("frames").exists());
     }
 
@@ -470,15 +448,7 @@ mod tests {
             .set_cache_root(Some(fs.root().to_path_buf()))
             .expect("set root");
         let policy_store = Arc::new(CachePolicyStore::new());
-        // The age check compares against real file mtimes, so this test
-        // uses the production wall-clock rather than the controllable
-        // one (whose epoch sits in 2023).
         let sweeper = CacheSweeper::new(Arc::new(cache.clone()), policy_store);
-        // The mtime comparison runs against the real filesystem clock,
-        // so this test must use the production wall-clock (the
-        // ControllableClock epoch predates every real mtime and would
-        // saturate the age delta to zero). See the reap_frame_assets
-        // doc comment: the injected clock must be wall-clock-based.
         assert!(backdated, "set_modified must succeed on this filesystem");
         let outcome = sweeper.sweep_once();
         assert!(fresh.exists(), "fresh frame survives the TTL check");
@@ -495,17 +465,12 @@ mod tests {
             .expect("set root");
         cache.commit(request(4, 4)).expect("commit 1");
         cache.commit(request(4, 4)).expect("commit 2");
-        // The cache commits with `last_access_at_ms = wall_clock` —
-        // a real clock value that has moved past the controllable
-        // clock's epoch (2023). Touch both entries to a known past
-        // value so the TTL check is meaningful against the
-        // controllable clock.
         let entries = cache.entries();
         let shelf_ids: Vec<String> = entries.iter().map(|e| e.shelf_id.clone()).collect();
         cache.touch_entries(&shelf_ids, 5_000);
         let policy_store = Arc::new(CachePolicyStore::new());
         let clock = Arc::new(TestClock(ControllableClock::new()));
-        clock.0.advance(100_000); // 100s — well past the 60_000 TTL.
+        clock.0.advance(100_000);
         let tight = CachePolicy {
             max_age_ms: 60_000,
             ..CachePolicy::default()
@@ -514,8 +479,6 @@ mod tests {
         policy_store.flush_blocking().ok();
         let sweeper = CacheSweeper::with_clock(Arc::new(cache), policy_store.clone(), clock);
         let outcome = sweeper.sweep_once();
-        // Both entries are older than 60_000 ms (touched at 5_000,
-        // well in the past).
         assert_eq!(outcome.expired_evicted, 2);
     }
 
@@ -527,7 +490,6 @@ mod tests {
             .set_cache_root(Some(fs.root().to_path_buf()))
             .expect("set root");
         let policy_store = Arc::new(CachePolicyStore::new());
-        // 3 entries max, low_water 0.5 = 1 → sweep evicts 2 leaving 1.
         let policy = CachePolicy {
             max_entries: 3,
             low_water_ratio: 0.5,
@@ -545,11 +507,9 @@ mod tests {
             Arc::new(TestClock(ControllableClock::new())),
         );
         let outcome = sweeper.sweep_once();
-        // Two oldest (c1, c2) evicted; c3 survives.
         assert_eq!(outcome.quota_evicted, 2);
         let remaining: Vec<_> = cache.entries().into_iter().map(|e| e.shelf_id).collect();
         assert_eq!(remaining, vec![c3.entry.shelf_id.clone()]);
-        // The c1 and c2 entries' directories must be reaped.
         assert!(!fs.root().join(&c1.entry.capture_id).exists());
         assert!(!fs.root().join(&c2.entry.capture_id).exists());
         assert!(fs.root().join(&c3.entry.capture_id).exists());
@@ -563,7 +523,6 @@ mod tests {
             .set_cache_root(Some(fs.root().to_path_buf()))
             .expect("set root");
         let policy_store = Arc::new(CachePolicyStore::new());
-        // 2 entries max, low_water 0.5 = 1 → sweep evicts 1 leaving 1.
         let policy = CachePolicy {
             max_entries: 2,
             low_water_ratio: 0.5,
@@ -572,7 +531,6 @@ mod tests {
         policy_store.update(policy);
         let c1 = cache.commit(request(4, 4)).expect("commit 1");
         let _c2 = cache.commit(request(4, 4)).expect("commit 2");
-        // Acquire a Pin lock on c1 — pin owner should protect it.
         let pin_guard = cache
             .locks()
             .acquire(c1.entry.shelf_id.clone(), LockOwner::Pin);
@@ -582,7 +540,6 @@ mod tests {
             Arc::new(TestClock(ControllableClock::new())),
         );
         let outcome = sweeper.sweep_once();
-        // c2 should be evicted (only Shelf lock), c1 survives.
         assert_eq!(outcome.quota_evicted, 1);
         let remaining: Vec<_> = cache.entries().into_iter().map(|e| e.shelf_id).collect();
         assert_eq!(remaining, vec![c1.entry.shelf_id.clone()]);
@@ -597,7 +554,6 @@ mod tests {
             .set_cache_root(Some(fs.root().to_path_buf()))
             .expect("set root");
         let policy_store = Arc::new(CachePolicyStore::new());
-        // 2 entries max, low_water 0.5 = 1 → sweep evicts 1 leaving 1.
         let policy = CachePolicy {
             max_entries: 2,
             low_water_ratio: 0.5,
@@ -606,14 +562,12 @@ mod tests {
         policy_store.update(policy);
         let c1 = cache.commit(request(4, 4)).expect("commit 1");
         let _c2 = cache.commit(request(4, 4)).expect("commit 2");
-        // Only the shelf lock holds c1 — that should NOT protect it.
         let sweeper = CacheSweeper::with_clock(
             Arc::new(cache.clone()),
             policy_store.clone(),
             Arc::new(TestClock(ControllableClock::new())),
         );
         let outcome = sweeper.sweep_once();
-        // c1 (oldest) was evicted despite the shelf lock.
         assert_eq!(outcome.quota_evicted, 1);
         let remaining: Vec<_> = cache.entries().into_iter().map(|e| e.shelf_id).collect();
         assert!(!remaining.contains(&c1.entry.shelf_id));
@@ -627,10 +581,6 @@ mod tests {
             .set_cache_root(Some(fs.root().to_path_buf()))
             .expect("set root");
         let policy_store = Arc::new(CachePolicyStore::new());
-        // 1 entry max, low_water 0.5 = 0. The sweep must evict every
-        // unlocked entry to reach the low-water target. c1 is pinned,
-        // c2 is evictable; c2 is evicted, then the loop has no
-        // further unlocked candidates so it stops.
         let policy = CachePolicy {
             max_entries: 1,
             low_water_ratio: 0.5,
@@ -639,7 +589,6 @@ mod tests {
         policy_store.update(policy);
         let c1 = cache.commit(request(4, 4)).expect("commit 1");
         let _c2 = cache.commit(request(4, 4)).expect("commit 2");
-        // Pin c1 so it is protected.
         let guard = cache
             .locks()
             .acquire(c1.entry.shelf_id.clone(), LockOwner::Pin);
@@ -649,8 +598,6 @@ mod tests {
             Arc::new(TestClock(ControllableClock::new())),
         );
         let outcome = sweeper.sweep_once();
-        // c2 is evicted, c1 remains. The quota is still violated but
-        // the only survivor is locked so the loop gives up.
         assert_eq!(outcome.quota_evicted, 1);
         let remaining: Vec<_> = cache.entries().into_iter().map(|e| e.shelf_id).collect();
         assert_eq!(remaining, vec![c1.entry.shelf_id.clone()]);
@@ -664,7 +611,6 @@ mod tests {
         cache
             .set_cache_root(Some(fs.root().to_path_buf()))
             .expect("set root");
-        // Drop a stale .tmp file at the root.
         let tmp = fs.join("capture.png.tmp");
         std::fs::write(&tmp, b"leftover").expect("write tmp");
         let outcome = cache.recover_debris().expect("recover");
@@ -679,12 +625,8 @@ mod tests {
         cache
             .set_cache_root(Some(fs.root().to_path_buf()))
             .expect("set root");
-        // Commit a valid entry so the cache root has a directory.
         let committed = cache.commit(request(4, 4)).expect("commit");
         let entry_dir = fs.root().join(&committed.entry.capture_id);
-        // Drop a zero-byte capture.png inside an unrelated directory
-        // that has a manifest. The recovery sweep must remove the
-        // zero-byte asset but leave the durable entry untouched.
         let foreign_id = "dec0de00-0000-0000-0000-000000000000";
         let foreign_dir = fs.root().join(foreign_id);
         std::fs::create_dir_all(&foreign_dir).expect("mkdir");
@@ -693,7 +635,6 @@ mod tests {
         let outcome = cache.recover_debris().expect("recover");
         assert_eq!(outcome.zero_byte_assets_removed, 1);
         assert!(!foreign_dir.join("capture.png").exists());
-        // Original entry is untouched.
         assert!(entry_dir.join("capture.png").exists());
     }
 
@@ -704,8 +645,6 @@ mod tests {
         cache
             .set_cache_root(Some(fs.root().to_path_buf()))
             .expect("set root");
-        // Drop a regular file at the root named like a stale tmp
-        // sibling. The sweep must still reap the unrelated tmp file.
         let blocker = fs.join("not-a-directory-tmp");
         std::fs::write(&blocker, b"x").expect("write blocker");
         std::fs::write(fs.join("capture.png.tmp"), b"leftover").expect("write tmp");
@@ -721,9 +660,6 @@ mod tests {
         cache
             .set_cache_root(Some(fs.root().to_path_buf()))
             .expect("set root");
-        // Drop a manifest-less directory with leftover assets from
-        // a crashed commit. The recovery must remove it and report
-        // the sum of the on-disk bytes.
         let partial_id = "11111111-1111-1111-1111-111111111111";
         let partial_dir = fs.root().join(partial_id);
         std::fs::create_dir_all(&partial_dir).expect("mkdir");
@@ -732,8 +668,6 @@ mod tests {
         let outcome = cache.recover_debris().expect("recover");
         assert_eq!(outcome.unindexed_dirs_removed, 1);
         assert!(!partial_dir.exists());
-        // The on-disk size of the reaped files is reported in
-        // `bytes_reclaimed` (11 + 2 = 13).
         assert!(outcome.bytes_reclaimed >= 13);
     }
 
@@ -782,12 +716,11 @@ mod tests {
             .expect("set root");
         let policy_store = Arc::new(CachePolicyStore::new());
         policy_store.update(CachePolicy {
-            sweep_interval_ms: 1_000, // 1s for the test
+            sweep_interval_ms: 1_000,
             ..CachePolicy::default()
         });
         let sweeper = make_sweeper(&cache, &policy_store);
         let worker = sweeper.start_periodic();
-        // Drop the worker — the thread should exit.
         drop(worker);
     }
 }

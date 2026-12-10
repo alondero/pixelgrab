@@ -129,11 +129,6 @@ impl TauriGlobalShortcutBackend {
     /// called from the Tauri setup hook so the global-shortcut
     /// plugin is already initialised under the handle.
     pub fn install(handle: AppHandle<Wry>) -> Arc<Self> {
-        // Pre-flight check: the plugin's managed state must be
-        // retrievable before we stash a copy. A panic here
-        // surfaces a misconfigured plugin chain (e.g.
-        // `Builder::new().build()` missing from the Tauri
-        // builder) before the first IPC call.
         handle.global_shortcut();
         Arc::new(Self {
             state: Arc::new(Mutex::new(SharedState {
@@ -148,11 +143,6 @@ impl TauriGlobalShortcutBackend {
     /// `Shortcut`. Public so the integration tests can drive the
     /// parser without spinning up a Tauri runtime.
     pub fn parse_shortcut(canonical: &str) -> Result<Shortcut, PlatformError> {
-        // Privacy: the upstream `global-hotkey` error Display can
-        // include user-supplied paths on some platforms. AGENTS.md
-        // §9 forbids leaking anything outside the cache root
-        // through the IPC boundary, so we report a categorical
-        // kind + the canonical string length (no raw text).
         canonical.parse::<Shortcut>().map_err(|_err| {
             PlatformError::new(
                 PlatformErrorKind::InvalidPayload,
@@ -173,26 +163,15 @@ impl GlobalShortcutBackend for TauriGlobalShortcutBackend {
             )
         })?;
 
-        // If the same action is already registered with the
-        // exact same canonical string, the call is idempotent —
-        // the plugin's `on_shortcut` will overwrite the handler
-        // but leave the OS handle intact (the id is stable for a
-        // given `(mods, key)` pair).
         if let Some(existing) = guard.registered.get(&action) {
             if existing.shortcut.id() == shortcut.id() {
                 return Ok(());
             }
         }
 
-        // Build the per-shortcut handler closure. It captures
-        // the shared state so a press on any registered chord
-        // can resolve which `HotkeyAction` fired and emit the
-        // matching intent on the existing event channel.
         let state = self.state.clone();
         let handler = move |_app: &AppHandle<Wry>, shortcut: &Shortcut, event: ShortcutEvent| {
             if event.state() != ShortcutState::Pressed {
-                // Ignore the release event; the press is what
-                // the user perceives as "the shortcut fired".
                 return;
             }
             let (action, handle) = {
@@ -206,16 +185,6 @@ impl GlobalShortcutBackend for TauriGlobalShortcutBackend {
             }
         };
 
-        // `on_shortcut` blocks on the main-thread hop that the
-        // plugin performs internally; the IPC caller pays the
-        // cost. The plugin's `register_internal` rolls back the
-        // OS registration if the manager rejects the chord, so a
-        // backend rejection surfaces here as an Err and we leave
-        // our maps untouched.
-        //
-        // Privacy: same as `parse_shortcut` — the plugin's error
-        // Display is categorically scrubbed before crossing the
-        // IPC boundary (AGENTS.md §9).
         handle
             .global_shortcut()
             .on_shortcut(shortcut, handler)
@@ -223,12 +192,6 @@ impl GlobalShortcutBackend for TauriGlobalShortcutBackend {
                 PlatformError::new(PlatformErrorKind::Internal, "on_shortcut_failed")
             })?;
 
-        // If the action was previously bound to a different
-        // shortcut (e.g. a rebind transaction), unregister the
-        // old id so the OS view matches the registry's. The new
-        // registration above already replaced the handler in the
-        // plugin's internal map; this only removes the obsolete
-        // id mapping from our local state.
         if let Some(prev) = guard.registered.remove(&action) {
             guard.id_to_action.remove(&prev.shortcut.id());
         }
@@ -299,9 +262,6 @@ mod tests {
         ] {
             let shortcut =
                 TauriGlobalShortcutBackend::parse_shortcut(raw).expect("canonical parses");
-            // The id is derived from `(mods.bits() << 16) | key`,
-            // so a stable id for a stable chord is the strongest
-            // guarantee we can offer without running the OS hook.
             let again =
                 TauriGlobalShortcutBackend::parse_shortcut(raw).expect("canonical re-parses");
             assert_eq!(shortcut.id(), again.id(), "id must be stable for {raw}");
@@ -323,8 +283,6 @@ mod tests {
         let err = TauriGlobalShortcutBackend::parse_shortcut("Bogus+S")
             .expect_err("malformed binding must reject");
         assert_eq!(err.kind, PlatformErrorKind::InvalidPayload);
-        // The Display string must not contain the offending
-        // chord verbatim — only a categorical label + length.
         let msg = format!("{err:?}");
         assert!(
             !msg.contains("Bogus"),

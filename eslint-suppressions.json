@@ -1,0 +1,87 @@
+{
+  "scripts/check-agent-infra.mjs": {
+    "pixelgrab/no-comments": {
+      "count": 2
+    }
+  },
+  "scripts/generate-icons.mjs": {
+    "pixelgrab/no-comments": {
+      "count": 2
+    }
+  },
+  "src/lib/annotation/shapes.ts": {
+    "pixelgrab/no-comments": {
+      "count": 21
+    }
+  },
+  "src/lib/annotation/store.svelte.ts": {
+    "pixelgrab/no-comments": {
+      "count": 2
+    }
+  },
+  "src/lib/ipc/shell.svelte.ts": {
+    "pixelgrab/no-comments": {
+      "count": 2
+    }
+  },
+  "src/lib/ipc/types.ts": {
+    "pixelgrab/no-comments": {
+      "count": 57
+    }
+  },
+  "src/lib/overlay/OverlayApp.svelte": {
+    "pixelgrab/no-comments": {
+      "count": 1
+    }
+  },
+  "src/lib/overlay/annotationNodes.ts": {
+    "pixelgrab/no-comments": {
+      "count": 5
+    }
+  },
+  "src/lib/overlay/commitIntent.ts": {
+    "pixelgrab/no-comments": {
+      "count": 2
+    }
+  },
+  "src/lib/overlay/coordinates.ts": {
+    "pixelgrab/no-comments": {
+      "count": 2
+    }
+  },
+  "src/lib/pin/types.ts": {
+    "pixelgrab/no-comments": {
+      "count": 2
+    }
+  },
+  "src/lib/recorder/RecordingHud.svelte": {
+    "pixelgrab/no-comments": {
+      "count": 1
+    }
+  },
+  "src/lib/recorder/monitor.ts": {
+    "pixelgrab/no-comments": {
+      "count": 6
+    }
+  },
+  "src/lib/shelf/controller.svelte.ts": {
+    "pixelgrab/no-comments": {
+      "count": 1
+    }
+  },
+  "src/lib/shelf/feedback.svelte.ts": {
+    "pixelgrab/no-comments": {
+      "count": 3
+    }
+  },
+  "src/lib/shelf/queue.svelte.ts": {
+    "pixelgrab/no-comments": {
+      "count": 5
+    }
+  },
+  "src/lib/shelf/types.ts": {
+    "pixelgrab/no-comments": {
+      "count": 1
+    }
+  }
+}

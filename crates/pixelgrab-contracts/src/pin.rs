@@ -318,9 +318,6 @@ pub fn reanchor(
     if work_area.intersect(&window_bounds) != PhysicalBounds::EMPTY {
         return position;
     }
-    // Snap the top-left just inside the work area. We don't attempt to
-    // preserve the previous cursor-relative offset because the geometry
-    // is undefined once the pin is fully outside any work area.
     let x = anchored_axis(
         position.x,
         window_size.width,
@@ -342,9 +339,6 @@ pub fn reanchor(
 /// edge, or right if it is past the right edge.
 fn anchored_axis(position: i32, window_extent: u32, work_origin: i32, work_end: i32) -> i32 {
     let work_extent = (work_end - work_origin).max(0) as u32;
-    // Window is too wide for the work area, OR the window has fully
-    // escaped past the left edge of the work area: in both cases the
-    // only safe origin is the work-area origin.
     if window_extent >= work_extent || position + (window_extent as i32) < work_origin {
         work_origin
     } else if position > work_end {
@@ -364,13 +358,9 @@ mod tests {
 
     #[test]
     fn clamp_zoom_handles_non_finite() {
-        // Non-finite values collapse to the default (matching the
-        // `round_to_i32` convention in `coordinate.rs`): a corrupt input
-        // becomes a safe value rather than a wildly out-of-range one.
         assert_eq!(clamp_zoom(f32::NAN), limits::DEFAULT_ZOOM);
         assert_eq!(clamp_zoom(f32::INFINITY), limits::DEFAULT_ZOOM);
         assert_eq!(clamp_zoom(f32::NEG_INFINITY), limits::DEFAULT_ZOOM);
-        // Out-of-range finite values clamp to the limit.
         assert_eq!(clamp_zoom(-1.0), limits::MIN_ZOOM);
         assert_eq!(clamp_zoom(99.0), limits::MAX_ZOOM);
         assert_eq!(clamp_zoom(0.5), 0.5);
@@ -399,10 +389,6 @@ mod tests {
 
     #[test]
     fn cursor_centered_zoom_keeps_pixel_under_cursor() {
-        // Window at (100, 100), size 200x100. Cursor at (50, 50) in window
-        // coords. Zoom in by 2x. The pixel under the cursor must stay
-        // under the cursor (so the window's top-left moves toward the
-        // cursor).
         let (new_pos, new_zoom) = cursor_centered_zoom(
             PhysicalPoint::new(100, 100),
             PhysicalPoint::new(50, 25),
@@ -410,9 +396,6 @@ mod tests {
             1.0,
         );
         assert!((new_zoom - 2.0).abs() < 1e-3, "zoom should double");
-        // The cursor is at world-position (100+50, 100+25) before and after.
-        // After zoom the window is larger so the top-left moves to keep
-        // the cursor over the same image pixel.
         assert!(
             new_pos.x < 100,
             "zoom-in moves window left (got {})",

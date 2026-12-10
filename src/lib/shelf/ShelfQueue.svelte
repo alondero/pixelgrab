@@ -5,12 +5,6 @@
   import { createClockStore } from "./queue.svelte";
   import type { FeedbackEntry } from "./feedback.svelte";
 
-  // The shelf queue. Renders up to four cards in a newest-first vertical stack with an
-  // expandable "+N" overflow group for older captures. The component
-  // subscribes to `nowMs` via `requestAnimationFrame` so each card's
-  // countdown updates smoothly without a backend round-trip. The
-  // optional `feedback` prop surfaces quick-action success / error
-  // messages in an `aria-live="polite"` region.
   let {
     snapshot,
     feedback = null,
@@ -49,11 +43,6 @@
   let pendingDeletion = $state<PendingDeletion | null>(null);
   let deletionReturnFocus: HTMLElement | null = null;
 
-  // Detect cards that just expired locally so we can notify the
-  // backend (the authoritative dismiss happens server-side via the
-  // background ticker AND the rAF-driven IPC). The `reportedExpired`
-  // set remembers which shelves we already reported so a card that
-  // lingers in the DOM for one frame after expiry doesn't fire twice.
   let reportedExpired = $state(new Set<string>());
   let expiryPulse = $state(0);
 
@@ -64,9 +53,6 @@
     return () => window.clearInterval(interval);
   });
 
-  // Browser performance.now() and Rust's process-monotonic clock have
-  // different zero points. Anchor the visual clock to every authoritative
-  // snapshot, then interpolate locally between backend events.
   $effect(() => {
     if (snapshot) clock.sync(snapshot.snapshotAtMs);
   });
@@ -91,8 +77,6 @@
       reportedExpired = next;
       onTickExpired();
     }
-    // Garbage-collect ids that are no longer in the queue so the set
-    // does not grow unboundedly across many commits.
     if (reportedExpired.size > 0) {
       const live = new Set(allCards.map((c) => c.shelfId));
       if ([...reportedExpired].some((id) => !live.has(id))) {
@@ -105,9 +89,6 @@
     }
   });
 
-  // Stop the rAF clock loop when the queue empties so the shelf
-  // window does not leak requestAnimationFrame handles between
-  // sessions.
   $effect(() => {
     if (!snapshot || (snapshot.cards.length === 0 && snapshot.overflow.length === 0)) {
       clock.stop();

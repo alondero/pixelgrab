@@ -1,11 +1,3 @@
-// Konva previews for annotations. Each builder mirrors a painter in
-// `crates/pixelgrab-contracts/src/raster.rs` so what the user sees while
-// editing is what the export contains: same arrowhead, same corner radii,
-// same embedded font, a real blur of the pixels underneath.
-//
-// Geometry is in crop-local physical pixels; the owning layer applies the
-// crop offset and the physical→CSS scale.
-
 import Konva from "konva";
 import type { Annotation, PhysicalPoint } from "$lib/ipc/types";
 import {
@@ -59,10 +51,7 @@ function blurredCanvas(
     return null;
   }
   if (!context) return null;
-  // Three box passes of `radius` approximate a Gaussian of this sigma.
   const sigma = Math.sqrt(((2 * radius + 1) ** 2 - 1) / 4);
-  // Draw a margin of real neighbouring pixels so the blur does not fade
-  // to transparent at the region's edges.
   const margin = Math.ceil(sigma * 3);
   context.filter = `blur(${sigma}px)`;
   context.drawImage(
@@ -143,7 +132,6 @@ export function annotationNode(
 
   if (g.kind === "freehand") {
     const points = g.points.flatMap((p) => [p.x, p.y]);
-    // A single point still needs two coordinates pairs to draw a dot.
     if (g.points.length === 1) points.push(g.points[0].x, g.points[0].y);
     group.add(
       new Konva.Line({
@@ -190,8 +178,6 @@ export function annotationNode(
   }
 
   if (g.kind === "highlight") {
-    // Drawn on the multiply-blended highlight layer, so plain colour here
-    // previews the exported marker exactly.
     group.add(
       new Konva.Rect({
         x: g.origin.x,
@@ -274,7 +260,6 @@ export function annotationNode(
     return group;
   }
 
-  // Blur: show the real blurred pixels when the source is available.
   const width = Math.max(g.size.width, 1);
   const height = Math.max(g.size.height, 1);
   const affordable = !isDraft || width * height <= LIVE_BLUR_PIXEL_BUDGET;

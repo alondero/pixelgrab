@@ -32,7 +32,6 @@
     }
   }
 
-  /// A chord as the user reads it on a Windows keyboard.
   function chordLabel(chord: string | null | undefined): string | null {
     if (!chord) return null;
     return chord
@@ -40,7 +39,6 @@
       .map((part) => (part === "CommandOrControl" || part === "Control" ? "Ctrl" : part))
       .join("+");
   }
-  // Only advertise a shortcut that will actually fire.
   let hotkeysLoaded = $state(false);
   const hotkeysLive = $derived(hotkeysLoaded && hotkeys.status.active && !hotkeys.status.paused);
   const regionHotkey = $derived(hotkeysLive ? chordLabel(hotkeys.value.regionCapture) : null);

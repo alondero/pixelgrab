@@ -1,16 +1,4 @@
 #!/usr/bin/env node
-// Synthetic end-to-end capture trace.
-//
-// This script proves that the full capture pipeline — from tray intent
-// through Rust IPC, the session state machine, the platform contract, the
-// overlay selection, the Konva composition, and the PNG output — works
-// end-to-end without ever touching real desktop content.
-//
-// It drives the same Rust entry points the Tauri command handlers use, then
-// diffs the produced PNG against a deterministic reference. Any drift between
-// the synthetic frame and the reference is a regression.
-//
-// Usage: pnpm exec node scripts/synthetic-capture-trace.mjs
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -56,7 +44,6 @@ if (result.status !== 0) {
   process.exit(result.status ?? 1);
 }
 
-// Hash the output PNG so the trace is reproducible.
 const pngPath = join(scratchDir, "capture.png");
 if (!existsSync(pngPath)) {
   console.error("Trace succeeded but did not produce", pngPath);
