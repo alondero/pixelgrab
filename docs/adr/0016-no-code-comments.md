@@ -19,7 +19,7 @@ one of four categories:
 | Excuse          |    116 | Justified a shortcut (swallowed errors, sleeps, duplicated mirrors, vacuous tests). |
 | Decision record |    208 | Explained a non-obvious decision.                                                   |
 
-Three quarters of the comments added nothing, and a fifth of the rest were
+Two thirds of the comments (847 of 1,257) added nothing, and a fifth of the rest were
 wrong. The excuses did harm: a comment such as "best effort", "keep in
 sync", or "for tests" let a shortcut survive review, and later changes
 copied the pattern. The genuine decisions were scattered across files where
@@ -46,11 +46,20 @@ where it belongs:
 
 Only two kinds of comment are exempt:
 
-- `// SAFETY:` blocks on `unsafe`, which CLAUDE.md still requires. Lines
-  directly continuing a `SAFETY:` line count as part of it.
-- Tool directives: `eslint-disable*`, `@ts-expect-error`, `prettier-ignore`,
-  `svelte-ignore`, `/// <reference …>`, `@vitest-environment`, JSDoc
-  `@type`/`@satisfies` annotations in JavaScript config files, and shebangs.
+- `// SAFETY:` blocks on `unsafe`, which CLAUDE.md still requires. Only plain
+  `//` line comments qualify. A `SAFETY:` comment written as a doc comment
+  (`///`, `//!`) or a block comment (`/* */`) is counted. Plain `//` lines
+  directly following a `// SAFETY:` line count as part of its block.
+- Comments that a tool reads as an instruction: `@ts-expect-error`,
+  `@ts-nocheck`, `@ts-check`, `prettier-ignore`, `@vitest-environment`,
+  `svelte-ignore`, `/// <reference …>`, single-tag JSDoc `@type {…}` or
+  `@satisfies {…}` annotations, and shebangs.
+
+ESLint directive comments (`eslint-disable*`, `eslint-enable`, `global`,
+`exported`) are not exempt. The ESLint config sets
+`linterOptions.noInlineConfig`, so inline directives have no effect, and an
+`eslint-disable` comment cannot turn this rule off. Lint behaviour changes
+only in `eslint.config.js`, where review sees it.
 
 ### Enforcement is a ratchet
 

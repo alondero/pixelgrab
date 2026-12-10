@@ -62,6 +62,13 @@ test("exempts SAFETY comments and their continuation lines only", () => {
   assert.deepEqual(texts(source), ["// unrelated"]);
 });
 
+test("only plain line comments can be SAFETY exemptions", () => {
+  const source = ["/// SAFETY: doc text", "/* SAFETY: block text */", "//! SAFETY: inner doc"].join(
+    "\n",
+  );
+  assert.equal(texts(source).length, 3);
+});
+
 test("a doc comment does not continue a SAFETY block", () => {
   const source = ["// SAFETY: fine", "/// documented"].join("\n");
   assert.deepEqual(texts(source), ["/// documented"]);

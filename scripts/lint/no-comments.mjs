@@ -1,5 +1,5 @@
 const DIRECTIVE =
-  /^\s*(eslint-disable|eslint-enable|eslint-disable-next-line|eslint-disable-line|global\s|globals\s|exported\s|@ts-expect-error|@ts-nocheck|@ts-check|prettier-ignore|@vitest-environment|svelte-ignore|<reference\s)/;
+  /^\s*(@ts-expect-error|@ts-nocheck|@ts-check|prettier-ignore|@vitest-environment|svelte-ignore|<reference\s)/;
 
 const TYPE_ANNOTATION = /^\*\s*@(type|satisfies)\s*\{[^}]*\}\s*$/;
 

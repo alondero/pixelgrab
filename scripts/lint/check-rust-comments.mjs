@@ -99,11 +99,9 @@ export function countableComments(source) {
   const counted = [];
   let previousSafetyLine = -2;
   for (const comment of lexComments(source)) {
-    const body = comment.text.replace(/^\/\/+!?\s?|^\/\*+!?\s?/, "");
-    const isLine = comment.kind === "line";
-    const isSafety = /^SAFETY:/.test(body);
-    const continuesSafety =
-      isLine && !/^\/\/[/!]/.test(comment.text) && comment.line === previousSafetyLine + 1;
+    const isPlainLine = comment.kind === "line" && !/^\/\/[/!]/.test(comment.text);
+    const isSafety = isPlainLine && /^\/\/\s?SAFETY:/.test(comment.text);
+    const continuesSafety = isPlainLine && comment.line === previousSafetyLine + 1;
     if (isSafety || continuesSafety) {
       previousSafetyLine = comment.line;
       continue;

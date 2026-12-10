@@ -6,7 +6,7 @@ Accepted (tracer-15 follow-up, GitHub issue #60). Amended by ADR-0011: the revea
 reveal split introduced during tracer-01 (overlay mount + state advance
 via separate IPC).
 
-Amended by [ADR-0017](0017-capture-overlay-coordinate-and-session-lifecycle-decisions.md) (single-monitor, region and fallback reveals use `show_over_bounds`, which shares the show and `Ready → Selecting` step).
+Amended by [ADR-0017](0017-capture-overlay-coordinate-and-session-lifecycle-decisions.md) (single-monitor, region and fallback reveals use `show_over_bounds`, which shares the show and `Ready → Selecting` step; the defensive `reset()` this record calls removed is still in `capture_native`).
 
 ## Context
 
@@ -66,6 +66,11 @@ The defensive `reset()` is not replaced. The no-op semantics of
 `overlay_mounted` mean a stuck `Ready` recovers naturally the next
 time a capture positions the overlay — `reset()` was masking a
 symptom that no longer exists.
+
+> Superseded by [ADR-0017](0017-capture-overlay-coordinate-and-session-lifecycle-decisions.md):
+> the paragraph above does not match the code. `capture_native` still resets
+> a session found in `Ready`, and removing that reset brings back the
+> "session is already Ready" rejection. See ADR-0017 "Session lifecycle".
 
 ## Consequences
 

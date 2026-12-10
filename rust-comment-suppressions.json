@@ -281,7 +281,7 @@
   },
   "src-tauri/src/platform/windows/work_area.rs": {
     "rust/no-comments": {
-      "count": 47
+      "count": 44
     }
   },
   "src-tauri/src/preferences/debouncer.rs": {

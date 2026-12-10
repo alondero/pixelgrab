@@ -201,10 +201,10 @@ pub(crate) mod ffi {
     static COLLECTED: Mutex<Vec<RawMonitorArea>> = Mutex::new(Vec::new());
     static HANDLES: Mutex<Vec<super::MonitorHandle>> = Mutex::new(Vec::new());
 
-    /// SAFETY: Windows callback contract — `lprm_monitor` is a valid
-    /// `HMONITOR` for the duration of the call and `lparam` carries the
-    /// pointer we passed to `EnumDisplayMonitors`. We only read Win32
-    /// structs and push into our own mutex-guarded vector.
+    // SAFETY: Windows callback contract — `lprm_monitor` is a valid
+    // `HMONITOR` for the duration of the call and `lparam` carries the
+    // pointer we passed to `EnumDisplayMonitors`. We only read Win32
+    // structs and push into our own mutex-guarded vector.
     unsafe extern "system" fn enum_callback(
         hmonitor: Hmonitor,
         _hdc: isize,

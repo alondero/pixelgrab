@@ -21,6 +21,11 @@ export default [
       ".playwright-cli/**",
     ],
   },
+  {
+    linterOptions: {
+      noInlineConfig: true,
+    },
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   ...svelte.configs["flat/recommended"],
