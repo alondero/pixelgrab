@@ -384,6 +384,7 @@
               role="radio"
               class="mode mode-{mode.id}"
               aria-checked={checked}
+              aria-label={mode.label}
               aria-keyshortcuts={mode.key}
               tabindex={checked ? 0 : -1}
               title="{mode.hint} ({mode.key})"
@@ -402,30 +403,61 @@
                   />
                 </svg>
               {/if}
-              <span class="mode-label">{mode.label}</span>
               <kbd aria-hidden="true">{mode.key}</kbd>
             </button>
           {/each}
         </div>
       {/if}
       {#if !selection}
-        <span class="hint-text">
-          {captureMode === "video" ? "Drag to record an area" : "Drag to capture"}
-          <span class="sep" aria-hidden="true">·</span>
-          <kbd>Esc</kbd> to cancel
+        <span class="bar-divider" aria-hidden="true"></span>
+        <span
+          class="hint-glyph"
+          title={captureMode === "video" ? "Drag to record an area" : "Drag to capture an area"}
+          data-testid="drag-hint"
+        >
+          <svg class="hint-icon" viewBox="0 0 18 18" aria-hidden="true">
+            <path
+              d="M12.75 8.25V4.75A1.5 1.5 0 0 0 11.25 3.25H3.75A1.5 1.5 0 0 0 2.25 4.75V10.25A1.5 1.5 0 0 0 3.75 11.75H7.25"
+              stroke-dasharray="2.4 2.2"
+            />
+            <path d="M9.75 9.25V15.5L11.9 13.5L13.35 16.5L14.75 15.8L13.3 12.85L16 12.6Z" />
+          </svg>
+        </span>
+        <span class="hint-key" title="Cancel (Esc)" data-testid="cancel-hint">
+          <svg class="hint-icon" viewBox="0 0 18 18" aria-hidden="true">
+            <path d="M5.5 5.5L12.5 12.5M12.5 5.5L5.5 12.5" />
+          </svg>
+          <kbd>Esc</kbd>
         </span>
         {#if captureMode !== "video"}
+          <span class="bar-divider" aria-hidden="true"></span>
           <button
             type="button"
             class="toggle"
             aria-pressed={editBeforeSharing}
-            title="Keep the capture open to annotate it. You can also hold Ctrl as you release."
+            aria-label="Edit before sharing"
+            title="Edit before sharing, or hold Ctrl as you release"
+            data-testid="edit-before-sharing"
             onclick={() => (editBeforeSharing = !editBeforeSharing)}
           >
-            {editBeforeSharing ? "Edit before sharing: on" : "Edit before sharing"}
+            <svg class="hint-icon" viewBox="0 0 18 18" aria-hidden="true">
+              <path d="M11.1 3.4L14.6 6.9L6.7 14.8H3.2V11.3L11.1 3.4Z" />
+              <path d="M9.5 5L13 8.5" />
+            </svg>
           </button>
-          <span class="hint-text muted">or hold <kbd>Ctrl</kbd> as you release</span>
+          <span
+            class="hint-key"
+            title="Hold Ctrl as you release to edit before sharing"
+            data-testid="ctrl-hint"
+          >
+            <kbd>Ctrl</kbd>
+          </span>
         {/if}
+        <span class="sr-only">
+          {captureMode === "video" ? "Drag to record an area." : "Drag to capture an area."}
+          Press Esc to cancel.
+          {#if captureMode !== "video"}Hold Ctrl as you release to edit before sharing.{/if}
+        </span>
       {/if}
     </header>
   {/if}
@@ -577,8 +609,8 @@
     box-sizing: border-box;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 10px;
-    padding: 5px 12px 5px 5px;
+    gap: 6px;
+    padding: 4px 6px;
     border-radius: 999px;
     transition: border-color 140ms ease;
   }
@@ -588,7 +620,7 @@
   .mode-switch {
     display: flex;
     gap: 2px;
-    padding: 3px;
+    padding: 2px;
     border-radius: 999px;
     background: rgba(255, 255, 255, 0.06);
     border: 1px solid rgba(255, 255, 255, 0.1);
@@ -596,14 +628,12 @@
   .mode {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
-    padding: 6px 14px;
+    gap: 5px;
+    padding: 4px 8px;
     border: 1px solid transparent;
     border-radius: 999px;
     background: transparent;
     color: rgba(236, 239, 247, 0.78);
-    font-size: 0.9rem;
-    font-weight: 500;
     cursor: pointer;
     transition:
       background-color 110ms ease,
@@ -619,22 +649,24 @@
   }
   .mode[aria-checked="true"] {
     color: #ffffff;
-    font-weight: 700;
     background: #5b5ef6;
     border-color: rgba(164, 168, 255, 0.6);
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  }
+  .mode[aria-checked="true"] .mode-icon {
+    stroke-width: 2.3;
   }
   .mode-video[aria-checked="true"] {
     background: #d92f45;
     border-color: rgba(255, 150, 160, 0.6);
   }
   .mode kbd {
-    margin-left: 2px;
-    opacity: 0.75;
+    font-size: 0.62rem;
+    opacity: 0.8;
   }
   .mode-icon {
-    width: 15px;
-    height: 15px;
+    width: 16px;
+    height: 16px;
     fill: none;
     stroke: currentColor;
     stroke-width: 1.6;
@@ -654,16 +686,28 @@
     background: #ffffff;
     box-shadow: none;
   }
-  .hint-text {
-    font-size: 0.78rem;
-    opacity: 0.9;
+  .hint-glyph,
+  .hint-key {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: rgba(236, 239, 247, 0.82);
   }
-  .hint-text.muted {
-    opacity: 0.7;
+  .hint-glyph {
+    margin-right: 4px;
   }
-  .sep {
-    margin: 0 2px;
-    opacity: 0.6;
+  .hint-key kbd {
+    opacity: 0.8;
+  }
+  .hint-icon {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.65;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
   kbd {
     font: inherit;
@@ -674,13 +718,14 @@
     border: 1px solid rgba(255, 255, 255, 0.16);
   }
   .hint .toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px 7px;
     color: #eceff7;
     background: rgba(255, 255, 255, 0.08);
     border: 1px solid rgba(255, 255, 255, 0.16);
     border-radius: 999px;
-    padding: 4px 10px;
-    font-size: 0.78rem;
-    font-weight: 500;
     cursor: pointer;
     transition:
       background-color 110ms ease,
@@ -692,6 +737,7 @@
   .hint .toggle[aria-pressed="true"] {
     background: #5b5ef6;
     border-color: rgba(164, 168, 255, 0.55);
+    box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.85);
     color: #ffffff;
   }
   .hint button:focus-visible,

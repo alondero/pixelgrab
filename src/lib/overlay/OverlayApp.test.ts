@@ -203,7 +203,8 @@ describe("OverlayApp", () => {
 
   it("frames a region in video mode and records it only when Record is pressed", async () => {
     await renderWithCapture("video");
-    expect(document.body.textContent).toContain("Drag to record");
+    expect(screen.getByTestId("drag-hint")).toHaveAttribute("title", "Drag to record an area");
+    expect(screen.queryByTestId("ctrl-hint")).not.toBeInTheDocument();
     expect(modeRadio("Video")).toHaveAttribute("aria-checked", "true");
     expect(stageProps.current!.recordMode).toBe(true);
 
@@ -248,13 +249,36 @@ describe("OverlayApp", () => {
     expect(modeRadio("Video")).toHaveAttribute("aria-checked", "true");
     expect(modeRadio("Video")).toHaveAttribute("tabindex", "0");
     expect(stageProps.current!.recordMode).toBe(true);
-    expect(document.body.textContent).toContain("Drag to record");
-    expect(screen.queryByRole("button", { name: /Edit before sharing/ })).not.toBeInTheDocument();
+    expect(screen.getByTestId("drag-hint")).toHaveAttribute("title", "Drag to record an area");
+    expect(screen.queryByRole("button", { name: "Edit before sharing" })).not.toBeInTheDocument();
     expect(screen.getByTestId("mode-announcement").textContent).toContain("Video");
 
     stageProps.current!.onSelectionChange(REGION);
     stageProps.current!.onSelectionComplete(REGION, false);
     expect(await screen.findByTestId("start-recording")).toBeInTheDocument();
+    expect(requestCommit).not.toHaveBeenCalled();
+  });
+
+  it("keeps the mode bar to icons and key hints", async () => {
+    await renderWithCapture();
+    expect(modeRadio("Screenshot").textContent?.trim()).toBe("1");
+    expect(modeRadio("Video").textContent?.trim()).toBe("2");
+    expect(modeRadio("Screenshot").querySelector("svg")).toBeInTheDocument();
+    expect(screen.getByTestId("drag-hint").querySelector("svg")).toBeInTheDocument();
+    expect(screen.getByTestId("cancel-hint").textContent?.trim()).toBe("Esc");
+    expect(screen.getByTestId("ctrl-hint").textContent?.trim()).toBe("Ctrl");
+    expect(document.body.textContent).toContain("Drag to capture an area.");
+    expect(document.body.textContent).toContain("Hold Ctrl as you release to edit before sharing.");
+
+    const toggle = screen.getByRole("button", { name: "Edit before sharing" });
+    expect(toggle.textContent?.trim()).toBe("");
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+
+    stageProps.current!.onSelectionChange(REGION);
+    stageProps.current!.onSelectionComplete(REGION, false);
+    expect(await screen.findByRole("toolbar")).toBeInTheDocument();
     expect(requestCommit).not.toHaveBeenCalled();
   });
 
