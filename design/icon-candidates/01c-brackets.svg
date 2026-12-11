@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>PixelGrab icon candidate 1c: Brackets</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2e47"/>
+      <stop offset="1" stop-color="#10121a"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx="0.55" cy="0.42" r="0.72">
+      <stop offset="0" stop-color="#7a73ff" stop-opacity="0.4"/>
+      <stop offset="1" stop-color="#7a73ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="stroke" gradientUnits="userSpaceOnUse" x1="160" y1="318" x2="356" y2="188">
+      <stop offset="0" stop-color="#d0ccff"/>
+      <stop offset="0.5" stop-color="#8f89ff"/>
+      <stop offset="1" stop-color="#4789ee"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#tile)"/>
+  <rect width="512" height="512" rx="112" fill="url(#sheen)"/>
+  <rect x="1.5" y="1.5" width="509" height="509" rx="110.5" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="3"/>
+  <path d="M108 184 V108 H184 M328 108 H404 V184 M404 328 V404 H328 M184 404 H108 V328" fill="none" stroke="#ffffff" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M160 318 C236 362 330 316 356 188" fill="none" stroke="url(#stroke)" stroke-width="48" stroke-linecap="round"/>
+</svg>

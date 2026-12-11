@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="src-tauri/icons/icon.svg" alt="PixelGrab icon" width="128" height="128" />
+</p>
+
 # PixelGrab
 
 > Local-first Windows desktop capture and annotation utility.

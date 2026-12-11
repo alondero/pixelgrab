@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>PixelGrab icon candidate 5: Crosshair Pixel</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#716aef"/>
+      <stop offset="1" stop-color="#4740c4"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx="0.3" cy="0.1" r="0.9">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.24"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#tile)"/>
+  <rect width="512" height="512" rx="112" fill="url(#sheen)"/>
+  <rect x="1.5" y="1.5" width="509" height="509" rx="110.5" fill="none" stroke="#ffffff" stroke-opacity="0.16" stroke-width="3"/>
+  <circle cx="256" cy="256" r="146" fill="none" stroke="#ffffff" stroke-width="28"/>
+  <g stroke="#ffffff" stroke-width="24" stroke-linecap="round">
+    <line x1="256" y1="56" x2="256" y2="188"/>
+    <line x1="256" y1="324" x2="256" y2="456"/>
+    <line x1="56" y1="256" x2="188" y2="256"/>
+    <line x1="324" y1="256" x2="456" y2="256"/>
+  </g>
+  <rect x="224" y="224" width="64" height="64" rx="14" fill="#f6e33b"/>
+</svg>

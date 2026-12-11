@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>PixelGrab</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2e47"/>
+      <stop offset="1" stop-color="#10121a"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx="0.5" cy="0.45" r="0.72">
+      <stop offset="0" stop-color="#7a73ff" stop-opacity="0.4"/>
+      <stop offset="1" stop-color="#7a73ff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#tile)"/>
+  <rect width="512" height="512" rx="112" fill="url(#sheen)"/>
+  <rect x="1.5" y="1.5" width="509" height="509" rx="110.5" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="3"/>
+  <rect x="88" y="144" width="336" height="224" fill="none" stroke="#ffffff" stroke-width="12" stroke-dasharray="32 24" stroke-dashoffset="16"/>
+  <g fill="#ffffff">
+    <rect x="68" y="124" width="40" height="40" rx="10"/>
+    <rect x="404" y="124" width="40" height="40" rx="10"/>
+    <rect x="68" y="348" width="40" height="40" rx="10"/>
+    <rect x="404" y="348" width="40" height="40" rx="10"/>
+  </g>
+  <g>
+    <rect x="124" y="170" width="80" height="80" rx="18" fill="#d0ccff"/>
+    <rect x="216" y="170" width="80" height="80" rx="18" fill="#a9a3ff"/>
+    <rect x="308" y="170" width="80" height="80" rx="18" fill="#8f89ff"/>
+    <rect x="124" y="262" width="80" height="80" rx="18" fill="#8f89ff"/>
+    <rect x="216" y="262" width="80" height="80" rx="18" fill="#6f68f2"/>
+    <rect x="308" y="262" width="80" height="80" rx="18" fill="#4789ee"/>
+  </g>
+</svg>
