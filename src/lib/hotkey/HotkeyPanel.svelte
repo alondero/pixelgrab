@@ -183,7 +183,9 @@
           Press the new chord for <strong>{labelFor(capturing)}</strong>. Press Enter or Space to
           confirm, Escape to cancel.
         </p>
-        <code class="preview">{preview ?? "Listening…"}</code>
+        <code class="preview" data-testid="hotkey-preview"
+          >{displayChord(preview) ?? "Listening…"}</code
+        >
         <div class="capture-actions">
           <button
             type="button"

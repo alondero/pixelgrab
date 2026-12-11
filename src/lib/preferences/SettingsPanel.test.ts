@@ -16,7 +16,10 @@ const SAMPLE: ShelfPreferencesDto = {
   showCountdown: true,
 };
 
-function fakeStore(value: ShelfPreferencesDto = SAMPLE): {
+function fakeStore(
+  value: ShelfPreferencesDto = SAMPLE,
+  error: string | null = null,
+): {
   store: PreferencesStore;
   applyPatch: ReturnType<typeof vi.fn>;
   commitPreferences: ReturnType<typeof vi.fn>;
@@ -31,7 +34,7 @@ function fakeStore(value: ShelfPreferencesDto = SAMPLE): {
       return false;
     },
     get error() {
-      return null;
+      return error;
     },
     refresh: vi.fn(async () => {}),
     applyPatch,
@@ -141,5 +144,25 @@ describe("SettingsPanel", () => {
     const { store } = fakeStore({ ...SAMPLE, corner: "top_left" });
     render(SettingsPanel, { store });
     expect(screen.getByTestId("placement-rect").getAttribute("data-corner")).toBe("top_left");
+  });
+
+  it("names the lifetime slider for assistive technology", () => {
+    const { store } = fakeStore();
+    render(SettingsPanel, { store });
+    expect(screen.getByRole("slider", { name: /lifetime/i })).toBeTruthy();
+  });
+
+  it("shows a preferences error banner when the store reports a failure", () => {
+    const { store } = fakeStore(SAMPLE, "Could not save preferences");
+    render(SettingsPanel, { store });
+    const alert = screen.getByTestId("settings-error");
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(alert.textContent).toContain("Could not save preferences");
+  });
+
+  it("shows no preferences error banner while the store is healthy", () => {
+    const { store } = fakeStore();
+    render(SettingsPanel, { store });
+    expect(screen.queryByTestId("settings-error")).toBeNull();
   });
 });

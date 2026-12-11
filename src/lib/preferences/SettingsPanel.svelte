@@ -14,6 +14,7 @@
   let { store }: { store: PreferencesStore } = $props();
 
   let prefs = $derived(store.value);
+  let errorMessage = $derived(store.error);
 
   const CORNERS: { value: ShelfCorner; label: string }[] = [
     { value: "top_left", label: "Top left" },
@@ -104,6 +105,10 @@
 </script>
 
 <div class="contents" data-testid="shelf-settings-panel">
+  {#if errorMessage}
+    <p class="pg-alert settings-alert" role="alert" data-testid="settings-error">{errorMessage}</p>
+  {/if}
+
   <section class="pg-card pg-card--wide" aria-labelledby="placement-heading">
     <h2 class="pg-card-header" id="placement-heading">Shelf placement</h2>
 
@@ -278,7 +283,7 @@
 
     <div class="pg-row pg-row-stacked" class:pg-row-dim={!prefs.autoDismissEnabled}>
       <div class="pg-row-text">
-        <span class="pg-row-label">Lifetime</span>
+        <label class="pg-row-label" for="lifetime-slider">Lifetime</label>
         <p class="pg-row-hint">How long a card stays on the shelf before it is dismissed.</p>
       </div>
       <div class="pg-row-control lifetime-control">
@@ -342,6 +347,11 @@
   }
   .pg-card--wide {
     grid-column: 1 / -1;
+  }
+  .settings-alert {
+    grid-column: 1 / -1;
+    border: 1px solid var(--pg-danger-border);
+    border-radius: var(--pg-radius-sm);
   }
   .corner-control {
     flex-wrap: wrap;

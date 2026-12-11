@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { HotkeyBindingsDto } from "$lib/ipc/types";
 import modifierAliases from "$contracts/data/hotkey_modifiers.json";
 import {
   actionBinding,
   canonicaliseChord,
+  displayChord,
   HOTKEY_ACTIONS,
   HOTKEY_LABELS,
   setActionBinding,
@@ -78,6 +79,52 @@ describe("canonicaliseChord", () => {
 
   it("deduplicates repeated modifiers", () => {
     expect(canonicaliseChord(["Ctrl", "Control", "S"])).toBe("CommandOrControl+S");
+  });
+});
+
+describe("displayChord", () => {
+  const originalUserAgent = navigator.userAgent;
+
+  afterEach(() => {
+    Object.defineProperty(navigator, "userAgent", {
+      value: originalUserAgent,
+      configurable: true,
+    });
+  });
+
+  function useUserAgent(value: string) {
+    Object.defineProperty(navigator, "userAgent", { value, configurable: true });
+  }
+
+  it("returns null for a missing chord", () => {
+    expect(displayChord(null)).toBeNull();
+    expect(displayChord(undefined)).toBeNull();
+    expect(displayChord("")).toBeNull();
+  });
+
+  it("renders Windows chords with Ctrl and Win", () => {
+    useUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    expect(displayChord("CommandOrControl+Shift+S")).toBe("Ctrl+Shift+S");
+    expect(displayChord("Super+TAB")).toBe("Win+Tab");
+    expect(displayChord("Control+ESCAPE")).toBe("Ctrl+Esc");
+  });
+
+  it("renders Apple chords with Cmd", () => {
+    useUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)");
+    expect(displayChord("CommandOrControl+Shift+S")).toBe("Cmd+Shift+S");
+    expect(displayChord("Super+TAB")).toBe("Cmd+Tab");
+  });
+
+  it("keeps the legacy Meta alias mapped", () => {
+    useUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    expect(displayChord("Meta+S")).toBe("Win+S");
+  });
+
+  it("renders the canonical Super chord produced by the canonicaliser", () => {
+    useUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    const chord = canonicaliseChord(["Meta", "Tab"]);
+    expect(chord).toBe("Super+TAB");
+    expect(displayChord(chord)).toBe("Win+Tab");
   });
 });
 

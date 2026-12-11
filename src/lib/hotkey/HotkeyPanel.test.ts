@@ -34,6 +34,29 @@ function makeStore() {
 }
 
 describe("HotkeyPanel capture", () => {
+  it("shows the platform chord in the rebind preview", async () => {
+    const originalUserAgent = navigator.userAgent;
+    Object.defineProperty(navigator, "userAgent", {
+      value: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+      configurable: true,
+    });
+    try {
+      const { store } = makeStore();
+      const { getByTestId } = render(HotkeyPanel, { store });
+
+      await fireEvent.click(getByTestId("hotkey-rebind-region_capture"));
+      expect(getByTestId("hotkey-preview").textContent?.trim()).toContain("Listening");
+
+      await fireEvent.keyDown(window, { key: "s", ctrlKey: true, shiftKey: true });
+      expect(getByTestId("hotkey-preview").textContent?.trim()).toBe("Ctrl+Shift+S");
+    } finally {
+      Object.defineProperty(navigator, "userAgent", {
+        value: originalUserAgent,
+        configurable: true,
+      });
+    }
+  });
+
   it("does not overwrite the captured chord when Enter confirms it", async () => {
     const { store, setBinding } = makeStore();
     const { getByTestId } = render(HotkeyPanel, { store });

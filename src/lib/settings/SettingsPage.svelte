@@ -22,24 +22,6 @@
 </div>
 
 <style>
-  .page {
-    max-width: 940px;
-    margin: 0 auto;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }
-  .page-head h1 {
-    margin: 0;
-    font-size: 1.3rem;
-    font-weight: 700;
-    letter-spacing: -0.02em;
-  }
-  .page-sub {
-    margin: 3px 0 0;
-    color: var(--pg-text-muted);
-    font-size: 0.88rem;
-  }
   .settings-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;

@@ -248,9 +248,9 @@
   .logo {
     display: grid;
     place-items: center;
-    width: 26px;
-    height: 26px;
-    border-radius: 8px;
+    width: 1.625rem;
+    height: 1.625rem;
+    border-radius: 0.5rem;
     background: var(--pg-accent);
     color: var(--pg-accent-contrast);
     font-size: 0.82rem;
@@ -309,13 +309,6 @@
     overflow-y: auto;
     padding: 18px 24px 20px;
   }
-  .page {
-    max-width: 940px;
-    margin: 0 auto;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }
   .error {
     max-width: 940px;
     margin: 0 auto 16px;
@@ -325,20 +318,6 @@
     color: var(--pg-danger);
     background: var(--pg-danger-bg);
     font-size: 0.88rem;
-  }
-  .page-head h1 {
-    margin: 0;
-    font-size: 1.3rem;
-    font-weight: 700;
-    letter-spacing: -0.02em;
-  }
-  .page-sub {
-    margin: 3px 0 0;
-    color: var(--pg-text-muted);
-    font-size: 0.88rem;
-  }
-  .page-sub kbd {
-    margin: 0 2px;
   }
   .capture-bar {
     display: flex;

@@ -45,7 +45,9 @@ The settings surface is a grid of cards. Each card is a group ("Shelf
 placement", "Card behaviour", "Hotkeys") and each setting is a row: a label
 with an optional hint on the left, the control on the right. The
 `pg-card` / `pg-row` primitives live in `src/lib/ui/theme.css` so both
-the preferences and the hotkey feature render identical rows.
+the preferences and the hotkey feature render identical rows. The shared
+page header (page width, title, subtitle) lives there as well, so the
+shell and the settings page present their titles the same way.
 
 The corner picker is a visual control: four miniature screen diagrams, each
 with the shelf drawn flush against the edge it anchors to, so top and bottom
@@ -68,6 +70,13 @@ because the styling would not survive the move to another webview.
 Theming is token-driven from `src/lib/ui/theme.css`: a system font stack,
 light and dark palettes selected by `prefers-color-scheme`, and one brand
 accent. There are no Windows-only APIs in the settings surface.
+
+### Failures are visible
+
+The preferences store keeps the last failure and the settings surface
+renders it as an alert that spans the settings grid, so a load, save or
+flush failure is never silent. A successful write clears the error. The
+alert carries `role="alert"` so assistive technology announces it.
 
 ### Apply as you go
 
@@ -104,7 +113,11 @@ rather than being nested inside one grid cell.
 
 `displayChord` in the hotkey store renders platform-appropriate modifier
 names, so a binding reads "Ctrl+Shift+S" on Windows and "Cmd+Shift+S" on
-macOS instead of exposing the canonical "CommandOrControl" token.
+macOS instead of exposing the canonical "CommandOrControl" token. It
+covers the canonical "Super" modifier as well as the legacy "Meta"
+spelling, and the rebind preview runs the same mapping, so the preview
+reads "Ctrl+Shift+S" instead of the canonical token. The canonical token
+is still what is stored and what the registry receives.
 
 ## Alternatives
 

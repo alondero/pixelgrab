@@ -76,6 +76,8 @@ The primary workflows are:
   selected corner is also drawn as a filled shape, not only a colour change.
   Dependent controls stay in place and are disabled rather than hidden, so
   a keyboard user can reach them and discover that they are inactive.
+  A preference that fails to load, save or flush is announced: the alert
+  spans the settings grid and carries `role="alert"`.
   Controls are native elements, and the page declares `color-scheme`, so
   each platform renders them in its own theme.
 - **Text scaling** — the settings surface is laid out to fit the default

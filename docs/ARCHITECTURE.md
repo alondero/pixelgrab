@@ -63,7 +63,7 @@ WebView relaying an event. Settings presentation still uses the UI event bus.
 | ---------------------------------------- | ------------------------------------------------ |
 | `src/App.svelte`                         | App shell: navigation rail, captures, settings.  |
 | `src/lib/settings/SettingsPage.svelte`   | The settings page layout and card grid.          |
-| `src/lib/ui/theme.css`                   | Cross-platform tokens and shared row primitives. |
+| `src/lib/ui/theme.css`                   | Cross-platform tokens, row and page primitives.  |
 | `src/lib/shelf/controller.svelte.ts`     | Shared recent-capture subscriptions and actions. |
 | `src/lib/revision/RevisionEditor.svelte` | Immutable-source visual revision editor.         |
 | `src/lib/overlay/OverlayApp.svelte`      | The overlay window.                              |

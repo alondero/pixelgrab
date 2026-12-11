@@ -64,6 +64,8 @@ export function createPreferencesStore() {
     });
     if (response.status === "err") {
       lastError = response.error.message;
+    } else {
+      lastError = null;
     }
   }
 
@@ -76,6 +78,7 @@ export function createPreferencesStore() {
     });
     if (response.status === "ok") {
       current = response.data;
+      lastError = null;
     } else {
       lastError = response.error.message;
     }

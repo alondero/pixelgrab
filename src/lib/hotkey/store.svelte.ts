@@ -90,8 +90,11 @@ export function displayChord(chord: string | null | undefined): string | null {
     .map((part) => {
       if (part === "CommandOrControl") return apple ? "Cmd" : "Ctrl";
       if (part === "Control") return "Ctrl";
-      if (part === "Meta") return apple ? "Cmd" : "Win";
+      if (part === "Super" || part === "Meta") return apple ? "Cmd" : "Win";
       if (part === "SPACE") return "Space";
+      if (part === "ESCAPE") return "Esc";
+      if (part === "TAB") return "Tab";
+      if (part === "ENTER") return "Enter";
       return part;
     })
     .join("+");

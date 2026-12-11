@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { chromium } from "playwright";
 
 const binary = process.argv[2];
@@ -17,7 +18,7 @@ const width = Number(option("width", "1080"));
 const height = Number(option("height", "740"));
 const fontScale = Number(option("font-scale", "100"));
 const dark = process.argv.includes("--dark");
-const outDir = resolve(option("out", "fixtures/local/layout"));
+const outDir = resolve(option("out", join(tmpdir(), "pixelgrab-layout")));
 const port = 9250;
 
 const delay = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -30,7 +31,7 @@ async function until(check, message) {
 }
 
 await mkdir(outDir, { recursive: true });
-const profile = await mkdtemp(resolve("fixtures/local/layout-"));
+const profile = await mkdtemp(join(tmpdir(), "pixelgrab-layout-profile-"));
 const app = spawn(resolve(binary), [], {
   windowsHide: true,
   stdio: "ignore",
@@ -90,7 +91,10 @@ try {
     const cards = grid ? [...grid.querySelectorAll("section")] : [];
     const paneTop = pane ? pane.getBoundingClientRect().top : 0;
     const overflowing = [...document.querySelectorAll("*")].filter(
-      (element) => element.scrollHeight > element.clientHeight + 1 && element.clientHeight > 0,
+      (element) =>
+        element !== pane &&
+        element.scrollHeight > element.clientHeight + 1 &&
+        element.clientHeight > 0,
     );
     return {
       viewport: { width: window.innerWidth, height: window.innerHeight },
@@ -116,7 +120,7 @@ try {
   await main.screenshot({ path: shot });
 
   if (report.horizontalOverflow) failure = "the settings surface overflows horizontally";
-  if (!report.paneOverflows && report.overflowingElements.length > 0) {
+  if (report.overflowingElements.length > 0) {
     failure = "an element inside the settings surface overflows its box";
   }
   if (fontScale === 100 && width === 1080 && height === 740 && report.paneOverflows) {

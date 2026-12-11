@@ -70,20 +70,46 @@ the offset of the last card inside the pane.
   overlaps, is clipped, or overflows horizontally. The rail wordmark
   truncates rather than overflowing.
 
+## Review round
+
+An independent review of the pull request returned `REQUEST_CHANGES` with
+three blocking findings and two advisories. All five were addressed in the
+same branch.
+
+| Finding                                                                    | Fix                                                                                                                                                                               |
+| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The lifetime slider had no accessible name                                 | The row label is now a `<label for="lifetime-slider">`, and the panel test asserts `getByRole("slider", { name: /lifetime/i })`                                                   |
+| Preference load, save and flush failures were invisible                    | The store keeps the last error and clears it on a successful write; the panel renders it as a `role="alert"` banner that spans the settings grid                                  |
+| The rebind preview showed the canonical chord instead of the keys          | The preview runs through `displayChord`, which now maps the canonical `Super` modifier as well as the legacy `Meta` spelling, and unit tests cover the Windows and Apple branches |
+| The layout harness skipped the child-overflow check when the pane scrolled | The check now excludes only the scrolling `.content` pane and fails on any other overflowing element                                                                              |
+| The shared page header styles were duplicated in two components            | `.page`, `.page-head h1` and `.page-sub` moved into `src/lib/ui/theme.css`                                                                                                        |
+
+The refined harness check immediately caught a real clip. The rail logo was
+a fixed 26px box, so at 150% and 200% text scaling the glyph was cut off and
+the brand block overflowed. The logo now scales with the root font size, and
+the harness passes at 1080, 1000, 960 and 640 pixels and at 125%, 150% and
+200% root font size, with no overflowing element and no horizontal overflow.
+
+The error banner is only visible when a preference operation has failed, so
+the no-scroll measurement above was taken in the healthy state. The banner
+adds one row to the grid and the surface still fits at the default window
+size; that combination was not measured against the production binary.
+
 ## Commands run
 
-| Check                                         | Result                                          | What remains unproven                                       |
-| --------------------------------------------- | ----------------------------------------------- | ----------------------------------------------------------- |
-| `pnpm install --frozen-lockfile`              | Passed                                          | -                                                           |
-| `pnpm ci:check`                               | Passed; 27 files, 303 tests                     | -                                                           |
-| `pnpm ci:rust`                                | Passed; workspace suite, no failures            | -                                                           |
-| `pnpm licenses:check`                         | Passed; 31 dependencies                         | -                                                           |
-| `pnpm build`                                  | Passed                                          | -                                                           |
-| `pnpm tauri:build`                            | Passed                                          | -                                                           |
-| `pnpm test:native:layout`                     | Passed; the layout harness exits zero           | -                                                           |
-| Settings layout against the production binary | Passed; 685px in a 740px pane, no overflow      | Visual review on a physical desktop at each display scale   |
-| Corner picker against the production binary   | Passed; preference and preview both updated     | -                                                           |
-| Text scaling at 125/150/200% root font size   | Passed; no overlap, clip or horizontal overflow | Scaling as applied by Windows DPI rather than the root font |
+| Check                                              | Result                                                                                      | What remains unproven                                       |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `pnpm install --frozen-lockfile`                   | Passed                                                                                      | -                                                           |
+| `pnpm ci:check`                                    | Passed; 27 files, 317 tests                                                                 | -                                                           |
+| `pnpm ci:rust`                                     | Passed; workspace suite, no failures                                                        | -                                                           |
+| `pnpm licenses:check`                              | Passed; 31 dependencies                                                                     | -                                                           |
+| `pnpm build`                                       | Passed                                                                                      | -                                                           |
+| `pnpm tauri:build`                                 | Passed; MSI and NSIS bundles                                                                | -                                                           |
+| `pnpm test:native:layout`                          | Passed; the layout harness exits zero at every size and scale                               | -                                                           |
+| Settings layout against the production binary      | Passed; 685px in a 740px pane, no overflow                                                  | Visual review on a physical desktop at each display scale   |
+| Corner picker against the production binary        | Passed; preference and preview both updated                                                 | -                                                           |
+| Text scaling at 125/150/200% root font size        | Passed; no overlap, clip or horizontal overflow                                             | Scaling as applied by Windows DPI rather than the root font |
+| Child overflow check against the production binary | Passed; no overflowing element at 1080, 1000, 960 or 640 pixels, or at 125/150/200% scaling | -                                                           |
 
 ## Remaining acceptance limits
 
@@ -91,16 +117,21 @@ the offset of the last card inside the pane.
   Windows-only APIs and uses a system font stack, `color-scheme` and
   `prefers-color-scheme`, but that is a design argument, not a
   measurement. `displayChord` shows "Cmd" on Apple platforms and "Ctrl"
-  elsewhere; only the "Ctrl" branch was exercised.
+  elsewhere; the Apple branch is covered by unit tests, but no Apple
+  build was launched.
 - Windows display scaling changes the device pixel ratio, not the CSS
   viewport, so the layout is expected to be unchanged. That was not
   measured on hardware.
 - The measurement harness is committed at
   `tests/native/settings-layout.mjs` and fails the build if the settings
-  surface stops fitting the default window or starts overflowing
-  horizontally. It drives the production binary, so it needs a built
-  executable. The `fixtures/local/**` path is excluded from ESLint so that
-  the scratch artifacts the harness writes cannot fail `pnpm lint`.
+  surface stops fitting the default window, starts overflowing
+  horizontally, or if any element other than the scrolling pane overflows
+  its own box. It drives the production binary, so it needs a built
+  executable. It writes its profile and its artifacts to the operating
+  system temporary directory by default, so a run leaves nothing in the
+  repository; `--out` redirects the artifacts. The `fixtures/local/**`
+  path stays excluded from ESLint so that scratch artifacts cannot fail
+  `pnpm lint`.
 - The "Could not load recent screenshots" message visible in the captured
   gallery comes from a cold, isolated cache root in the harness profile.
   It is the shelf data path and is unchanged by this work.
