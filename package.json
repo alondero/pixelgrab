@@ -34,7 +34,8 @@
     "ci:rust": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets --features synthetic -- -D warnings && cargo test --workspace --features synthetic",
     "ci:all": "pnpm ci:rust && pnpm ci:check",
     "licenses:check": "node scripts/check-licenses.mjs",
-    "test:native": "node tests/native/acceptance.mjs"
+    "test:native": "node tests/native/acceptance.mjs",
+    "test:native:layout": "node tests/native/settings-layout.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "2.11.1",

@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { sanitizeClient } from "./store.svelte";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getShelfPreferences, updateShelfPreferences } from "$lib/ipc/commands";
+import { createPreferencesStore, sanitizeClient } from "./store.svelte";
 import {
   MAX_LIFETIME_SECONDS,
   MAX_MARGIN_PX,
@@ -9,6 +10,22 @@ import {
   MIN_VISIBLE_CARDS,
 } from "./constants";
 import type { ShelfPreferencesDto } from "$lib/ipc/types";
+
+vi.mock("$lib/ipc/commands", () => ({
+  getShelfPreferences: vi.fn(),
+  updateShelfPreferences: vi.fn(),
+}));
+
+const mockedGet = vi.mocked(getShelfPreferences);
+const mockedUpdate = vi.mocked(updateShelfPreferences);
+
+function okResponse(data: ShelfPreferencesDto) {
+  return { status: "ok" as const, data };
+}
+
+function errResponse(message: string) {
+  return { status: "err" as const, error: { kind: "io" as const, message } };
+}
 
 const BASE: ShelfPreferencesDto = {
   schemaVersion: 1,
@@ -71,5 +88,50 @@ describe("sanitizeClient", () => {
       const out = sanitizeClient({ ...BASE, corner });
       expect(out.corner).toBe(corner);
     }
+  });
+});
+
+describe("preferences store failures", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mockedGet.mockResolvedValue(okResponse(BASE));
+  });
+
+  it("surfaces a failed write", async () => {
+    mockedUpdate.mockResolvedValue(errResponse("could not save preferences"));
+    const store = createPreferencesStore();
+    await store.refresh();
+    expect(store.error).toBeNull();
+    await store.applyPatch({ marginPx: 30 });
+    expect(store.error).toBe("could not save preferences");
+  });
+
+  it("surfaces a failed load", async () => {
+    mockedGet.mockResolvedValue(errResponse("could not read preferences"));
+    const store = createPreferencesStore();
+    await store.refresh();
+    expect(store.error).toBe("could not read preferences");
+  });
+
+  it("clears the error after a later successful write", async () => {
+    mockedUpdate.mockResolvedValue(errResponse("could not save preferences"));
+    const store = createPreferencesStore();
+    await store.refresh();
+    await store.applyPatch({ marginPx: 30 });
+    expect(store.error).toBe("could not save preferences");
+    mockedUpdate.mockResolvedValue(okResponse({ ...BASE, marginPx: 31 }));
+    await store.applyPatch({ marginPx: 31 });
+    expect(store.error).toBeNull();
+  });
+
+  it("clears the error after a successful commit", async () => {
+    mockedUpdate.mockResolvedValue(errResponse("could not save preferences"));
+    const store = createPreferencesStore();
+    await store.refresh();
+    await store.commitPreferences();
+    expect(store.error).toBe("could not save preferences");
+    mockedUpdate.mockResolvedValue(okResponse(BASE));
+    await store.commitPreferences();
+    expect(store.error).toBeNull();
   });
 });

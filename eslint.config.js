@@ -19,6 +19,7 @@ export default [
       ".claude/**",
       ".tmp_*/**",
       ".playwright-cli/**",
+      "fixtures/local/**",
     ],
   },
   {

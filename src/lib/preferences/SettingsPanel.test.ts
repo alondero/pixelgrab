@@ -16,7 +16,10 @@ const SAMPLE: ShelfPreferencesDto = {
   showCountdown: true,
 };
 
-function fakeStore(value: ShelfPreferencesDto = SAMPLE): {
+function fakeStore(
+  value: ShelfPreferencesDto = SAMPLE,
+  error: string | null = null,
+): {
   store: PreferencesStore;
   applyPatch: ReturnType<typeof vi.fn>;
   commitPreferences: ReturnType<typeof vi.fn>;
@@ -31,7 +34,7 @@ function fakeStore(value: ShelfPreferencesDto = SAMPLE): {
       return false;
     },
     get error() {
-      return null;
+      return error;
     },
     refresh: vi.fn(async () => {}),
     applyPatch,
@@ -67,26 +70,32 @@ describe("SettingsPanel", () => {
     expect(applyPatch).toHaveBeenCalledWith({ corner: "top_left" });
   });
 
-  it("Apply button calls commitPreferences", async () => {
+  it("applies changes immediately and offers no Apply button", async () => {
     const user = userEvent.setup();
-    const { store, commitPreferences } = fakeStore();
+    const { store, applyPatch } = fakeStore();
     render(SettingsPanel, { store });
-    await user.click(screen.getByTestId("apply-button"));
-    expect(commitPreferences).toHaveBeenCalled();
+    expect(screen.queryByTestId("apply-button")).toBeNull();
+    await user.click(screen.getByTestId("corner-top_right"));
+    expect(applyPatch).toHaveBeenCalledWith({ corner: "top_right" });
   });
 
   it("shows lifetime presets when auto-dismiss is enabled", () => {
     const { store } = fakeStore();
     render(SettingsPanel, { store });
-    expect(screen.getByTestId("lifetime-preset-30")).toBeTruthy();
-    expect(screen.getByTestId("lifetime-slider")).toBeTruthy();
+    const chip = screen.getByTestId("lifetime-preset-30") as HTMLButtonElement;
+    expect(chip).toBeTruthy();
+    expect(chip.disabled).toBe(false);
+    expect((screen.getByTestId("lifetime-slider") as HTMLInputElement).disabled).toBe(false);
   });
 
-  it("hides lifetime presets when auto-dismiss is disabled", () => {
+  it("keeps lifetime presets visible but disabled when auto-dismiss is disabled", () => {
     const off = { ...SAMPLE, autoDismissEnabled: false };
     const { store } = fakeStore(off);
     render(SettingsPanel, { store });
-    expect(screen.queryByTestId("lifetime-preset-30")).toBeNull();
+    const chip = screen.getByTestId("lifetime-preset-30") as HTMLButtonElement;
+    expect(chip).toBeTruthy();
+    expect(chip.disabled).toBe(true);
+    expect((screen.getByTestId("lifetime-slider") as HTMLInputElement).disabled).toBe(true);
   });
 
   it("clicking a lifetime preset patch fires applyPatch", async () => {
@@ -135,5 +144,25 @@ describe("SettingsPanel", () => {
     const { store } = fakeStore({ ...SAMPLE, corner: "top_left" });
     render(SettingsPanel, { store });
     expect(screen.getByTestId("placement-rect").getAttribute("data-corner")).toBe("top_left");
+  });
+
+  it("names the lifetime slider for assistive technology", () => {
+    const { store } = fakeStore();
+    render(SettingsPanel, { store });
+    expect(screen.getByRole("slider", { name: /lifetime/i })).toBeTruthy();
+  });
+
+  it("shows a preferences error banner when the store reports a failure", () => {
+    const { store } = fakeStore(SAMPLE, "Could not save preferences");
+    render(SettingsPanel, { store });
+    const alert = screen.getByTestId("settings-error");
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(alert.textContent).toContain("Could not save preferences");
+  });
+
+  it("shows no preferences error banner while the store is healthy", () => {
+    const { store } = fakeStore();
+    render(SettingsPanel, { store });
+    expect(screen.queryByTestId("settings-error")).toBeNull();
   });
 });

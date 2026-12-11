@@ -69,6 +69,20 @@ The primary workflows are:
 - **Tray menu** — every tray entry has a visible label that doubles as the
   accessible name. The hotkey hints show in the label so the user can
   reason about the shortcuts without hidden tooltips.
+- **Settings surface** — every setting is a row with a visible label bound to
+  its control, so the control's accessible name is the label the user can
+  read. The corner picker is a group of toggle buttons, each with an
+  accessible name ("Top left" and so on) and an `aria-pressed` state; the
+  selected corner is also drawn as a filled shape, not only a colour change.
+  Dependent controls stay in place and are disabled rather than hidden, so
+  a keyboard user can reach them and discover that they are inactive.
+  A preference that fails to load, save or flush is announced: the alert
+  spans the settings grid and carries `role="alert"`.
+  Controls are native elements, and the page declares `color-scheme`, so
+  each platform renders them in its own theme.
+- **Text scaling** — the settings surface is laid out to fit the default
+  window without scrolling at 100% scaling. At 125%, 150% and 200% the rows
+  grow and the pane scrolls; nothing is clipped or overlapped.
 
 ## Test seams
 
