@@ -77,7 +77,11 @@ allows these tests and the full workspace suite to run.
 Browser acceptance covered one drag invocation per gesture, retained images
 after an accepted response, click-to-edit, drawing a rectangle, undo/redo and
 exporting that scene, release-to-capture, Ctrl-release-to-edit, visible Done at
-840 x 680, and no horizontal overflow at the minimum 320px width. A static
+840 x 680, and no horizontal overflow at the minimum 320px width. The main
+window's minimum width is now 640px, so the 320px check no longer applies;
+see [ADR-0023](../adr/0023-app-shell-settings-and-cross-platform-theming.md)
+and the
+[settings surface review](2026-12-11-settings-surface-review.md). A static
 preview's missing favicon produced a 404; it did not affect these interactions.
 These checks do not replace native target-app acceptance.
 

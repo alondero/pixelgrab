@@ -3,15 +3,16 @@
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
   import { requestCapture } from "$lib/ipc/commands";
   import type { CaptureMode, RevisionContext, SecondaryLaunchIntent } from "$lib/ipc/types";
-  import SettingsPanel from "$lib/preferences/SettingsPanel.svelte";
-  import HotkeyPanel from "$lib/hotkey/HotkeyPanel.svelte";
+  import SettingsPage from "$lib/settings/SettingsPage.svelte";
   import RevisionEditor from "$lib/revision/RevisionEditor.svelte";
   import RecentCaptures from "$lib/shelf/RecentCaptures.svelte";
   import { createPreferencesStore } from "$lib/preferences/store.svelte";
-  import { createHotkeyStore } from "$lib/hotkey/store.svelte";
+  import { createHotkeyStore, displayChord } from "$lib/hotkey/store.svelte";
+
+  type View = "captures" | "settings";
 
   let pendingError = $state<string | null>(null);
-  let settingsOpen = $state(false);
+  let view = $state<View>("captures");
   let capturing = $state(false);
   let revisionScene = $state<RevisionContext | null>(null);
   let revisionCloseRequest = $state(0);
@@ -32,19 +33,19 @@
     }
   }
 
-  function chordLabel(chord: string | null | undefined): string | null {
-    if (!chord) return null;
-    return chord
-      .split("+")
-      .map((part) => (part === "CommandOrControl" || part === "Control" ? "Ctrl" : part))
-      .join("+");
-  }
   let hotkeysLoaded = $state(false);
   const hotkeysLive = $derived(hotkeysLoaded && hotkeys.status.active && !hotkeys.status.paused);
-  const regionHotkey = $derived(hotkeysLive ? chordLabel(hotkeys.value.regionCapture) : null);
+  const regionHotkey = $derived(hotkeysLive ? displayChord(hotkeys.value.regionCapture) : null);
   const fullScreenHotkey = $derived(
-    hotkeysLive ? chordLabel(hotkeys.value.fullScreenCapture) : null,
+    hotkeysLive ? displayChord(hotkeys.value.fullScreenCapture) : null,
   );
+
+  function selectView(next: View) {
+    if (view === "settings" && next !== "settings") {
+      void preferences.commitPreferences();
+    }
+    view = next;
+  }
 
   onMount(() => {
     void hotkeys.refresh().then(() => (hotkeysLoaded = true));
@@ -53,7 +54,7 @@
         void capture("region");
       }),
       listen<SecondaryLaunchIntent>("pixelgrab://secondary-launch", (event) => {
-        if (event.payload.kind === "open_settings" && !revisionScene) settingsOpen = true;
+        if (event.payload.kind === "open_settings" && !revisionScene) selectView("settings");
         if (event.payload.kind === "record_region") void capture("region", "video");
       }),
       listen("pixelgrab://pause-hotkeys-toggled", () => {
@@ -63,7 +64,7 @@
         pendingError = event.payload.message;
       }),
       listen<RevisionContext>("pixelgrab://revision-opened", (event) => {
-        settingsOpen = false;
+        selectView("captures");
         revisionScene = event.payload;
       }),
       listen("pixelgrab://revision-closed", () => {
@@ -73,11 +74,10 @@
         revisionCloseRequest += 1;
       }),
       listen("pixelgrab://show-recent", () => {
-        settingsOpen = false;
+        selectView("captures");
       }),
     ];
     void preferences.refresh();
-    void hotkeys.refresh().then(() => (hotkeysLoaded = true));
     return () => {
       for (const subscription of subscriptions) void subscription.then((fn) => fn());
     };
@@ -96,215 +96,290 @@
     <p class="floating-error" role="alert">{pendingError}</p>
   {/if}
 {:else}
-  <main class="app">
-    <header class="topbar">
+  <div class="shell">
+    <nav class="rail" aria-label="Sections">
       <div class="brand">
         <span class="logo" aria-hidden="true">P</span>
-        <h1>PixelGrab</h1>
+        <span class="wordmark">PixelGrab</span>
       </div>
-      <button
-        type="button"
-        class="quiet"
-        onclick={() => (settingsOpen = !settingsOpen)}
-        data-testid="open-settings"
-        aria-expanded={settingsOpen}
-      >
-        {settingsOpen ? "Back to screenshots" : "Settings"}
-      </button>
-    </header>
-    {#if pendingError}<p class="error" role="alert">{pendingError}</p>{/if}
-    {#if settingsOpen}
-      <SettingsPanel store={preferences} />
-      <HotkeyPanel store={hotkeys} />
-    {:else}
-      <section class="capture-bar" aria-label="Take a screenshot">
-        <div>
-          <h2>Capture. Drag. Keep working.</h2>
-          <p>
-            {#if regionHotkey}
-              Press <kbd class="inline">{regionHotkey}</kbd> anywhere, drag, and release. It is copied
-              and ready to paste.
-            {:else}
-              Select an area and release. It is copied and ready to paste.
-            {/if}
+      <ul class="nav-list">
+        <li>
+          <button
+            type="button"
+            class="nav-item"
+            data-testid="nav-captures"
+            aria-current={view === "captures" ? "page" : undefined}
+            onclick={() => selectView("captures")}
+          >
+            <svg
+              class="nav-icon"
+              viewBox="0 0 20 20"
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <rect x="2.5" y="3.5" width="15" height="13" rx="2.5"></rect>
+              <path d="M2.5 12.5 7 8l3.5 3.5L13 9l4.5 4.5"></path>
+              <circle cx="13.4" cy="7.4" r="1.1"></circle>
+            </svg>
+            <span>Captures</span>
+          </button>
+        </li>
+        <li>
+          <button
+            type="button"
+            class="nav-item"
+            data-testid="open-settings"
+            aria-current={view === "settings" ? "page" : undefined}
+            onclick={() => selectView("settings")}
+          >
+            <svg
+              class="nav-icon"
+              viewBox="0 0 20 20"
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M3 6.5h3M10 6.5h7M3 13.5h7M14 13.5h3"></path>
+              <circle cx="8" cy="6.5" r="2"></circle>
+              <circle cx="12" cy="13.5" r="2"></circle>
+            </svg>
+            <span>Settings</span>
+          </button>
+        </li>
+      </ul>
+    </nav>
+
+    <main class="content">
+      {#if pendingError}
+        <p class="error" role="alert">{pendingError}</p>
+      {/if}
+      {#if view === "settings"}
+        <SettingsPage {preferences} {hotkeys} />
+      {:else}
+        <div class="page">
+          <header class="page-head">
+            <h1>Captures</h1>
+            <p class="page-sub">
+              {#if regionHotkey}
+                Press <kbd>{regionHotkey}</kbd> anywhere, drag, and release. It is copied and ready to
+                paste.
+              {:else}
+                Select an area and release. It is copied and ready to paste.
+              {/if}
+            </p>
+          </header>
+
+          <section class="capture-bar" aria-label="Take a screenshot">
+            <div class="capture-actions">
+              <button
+                type="button"
+                class="pg-button pg-button-primary"
+                onclick={() => capture("region")}
+                disabled={capturing}
+                >Capture area{#if regionHotkey}<kbd data-testid="region-hotkey">{regionHotkey}</kbd
+                  >{/if}</button
+              >
+              <button
+                type="button"
+                class="pg-button"
+                onclick={() => capture("full_screen")}
+                disabled={capturing}
+                >Full screen{#if fullScreenHotkey}<kbd data-testid="full-screen-hotkey"
+                    >{fullScreenHotkey}</kbd
+                  >{/if}</button
+              >
+              <button
+                type="button"
+                class="pg-button pg-button-record"
+                data-testid="record-area"
+                onclick={() => capture("region", "video")}
+                disabled={capturing}
+                ><span class="rec-dot" aria-hidden="true"></span>Record video</button
+              >
+            </div>
+            <p class="mode-tip" data-testid="video-tip">
+              Every area capture starts with a <strong>Screenshot</strong> / <strong>Video</strong>
+              switch at the top of the screen. Pick <strong>Video</strong> (or press
+              <kbd>2</kbd>), drag an area, then press <strong>Record</strong>.
+            </p>
+          </section>
+
+          <RecentCaptures onEdit={(context) => (revisionScene = context)} />
+          <p class="tip">
+            Need to mark it up first? Hold <kbd>Ctrl</kbd> as you release to add arrows, text, highlights,
+            step numbers and blur before it is copied.
           </p>
         </div>
-        <div class="capture-actions">
-          <button
-            type="button"
-            class="primary"
-            onclick={() => capture("region")}
-            disabled={capturing}
-            >Capture area{#if regionHotkey}<kbd data-testid="region-hotkey">{regionHotkey}</kbd
-              >{/if}</button
-          >
-          <button type="button" onclick={() => capture("full_screen")} disabled={capturing}
-            >Full screen{#if fullScreenHotkey}<kbd data-testid="full-screen-hotkey"
-                >{fullScreenHotkey}</kbd
-              >{/if}</button
-          >
-          <button
-            type="button"
-            class="record"
-            data-testid="record-area"
-            onclick={() => capture("region", "video")}
-            disabled={capturing}
-            ><span class="rec-dot" aria-hidden="true"></span>Record video</button
-          >
-        </div>
-        <p class="mode-tip" data-testid="video-tip">
-          Every area capture starts with a <strong>Screenshot</strong> / <strong>Video</strong>
-          switch at the top of the screen. Pick <strong>Video</strong> (or press
-          <kbd class="inline">2</kbd>), drag an area, then press <strong>Record</strong>.
-        </p>
-      </section>
-      <RecentCaptures onEdit={(context) => (revisionScene = context)} />
-      <p class="tip">
-        Need to mark it up first? Hold <kbd class="inline">Ctrl</kbd> as you release to add arrows, text,
-        highlights, step numbers and blur before it is copied.
-      </p>
-    {/if}
-  </main>
+      {/if}
+    </main>
+  </div>
 {/if}
 
 <style>
-  :global(body) {
-    margin: 0;
-    background: #f4f6fb;
-    color: #20283b;
-    font-family: "Segoe UI", system-ui, sans-serif;
+  .shell {
+    display: flex;
+    height: 100vh;
+    overflow: hidden;
   }
-  :global(button) {
-    font: inherit;
+  .rail {
+    flex: 0 0 168px;
+    width: 168px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    padding: 18px 12px;
+    background: var(--pg-bg-rail);
+    border-right: 1px solid var(--pg-border);
   }
-  .app {
-    padding: 24px;
-    max-width: 1120px;
-    margin: 0 auto;
-  }
-  .topbar,
   .brand {
     display: flex;
     align-items: center;
-  }
-  .topbar {
-    justify-content: space-between;
-    gap: 16px;
-    margin-bottom: 28px;
-  }
-  .brand {
-    gap: 10px;
-  }
-  h1 {
-    margin: 0;
-    font-size: 1.2rem;
-    letter-spacing: -0.03em;
+    gap: 9px;
+    padding: 0 6px;
+    overflow: hidden;
   }
   .logo {
     display: grid;
     place-items: center;
-    width: 30px;
-    height: 30px;
-    color: white;
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+    background: var(--pg-accent);
+    color: var(--pg-accent-contrast);
+    font-size: 0.82rem;
     font-weight: 700;
-    background: #5952dc;
-    border-radius: 9px;
   }
-  h2 {
+  .wordmark {
+    min-width: 0;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .nav-list {
+    list-style: none;
     margin: 0;
-    font-size: 1.4rem;
-    letter-spacing: -0.03em;
+    padding: 0;
+    display: grid;
+    gap: 2px;
   }
-  p {
-    line-height: 1.5;
+  .nav-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: var(--pg-radius-sm);
+    background: transparent;
+    color: var(--pg-text-muted);
+    font-size: 0.9rem;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition:
+      background 120ms ease,
+      color 120ms ease;
+  }
+  .nav-item:hover {
+    background: var(--pg-bg-hover);
+    color: var(--pg-text);
+  }
+  .nav-item[aria-current="page"] {
+    background: var(--pg-accent-soft);
+    color: var(--pg-accent);
+    font-weight: 600;
+  }
+  .nav-icon {
+    flex: 0 0 auto;
+    width: 18px;
+    height: 18px;
+  }
+  .content {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-y: auto;
+    padding: 18px 24px 20px;
+  }
+  .page {
+    max-width: 940px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .error {
+    max-width: 940px;
+    margin: 0 auto 16px;
+    padding: 10px 14px;
+    border: 1px solid var(--pg-danger-border);
+    border-radius: var(--pg-radius-sm);
+    color: var(--pg-danger);
+    background: var(--pg-danger-bg);
+    font-size: 0.88rem;
+  }
+  .page-head h1 {
+    margin: 0;
+    font-size: 1.3rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .page-sub {
+    margin: 3px 0 0;
+    color: var(--pg-text-muted);
+    font-size: 0.88rem;
+  }
+  .page-sub kbd {
+    margin: 0 2px;
   }
   .capture-bar {
     display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: center;
-    gap: 16px;
-    padding: 22px;
-    margin-bottom: 28px;
-    background: white;
-    border: 1px solid #dee4ef;
-    border-radius: 14px;
-  }
-  .capture-bar p {
-    color: #626a7b;
-    margin-bottom: 0;
+    flex-direction: column;
+    gap: 12px;
+    padding: 18px 20px;
+    background: var(--pg-bg-surface);
+    border: 1px solid var(--pg-border);
+    border-radius: var(--pg-radius-lg);
+    box-shadow: var(--pg-shadow-card);
   }
   .capture-actions {
     display: flex;
-    gap: 8px;
+    gap: 10px;
     flex-wrap: wrap;
   }
-  button {
-    padding: 10px 14px;
-    border: 1px solid #b9c3d5;
-    border-radius: 8px;
-    background: white;
-    color: #252d41;
-    cursor: pointer;
+  .capture-actions kbd {
+    margin-left: 2px;
   }
-  button.primary {
-    background: #5952dc;
-    color: white;
-    border-color: #5952dc;
-  }
-  button.quiet {
-    background: transparent;
-  }
-  button.record {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    border-color: #e3a3ac;
-    color: #a3192c;
-    font-weight: 600;
+  .pg-button-record {
+    color: var(--pg-danger);
+    border-color: var(--pg-danger-border);
   }
   .rec-dot {
-    width: 10px;
-    height: 10px;
+    width: 9px;
+    height: 9px;
     border-radius: 50%;
-    background: #d92f45;
+    background: var(--pg-danger);
   }
-  .capture-bar .mode-tip {
-    flex-basis: 100%;
+  .mode-tip {
     margin: 0;
-    font-size: 0.85rem;
-  }
-  button:focus-visible {
-    outline: 3px solid #477fe8;
-    outline-offset: 3px;
-  }
-  button:disabled {
-    opacity: 0.55;
-    cursor: wait;
-  }
-  kbd {
-    margin-left: 8px;
-    padding: 1px 6px;
-    border: 1px solid currentColor;
-    border-radius: 5px;
-    font: inherit;
-    font-size: 0.78em;
-    opacity: 0.8;
-    white-space: nowrap;
-  }
-  kbd.inline {
-    margin-left: 0;
+    color: var(--pg-text-muted);
+    font-size: 0.83rem;
   }
   .tip {
-    color: #626a7b;
-    font-size: 0.85rem;
+    margin: 0;
+    color: var(--pg-text-muted);
+    font-size: 0.83rem;
   }
-  .error {
-    padding: 12px;
-    border: 1px solid #e6a7b2;
-    border-radius: 8px;
-    color: #a51b36;
-    background: #fff1f3;
+  .tip kbd {
+    margin: 0 2px;
   }
   .floating-error {
     position: fixed;
@@ -314,20 +389,11 @@
     z-index: 60;
     margin: 0;
     padding: 8px 14px;
-    border: 1px solid rgba(255, 108, 126, 0.45);
+    border: 1px solid var(--pg-danger-border);
     border-radius: 999px;
-    color: #ffd3d9;
-    background: rgba(88, 22, 32, 0.94);
-    backdrop-filter: blur(12px);
+    color: var(--pg-danger);
+    background: var(--pg-danger-bg);
+    box-shadow: var(--pg-shadow-pop);
     font-size: 0.82rem;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  }
-  @media (max-width: 420px) {
-    .app {
-      padding: 16px;
-    }
-    .capture-bar {
-      padding: 16px;
-    }
   }
 </style>

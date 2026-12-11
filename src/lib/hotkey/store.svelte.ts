@@ -81,6 +81,22 @@ export function setActionBinding(
   return next;
 }
 
+export function displayChord(chord: string | null | undefined): string | null {
+  if (!chord) return null;
+  const agent = typeof navigator === "undefined" ? "" : (navigator.userAgent ?? "");
+  const apple = /Mac OS X|Macintosh|iPhone|iPad/i.test(agent);
+  return chord
+    .split("+")
+    .map((part) => {
+      if (part === "CommandOrControl") return apple ? "Cmd" : "Ctrl";
+      if (part === "Control") return "Ctrl";
+      if (part === "Meta") return apple ? "Cmd" : "Win";
+      if (part === "SPACE") return "Space";
+      return part;
+    })
+    .join("+");
+}
+
 export function canonicaliseChord(parts: string[]): string | null {
   const modifiers: string[] = [];
   let main: string | null = null;

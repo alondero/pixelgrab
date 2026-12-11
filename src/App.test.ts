@@ -17,7 +17,7 @@ vi.mock("$lib/ipc/commands", async () => {
       data: { cards: [], overflow: [], snapshotAtMs: 0 },
     }),
     getShelfPreferences: shell.mockGetShelfPreferences,
-    updateShelfPreferences: shell.mockUpdateShelfPreferences,
+    updateShelfPreferences: vi.fn(shell.mockUpdateShelfPreferences),
     getHotkeyBindings: shell.mockGetHotkeyBindings,
     updateHotkeyBindings: shell.mockUpdateHotkeyBindings,
     getHotkeyStatus: shell.mockGetHotkeyStatus,
@@ -57,6 +57,40 @@ describe("App", () => {
   it("shows recent screenshots as the primary surface", () => {
     render(App);
     expect(screen.getByRole("region", { name: "Recent screenshots" })).toBeInTheDocument();
+  });
+
+  it("navigates between captures and settings from the side rail", async () => {
+    const user = userEvent.setup();
+    render(App);
+    expect(screen.getByTestId("nav-captures")).toHaveAttribute("aria-current", "page");
+
+    await user.click(screen.getByTestId("open-settings"));
+
+    expect(await screen.findByTestId("settings-page")).toBeInTheDocument();
+    expect(screen.getByTestId("shelf-settings-panel")).toBeInTheDocument();
+    expect(screen.getByTestId("hotkey-settings-panel")).toBeInTheDocument();
+    expect(screen.getByTestId("open-settings")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByTestId("nav-captures")).not.toHaveAttribute("aria-current");
+
+    await user.click(screen.getByTestId("nav-captures"));
+
+    expect(screen.getByRole("region", { name: "Recent screenshots" })).toBeInTheDocument();
+    expect(screen.queryByTestId("settings-page")).not.toBeInTheDocument();
+  });
+
+  it("flushes preferences to disk when the settings view is left", async () => {
+    const user = userEvent.setup();
+    const commands = await import("$lib/ipc/commands");
+    vi.mocked(commands.updateShelfPreferences).mockClear();
+    render(App);
+
+    await user.click(screen.getByTestId("open-settings"));
+    await user.click(screen.getByTestId("nav-captures"));
+
+    const committed = vi
+      .mocked(commands.updateShelfPreferences)
+      .mock.calls.some(([payload]) => payload.commit === true);
+    expect(committed).toBe(true);
   });
 
   it("starts an area capture from the main window", async () => {

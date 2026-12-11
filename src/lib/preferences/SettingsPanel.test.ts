@@ -67,26 +67,32 @@ describe("SettingsPanel", () => {
     expect(applyPatch).toHaveBeenCalledWith({ corner: "top_left" });
   });
 
-  it("Apply button calls commitPreferences", async () => {
+  it("applies changes immediately and offers no Apply button", async () => {
     const user = userEvent.setup();
-    const { store, commitPreferences } = fakeStore();
+    const { store, applyPatch } = fakeStore();
     render(SettingsPanel, { store });
-    await user.click(screen.getByTestId("apply-button"));
-    expect(commitPreferences).toHaveBeenCalled();
+    expect(screen.queryByTestId("apply-button")).toBeNull();
+    await user.click(screen.getByTestId("corner-top_right"));
+    expect(applyPatch).toHaveBeenCalledWith({ corner: "top_right" });
   });
 
   it("shows lifetime presets when auto-dismiss is enabled", () => {
     const { store } = fakeStore();
     render(SettingsPanel, { store });
-    expect(screen.getByTestId("lifetime-preset-30")).toBeTruthy();
-    expect(screen.getByTestId("lifetime-slider")).toBeTruthy();
+    const chip = screen.getByTestId("lifetime-preset-30") as HTMLButtonElement;
+    expect(chip).toBeTruthy();
+    expect(chip.disabled).toBe(false);
+    expect((screen.getByTestId("lifetime-slider") as HTMLInputElement).disabled).toBe(false);
   });
 
-  it("hides lifetime presets when auto-dismiss is disabled", () => {
+  it("keeps lifetime presets visible but disabled when auto-dismiss is disabled", () => {
     const off = { ...SAMPLE, autoDismissEnabled: false };
     const { store } = fakeStore(off);
     render(SettingsPanel, { store });
-    expect(screen.queryByTestId("lifetime-preset-30")).toBeNull();
+    const chip = screen.getByTestId("lifetime-preset-30") as HTMLButtonElement;
+    expect(chip).toBeTruthy();
+    expect(chip.disabled).toBe(true);
+    expect((screen.getByTestId("lifetime-slider") as HTMLInputElement).disabled).toBe(true);
   });
 
   it("clicking a lifetime preset patch fires applyPatch", async () => {

@@ -55,11 +55,11 @@
     margin: 0;
   }
   .heading span {
-    color: #5c6375;
+    color: var(--pg-text-muted);
     font-size: 0.85rem;
   }
   .hint {
-    color: #626a7b;
+    color: var(--pg-text-muted);
     font-size: 0.9rem;
   }
   .grid {
@@ -73,19 +73,20 @@
   }
   .empty {
     padding: 2rem;
-    border: 1px dashed #b9c3d5;
-    border-radius: 12px;
+    border: 1px dashed var(--pg-border-strong);
+    border-radius: var(--pg-radius-lg);
     text-align: center;
-    color: #626a7b;
+    color: var(--pg-text-muted);
+    background: var(--pg-bg-surface);
   }
   .empty strong {
-    color: #252d41;
+    color: var(--pg-text);
   }
   .feedback {
     min-height: 1.3em;
     font-size: 0.9rem;
   }
   .feedback[data-kind="error"] {
-    color: #a51b36;
+    color: var(--pg-danger);
   }
 </style>

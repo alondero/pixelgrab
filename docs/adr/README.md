@@ -57,3 +57,4 @@ What other options were considered? Why were they rejected?
 - [ADR-0020](0020-hotkey-and-ipc-wire-decisions.md) — Hotkey and IPC wire implementation decisions
 - [ADR-0021](0021-frontend-ui-annotation-preview-and-pin-window.md) — Frontend UI, annotation preview and pin window implementation decisions
 - [ADR-0022](0022-test-and-build-tooling.md) — Test and build tooling implementation decisions
+- [ADR-0023](0023-app-shell-settings-and-cross-platform-theming.md) — App shell, settings presentation and cross-platform theming

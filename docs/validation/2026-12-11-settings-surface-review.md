@@ -1,0 +1,110 @@
+# Settings surface review - 2026-12-11
+
+## Scope
+
+The main window's settings surface and the app shell that hosts it. The
+request was that the settings stop looking like a web form, read as a
+professional desktop surface, and show every setting without scrolling.
+
+Change base: branch `sharper-morbid-hexagon`. Scope covers
+`src/App.svelte`, `src/lib/settings/`, `src/lib/ui/`,
+`src/lib/preferences/SettingsPanel.svelte`,
+`src/lib/hotkey/HotkeyPanel.svelte`, `src/lib/hotkey/store.svelte.ts`,
+`src-tauri/tauri.conf.json` and the documentation that describes them. The
+decisions are recorded in
+[ADR-0023](../adr/0023-app-shell-settings-and-cross-platform-theming.md).
+
+## Before and after
+
+Both measurements come from the same harness: the production binary is
+launched with an isolated `LOCALAPPDATA`, Playwright connects to the
+WebView2 debugging port, and the settings view is opened through the real
+`pixelgrab://secondary-launch` path. The harness is committed at
+`tests/native/settings-layout.mjs` and can be re-run with:
+
+```powershell
+pnpm test:native:layout target/release/pixelgrab.exe
+```
+
+| Measurement               | Before                  | After           |
+| ------------------------- | ----------------------- | --------------- |
+| Settings content height   | 1572px                  | 685px           |
+| Pane viewport height      | 680px                   | 740px           |
+| Screens of content        | 2.3                     | 0.93            |
+| Space below the last card | none; the pane scrolled | 55px            |
+| Horizontal overflow       | none                    | none            |
+| Settings groups           | 7 `fieldset` boxes      | 3 grouped cards |
+| Apply button              | present                 | removed         |
+
+The before state was a single 640px column of `fieldset`/`legend` boxes
+with hard-coded light colours, a full-width blue corner button, a
+paragraph above a native dropdown and a 320 x 180 placement preview.
+
+The two heights are measured the same way: from the top of the pane to the
+bottom of the last card. Before, the document itself scrolled, so the
+content height was the document scroll height. After, the pane scrolls
+internally and the navigation rail stays fixed, so the content height is
+the offset of the last card inside the pane.
+
+## Behaviour checked
+
+- Clicking a corner in the visual picker updates the persisted preference
+  and the live placement preview. Driven through the real binary: the
+  picker moved `bottom_right` to `top_left` and the preview followed,
+  proving the path from the click through `update_shelf_preferences` to
+  the Rust store and back to the view.
+- Every setting that was visible before is still visible. The lifetime
+  presets and slider were previously hidden while auto-dismiss was off;
+  they are now always rendered and disabled, so the layout does not shift.
+- Leaving the settings view flushes the preferences document to disk. The
+  shell calls `commitPreferences` on every navigation away, including the
+  `revision-opened` event.
+- The corner picker exposes each corner as a toggle button with an
+  accessible name and an `aria-pressed` state, and the selected corner is
+  drawn as a filled shape as well as a colour change.
+- The window resizes without horizontal overflow at 1080px, 1000px, 960px
+  and the 640px minimum. Below 940px the grid collapses to one column and
+  the content pane scrolls; the navigation rail stays fixed.
+- Text scaling was measured by setting the root font size to 125%, 150%
+  and 200% of the browser default. Rows grow and the pane scrolls; nothing
+  overlaps, is clipped, or overflows horizontally. The rail wordmark
+  truncates rather than overflowing.
+
+## Commands run
+
+| Check                                         | Result                                          | What remains unproven                                       |
+| --------------------------------------------- | ----------------------------------------------- | ----------------------------------------------------------- |
+| `pnpm install --frozen-lockfile`              | Passed                                          | -                                                           |
+| `pnpm ci:check`                               | Passed; 27 files, 303 tests                     | -                                                           |
+| `pnpm ci:rust`                                | Passed; workspace suite, no failures            | -                                                           |
+| `pnpm licenses:check`                         | Passed; 31 dependencies                         | -                                                           |
+| `pnpm build`                                  | Passed                                          | -                                                           |
+| `pnpm tauri:build`                            | Passed                                          | -                                                           |
+| `pnpm test:native:layout`                     | Passed; the layout harness exits zero           | -                                                           |
+| Settings layout against the production binary | Passed; 685px in a 740px pane, no overflow      | Visual review on a physical desktop at each display scale   |
+| Corner picker against the production binary   | Passed; preference and preview both updated     | -                                                           |
+| Text scaling at 125/150/200% root font size   | Passed; no overlap, clip or horizontal overflow | Scaling as applied by Windows DPI rather than the root font |
+
+## Remaining acceptance limits
+
+- The macOS and Linux webviews were not exercised. The styling avoids
+  Windows-only APIs and uses a system font stack, `color-scheme` and
+  `prefers-color-scheme`, but that is a design argument, not a
+  measurement. `displayChord` shows "Cmd" on Apple platforms and "Ctrl"
+  elsewhere; only the "Ctrl" branch was exercised.
+- Windows display scaling changes the device pixel ratio, not the CSS
+  viewport, so the layout is expected to be unchanged. That was not
+  measured on hardware.
+- The measurement harness is committed at
+  `tests/native/settings-layout.mjs` and fails the build if the settings
+  surface stops fitting the default window or starts overflowing
+  horizontally. It drives the production binary, so it needs a built
+  executable. The `fixtures/local/**` path is excluded from ESLint so that
+  the scratch artifacts the harness writes cannot fail `pnpm lint`.
+- The "Could not load recent screenshots" message visible in the captured
+  gallery comes from a cold, isolated cache root in the harness profile.
+  It is the shelf data path and is unchanged by this work.
+- Packaged acceptance against Explorer and the user's target applications
+  is still governed by
+  [the checked-in workflow review](2026-10-02-shottr-workflow-review.md)
+  and is not re-established here.
