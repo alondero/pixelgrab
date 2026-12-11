@@ -52,7 +52,10 @@ the offset of the last card inside the pane.
   and the live placement preview. Driven through the real binary: the
   picker moved `bottom_right` to `top_left` and the preview followed,
   proving the path from the click through `update_shelf_preferences` to
-  the Rust store and back to the view.
+  the Rust store and back to the view. Re-run against the final binary of
+  this round: the corner stored by the Rust core moved from `bottom_right`
+  to `top_left`, the preview followed, the button reported
+  `aria-pressed="true"`, and no error banner appeared.
 - Every setting that was visible before is still visible. The lifetime
   presets and slider were previously hidden while auto-dismiss was off;
   they are now always rendered and disabled, so the layout does not shift.
@@ -95,7 +98,7 @@ failure. It spans both columns of the settings grid and sits above the shelf
 placement card, so it is never a half-width item.
 
 The error banner is only visible when a preference operation has failed, so
-the no-scroll measurement above was taken in the healthy state, where 21px
+the no-scroll measurement above was taken in the healthy state, where 35px
 of the 740px pane are unused. The banner occupies one grid row, so a visible
 failure scrolls the pane; the measured cost is 34px at the default window
 size.
@@ -128,9 +131,9 @@ size.
   viewport, so the layout is expected to be unchanged. That was not
   measured on hardware.
 - The failure banner scrolls the pane by 34px at the default window size.
-  The healthy surface leaves 21px of the 740px pane unused, which is less
-  than a banner row, so the failure state cannot preserve the no-scroll
-  guarantee. ADR-0023 records that as the intended behaviour.
+  The healthy surface leaves 35px of the 740px pane unused, which is less
+  than the 55px a banner row costs, so the failure state cannot preserve
+  the no-scroll guarantee. ADR-0023 records that as the intended behaviour.
 - The measurement harness is committed at
   `tests/native/settings-layout.mjs` and fails the build if the settings
   surface stops fitting the default window, starts overflowing
