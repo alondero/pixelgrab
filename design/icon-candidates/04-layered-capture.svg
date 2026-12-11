@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>PixelGrab icon candidate 4: Layered Capture</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6b64ea"/>
+      <stop offset="1" stop-color="#37319c"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx="0.3" cy="0.1" r="0.9">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.2"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#tile)"/>
+  <rect width="512" height="512" rx="112" fill="url(#sheen)"/>
+  <rect x="1.5" y="1.5" width="509" height="509" rx="110.5" fill="none" stroke="#ffffff" stroke-opacity="0.16" stroke-width="3"/>
+  <g transform="rotate(-7 234 206)">
+    <rect x="84" y="100" width="300" height="212" rx="22" fill="#ffffff" fill-opacity="0.2"/>
+    <path d="M84 148 V122 A22 22 0 0 1 106 100 H362 A22 22 0 0 1 384 122 V148 Z" fill="#ffffff" fill-opacity="0.2"/>
+    <g fill="#ffffff" fill-opacity="0.8">
+      <circle cx="110" cy="124" r="7"/>
+      <circle cx="132" cy="124" r="7"/>
+      <circle cx="154" cy="124" r="7"/>
+    </g>
+    <g fill="#ffffff" fill-opacity="0.32">
+      <rect x="108" y="176" width="120" height="12" rx="6"/>
+      <rect x="108" y="200" width="76" height="12" rx="6"/>
+    </g>
+  </g>
+  <g transform="rotate(5 312 306)">
+    <rect x="186" y="240" width="232" height="160" rx="20" fill="#15126b" fill-opacity="0.38"/>
+    <rect x="196" y="226" width="232" height="160" rx="20" fill="#ffffff"/>
+    <rect x="220" y="252" width="120" height="14" rx="7" fill="#cdd2e6"/>
+    <rect x="220" y="280" width="84" height="14" rx="7" fill="#cdd2e6"/>
+    <rect x="214" y="318" width="76" height="26" rx="8" fill="#f6e33b"/>
+    <path d="M300 356 L388 268 M358 268 H388 V298" fill="none" stroke="#e53b3b" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

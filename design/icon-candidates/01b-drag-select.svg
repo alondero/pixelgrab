@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>PixelGrab icon candidate 1b: Drag Select</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2e47"/>
+      <stop offset="1" stop-color="#10121a"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx="0.45" cy="0.42" r="0.72">
+      <stop offset="0" stop-color="#7a73ff" stop-opacity="0.4"/>
+      <stop offset="1" stop-color="#7a73ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="tint" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#a9a3ff"/>
+      <stop offset="1" stop-color="#4789ee"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#tile)"/>
+  <rect width="512" height="512" rx="112" fill="url(#sheen)"/>
+  <rect x="1.5" y="1.5" width="509" height="509" rx="110.5" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="3"/>
+  <rect x="86" y="106" width="300" height="240" fill="url(#tint)" fill-opacity="0.3" stroke="#ffffff" stroke-width="14" stroke-dasharray="36 24" stroke-dashoffset="18"/>
+  <g fill="#ffffff">
+    <rect x="64" y="84" width="44" height="44" rx="11"/>
+    <rect x="364" y="84" width="44" height="44" rx="11"/>
+    <rect x="64" y="324" width="44" height="44" rx="11"/>
+    <rect x="364" y="324" width="44" height="44" rx="11"/>
+  </g>
+  <g transform="translate(386 346)">
+    <path d="M0 0 L0 75.9 L17.9 58.9 L31.7 91.1 L44.2 85.6 L30.8 54.3 L56.1 54.3 Z" fill="#10121a" stroke="#10121a" stroke-width="12" stroke-linejoin="round"/>
+    <path d="M0 0 L0 75.9 L17.9 58.9 L31.7 91.1 L44.2 85.6 L30.8 54.3 L56.1 54.3 Z" fill="#ffffff"/>
+  </g>
+</svg>

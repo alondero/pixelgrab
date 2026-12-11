@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>PixelGrab icon candidate 2: Pixel Lift</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2e47"/>
+      <stop offset="1" stop-color="#10121a"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx="0.62" cy="0.34" r="0.7">
+      <stop offset="0" stop-color="#7a73ff" stop-opacity="0.42"/>
+      <stop offset="1" stop-color="#7a73ff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#tile)"/>
+  <rect width="512" height="512" rx="112" fill="url(#sheen)"/>
+  <rect x="1.5" y="1.5" width="509" height="509" rx="110.5" fill="none" stroke="#ffffff" stroke-opacity="0.14" stroke-width="3"/>
+  <g fill="#464b77">
+    <rect x="84" y="84" width="56" height="56" rx="14"/>
+    <rect x="156" y="84" width="56" height="56" rx="14"/>
+    <rect x="228" y="84" width="56" height="56" rx="14"/>
+    <rect x="300" y="84" width="56" height="56" rx="14"/>
+    <rect x="372" y="84" width="56" height="56" rx="14"/>
+    <rect x="84" y="156" width="56" height="56" rx="14"/>
+    <rect x="156" y="156" width="56" height="56" rx="14"/>
+    <rect x="228" y="156" width="56" height="56" rx="14"/>
+    <rect x="300" y="156" width="56" height="56" rx="14"/>
+    <rect x="372" y="156" width="56" height="56" rx="14"/>
+    <rect x="84" y="228" width="56" height="56" rx="14"/>
+    <rect x="156" y="228" width="56" height="56" rx="14"/>
+    <rect x="228" y="228" width="56" height="56" rx="14"/>
+    <rect x="300" y="228" width="56" height="56" rx="14"/>
+    <rect x="372" y="228" width="56" height="56" rx="14"/>
+    <rect x="84" y="300" width="56" height="56" rx="14"/>
+    <rect x="156" y="300" width="56" height="56" rx="14"/>
+    <rect x="228" y="300" width="56" height="56" rx="14"/>
+    <rect x="300" y="300" width="56" height="56" rx="14"/>
+    <rect x="372" y="300" width="56" height="56" rx="14"/>
+    <rect x="84" y="372" width="56" height="56" rx="14"/>
+    <rect x="156" y="372" width="56" height="56" rx="14"/>
+    <rect x="228" y="372" width="56" height="56" rx="14"/>
+    <rect x="300" y="372" width="56" height="56" rx="14"/>
+    <rect x="372" y="372" width="56" height="56" rx="14"/>
+  </g>
+  <g fill="#04050a">
+    <rect x="216" y="146" width="164" height="164" rx="34" fill-opacity="0.14"/>
+    <rect x="222" y="152" width="152" height="152" rx="28" fill-opacity="0.18"/>
+    <rect x="228" y="158" width="140" height="140" rx="22" fill-opacity="0.22"/>
+  </g>
+  <rect x="244" y="120" width="66" height="66" rx="16" fill="#b9b3ff"/>
+  <rect x="326" y="120" width="66" height="66" rx="16" fill="#938dff"/>
+  <rect x="244" y="202" width="66" height="66" rx="16" fill="#6f68f2"/>
+  <rect x="326" y="202" width="66" height="66" rx="16" fill="#3b82e5"/>
+  <g transform="translate(316 190)">
+    <path d="M0 0 L0 92.4 L21.8 71.7 L38.6 110.9 L53.8 104.2 L37.5 66.1 L68.3 66.1 Z" fill="#10121a" stroke="#10121a" stroke-width="14" stroke-linejoin="round"/>
+    <path d="M0 0 L0 92.4 L21.8 71.7 L38.6 110.9 L53.8 104.2 L37.5 66.1 L68.3 66.1 Z" fill="#ffffff"/>
+  </g>
+</svg>
