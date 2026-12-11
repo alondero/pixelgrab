@@ -78,6 +78,11 @@ renders it as an alert that spans the settings grid, so a load, save or
 flush failure is never silent. A successful write clears the error. The
 alert carries `role="alert"` so assistive technology announces it.
 
+The alert occupies one grid row, so a visible failure pushes the last card
+past the bottom of the default window and the pane scrolls. The no-scroll
+guarantee covers the default surface; a failure state is allowed to scroll,
+and the surface before this change scrolled at all times.
+
 ### Apply as you go
 
 Every control applies immediately, which the Rust core already did: it

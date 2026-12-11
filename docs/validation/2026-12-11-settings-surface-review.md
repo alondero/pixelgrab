@@ -90,10 +90,15 @@ the brand block overflowed. The logo now scales with the root font size, and
 the harness passes at 1080, 1000, 960 and 640 pixels and at 125%, 150% and
 200% root font size, with no overflowing element and no horizontal overflow.
 
+The failure banner was rendered against the production binary with a seeded
+failure. It spans both columns of the settings grid and sits above the shelf
+placement card, so it is never a half-width item.
+
 The error banner is only visible when a preference operation has failed, so
-the no-scroll measurement above was taken in the healthy state. The banner
-adds one row to the grid and the surface still fits at the default window
-size; that combination was not measured against the production binary.
+the no-scroll measurement above was taken in the healthy state, where 21px
+of the 740px pane are unused. The banner occupies one grid row, so a visible
+failure scrolls the pane; the measured cost is 34px at the default window
+size.
 
 ## Commands run
 
@@ -122,6 +127,10 @@ size; that combination was not measured against the production binary.
 - Windows display scaling changes the device pixel ratio, not the CSS
   viewport, so the layout is expected to be unchanged. That was not
   measured on hardware.
+- The failure banner scrolls the pane by 34px at the default window size.
+  The healthy surface leaves 21px of the 740px pane unused, which is less
+  than a banner row, so the failure state cannot preserve the no-scroll
+  guarantee. ADR-0023 records that as the intended behaviour.
 - The measurement harness is committed at
   `tests/native/settings-layout.mjs` and fails the build if the settings
   surface stops fitting the default window, starts overflowing
