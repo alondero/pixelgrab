@@ -517,6 +517,35 @@ mod tests {
     }
 
     #[test]
+    fn embedded_tray_icons_match_the_png_files_on_disk() {
+        let icons_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("icons");
+        for (icon, name) in all_status_icons()
+            .iter()
+            .zip(["idle", "paused", "conflict"])
+        {
+            let file = image::open(icons_dir.join(format!("tray-{name}.png"))).unwrap();
+            assert!(
+                icon.rgba() == file.to_rgba8().as_raw().as_slice(),
+                "embedded tray-{name}.png is stale"
+            );
+        }
+    }
+
+    #[test]
+    fn tray_status_badges_stay_inside_the_tile_border() {
+        let [idle, paused, conflict] = all_status_icons().map(|icon| {
+            icon.rgba()
+                .chunks_exact(4)
+                .enumerate()
+                .filter(|(i, _)| [0, 31].contains(&(i % 32)) || [0, 31].contains(&(i / 32)))
+                .map(|(i, p)| (i % 32, i / 32, p.to_vec()))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(paused, idle);
+        assert_eq!(conflict, idle);
+    }
+
+    #[test]
     fn left_tray_press_starts_region_capture_only() {
         assert!(should_capture_from_tray_click(
             MouseButton::Left,
