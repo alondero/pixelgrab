@@ -42,6 +42,11 @@ do not compile off Windows, so this record holds the reasons.
   `SecondaryLaunchIntent` to `singleton::forward_to_existing_instance`.
   Capture, recording and shelf-history intents run natively; only settings and
   the default intent show the companion and notify `src/App.svelte`.
+- The tray has its own artwork, `src-tauri/icons/tray-{idle,paused,conflict}`
+  (SVG source plus the 32×32 PNG embedded at compile time). It keeps the Pixel
+  Slab tile and pixels and drops the dashed selection, which is unreadable at
+  16 px. Paused and conflict add pause and exclamation badges, so state does not
+  rely on colour.
 - Tray left-click is the pointer equivalent of the region hotkey and uses the
   same dispatch ([ADR-0020](0020-hotkey-and-ipc-wire-decisions.md)).
 

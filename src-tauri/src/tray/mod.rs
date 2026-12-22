@@ -105,9 +105,8 @@ impl TrayState {
                 &items.exit,
             ],
         )?;
-        let icon = placeholder_icon();
         let tray = TrayIconBuilder::with_id("pixelgrab-tray")
-            .icon(icon)
+            .icon(icons::idle())
             .tooltip(initial_tooltip(bindings))
             .menu(&menu)
             .on_menu_event(|app, event| match event.id.as_ref() {
@@ -368,46 +367,19 @@ pub(crate) fn known_menu_id(id: &str) -> bool {
     )
 }
 
-/// Composed icon palette. The 32x32 RGBA buffers live as static
-/// slices so swapping the icon does not allocate. Future work can
-/// swap these for real PNG assets via the tauri codegen path.
 mod icons {
     use super::Image;
 
-    const SIZE: u32 = 32;
-    const LEN: usize = (SIZE * SIZE * 4) as usize;
-
-    /// Pre-rendered 32x32 RGBA buffer for the icon variants.
-    /// Each variant is a single coloured square — the production
-    /// UX can layer a gradient on top without changing the wiring.
-    fn solid(r: u8, g: u8, b: u8) -> Image<'static> {
-        let mut buf = vec![0u8; LEN];
-        for y in 0..SIZE {
-            for x in 0..SIZE {
-                let i = ((y * SIZE + x) * 4) as usize;
-                buf[i] = r;
-                buf[i + 1] = g;
-                buf[i + 2] = b;
-                buf[i + 3] = 0xFF;
-            }
-        }
-        Image::new_owned(buf, SIZE, SIZE)
-    }
-
-    /// Idle: blue (capture ready).
     pub fn idle() -> Image<'static> {
-        solid(0x4E, 0xA1, 0xFF)
+        tauri::include_image!("./icons/tray-idle.png")
     }
 
-    /// Paused: amber (no hooks active).
     pub fn paused() -> Image<'static> {
-        solid(0xFF, 0xB3, 0x4D)
+        tauri::include_image!("./icons/tray-paused.png")
     }
 
-    /// Conflict: red (one or more bindings were rejected by the
-    /// backend).
     pub fn conflict() -> Image<'static> {
-        solid(0xE5, 0x4B, 0x4B)
+        tauri::include_image!("./icons/tray-conflict.png")
     }
 }
 
@@ -421,13 +393,6 @@ fn icon_for_status(status: &HotkeyRegistryStatus) -> Image<'static> {
     if status.paused {
         return icons::paused();
     }
-    icons::idle()
-}
-
-/// Minimal in-memory RGBA used as the tray icon at install time.
-/// `refresh_labels` swaps in a status-coloured icon as soon as the
-/// first status refresh lands.
-fn placeholder_icon() -> Image<'static> {
     icons::idle()
 }
 
@@ -506,6 +471,49 @@ mod tests {
             assert!(known_menu_id(id), "{id} must be accepted");
         }
         assert!(!known_menu_id("nope"));
+    }
+
+    fn status(paused: bool, conflicting_action: Option<HotkeyAction>) -> HotkeyRegistryStatus {
+        HotkeyRegistryStatus {
+            active: !paused && conflicting_action.is_none(),
+            paused,
+            last_error: None,
+            conflicting_action,
+        }
+    }
+
+    fn all_status_icons() -> [Image<'static>; 3] {
+        [
+            icon_for_status(&status(false, None)),
+            icon_for_status(&status(true, None)),
+            icon_for_status(&status(false, Some(HotkeyAction::ShelfToggle))),
+        ]
+    }
+
+    #[test]
+    fn tray_icons_are_brand_art_rather_than_solid_squares() {
+        for icon in all_status_icons() {
+            assert_eq!((icon.width(), icon.height()), (32, 32));
+            assert_eq!(icon.rgba()[3], 0, "tile corner must be transparent");
+            let colours: std::collections::HashSet<&[u8]> = icon.rgba().chunks_exact(4).collect();
+            assert!(colours.len() > 8, "found {} colours", colours.len());
+        }
+    }
+
+    #[test]
+    fn tray_status_icons_differ_in_shape_as_well_as_colour() {
+        let [idle, paused, conflict] = all_status_icons().map(|icon| {
+            icon.rgba()
+                .chunks_exact(4)
+                .map(|p| {
+                    let luma = 299 * p[0] as u32 + 587 * p[1] as u32 + 114 * p[2] as u32;
+                    luma > 160_000 && p[3] > 128
+                })
+                .collect::<Vec<bool>>()
+        });
+        assert_ne!(idle, paused);
+        assert_ne!(idle, conflict);
+        assert_ne!(paused, conflict);
     }
 
     #[test]

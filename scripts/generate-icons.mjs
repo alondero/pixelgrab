@@ -92,7 +92,6 @@ for (const [name, size] of [
   ["128x128.png", 128],
   ["128x128@2x.png", 256],
   ["icon.png", 512],
-  ["tray.png", 32],
 ]) {
   const buf = renderPlaceholder(size);
   writeFileSync(join(iconsDir, name), encodePng(size, size, buf));

@@ -341,7 +341,7 @@
   },
   "src-tauri/src/tray/mod.rs": {
     "rust/no-comments": {
-      "count": 94
+      "count": 81
     }
   },
   "src-tauri/tests/cache_atomic.rs": {

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <title>PixelGrab (needs attention)</title>
+  <rect width="32" height="32" rx="7" fill="#1b1e2e"/>
+  <rect x="0.5" y="0.5" width="31" height="31" rx="6.5" fill="none" stroke="#ffffff" stroke-opacity="0.22"/>
+  <g>
+    <rect x="3" y="7" width="8" height="8" rx="2" fill="#d0ccff"/>
+    <rect x="12" y="7" width="8" height="8" rx="2" fill="#a9a3ff"/>
+    <rect x="21" y="7" width="8" height="8" rx="2" fill="#8f89ff"/>
+    <rect x="3" y="17" width="8" height="8" rx="2" fill="#8f89ff"/>
+    <rect x="12" y="17" width="8" height="8" rx="2" fill="#6f68f2"/>
+    <rect x="21" y="17" width="8" height="8" rx="2" fill="#4789ee"/>
+  </g>
+  <circle cx="23" cy="23" r="9" fill="#e54b4b" stroke="#10121a" stroke-width="1.5"/>
+  <rect x="21.5" y="17" width="3" height="8" rx="1" fill="#ffffff"/>
+  <rect x="21.5" y="26.5" width="3" height="3" rx="1" fill="#ffffff"/>
+</svg>
