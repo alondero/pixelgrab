@@ -69,14 +69,16 @@
     "tslib": "2.8.1",
     "typescript": "5.7.2",
     "typescript-eslint": "8.71.0",
-    "vite": "6.4.5",
+    "vite": "6.4.6",
     "vitest": "4.1.12"
   },
   "pnpm": {
     "overrides": {
       "cross-spawn": "7.1.2",
+      "jsdom>parse5": "^8.1.1",
       "minimatch": "11.0.8",
       "postcss-selector-parser": "^6.1.5",
+      "semver@7": "^7.8.6",
       "source-map-js": "^1.2.2",
       "ws": "8.23.0"
     }
