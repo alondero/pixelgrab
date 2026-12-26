@@ -7,6 +7,7 @@
 #![allow(clippy::needless_return)]
 
 pub mod cache;
+pub mod companion;
 pub mod display;
 pub mod error;
 pub mod hotkey;
@@ -421,6 +422,10 @@ pub fn run() {
 
             let tray_state = tray::install_with_bindings(app.handle(), &loaded_bindings)?;
             app.manage(tray_state);
+            tray::refresh_tray(
+                &app.state::<tray::TrayState>(),
+                &app.state::<PixelGrabApp>().hotkeys(),
+            );
             overlay::preallocate(app.handle())?;
             shelf::preallocate(app.handle())?;
 
@@ -490,6 +495,7 @@ pub fn run() {
             ipc::get_hotkey_status,
             ipc::set_hotkey_paused,
             ipc::open_revision,
+            ipc::get_active_revision,
             ipc::update_revision,
             ipc::commit_revision,
             ipc::cancel_revision,

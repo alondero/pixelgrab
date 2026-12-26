@@ -194,6 +194,9 @@ impl GlobalShortcutBackend for TauriGlobalShortcutBackend {
 
         if let Some(prev) = guard.registered.remove(&action) {
             guard.id_to_action.remove(&prev.shortcut.id());
+            if handle.global_shortcut().unregister(prev.shortcut).is_err() {
+                log::warn!("previous chord for {action:?} could not be released");
+            }
         }
 
         let interned = intern_canonical(canonical);

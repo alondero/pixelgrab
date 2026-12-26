@@ -27,6 +27,7 @@ import type {
   SaveShelfCardAsRequest,
   SaveShelfCardAsResponse,
   RecordingStatus,
+  RevisionContext,
   SessionSnapshot,
   ShelfPreferencesDto,
   ShelfQueueSnapshot,
@@ -202,6 +203,10 @@ export async function openRevision(
   payload: OpenRevisionIntent,
 ): Promise<IpcResponse<OpenRevisionResult>> {
   return invoke<IpcResponse<OpenRevisionResult>>("open_revision", { payload });
+}
+
+export async function getActiveRevision(): Promise<IpcResponse<RevisionContext | null>> {
+  return invoke<IpcResponse<RevisionContext | null>>("get_active_revision");
 }
 
 export async function updateRevision(

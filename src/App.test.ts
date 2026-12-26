@@ -31,6 +31,7 @@ vi.mock("$lib/ipc/commands", async () => {
       data: { cancelled: true, reason: "cancelled" },
     }),
     commitRevision: vi.fn(),
+    getActiveRevision: vi.fn().mockResolvedValue({ status: "ok", data: null }),
     saveCaptureAs: vi.fn(),
   };
 });
@@ -46,6 +47,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 vi.mock("$lib/overlay/KonvaStage.svelte", () => ({ default: () => {} }));
 
 import App from "./App.svelte";
+import type { RevisionMetadata } from "$lib/ipc/types";
 import { __resetMock } from "$lib/ipc/shell.svelte";
 
 describe("App", () => {
@@ -162,6 +164,36 @@ describe("App", () => {
       expect(commands.cancelRevision).toHaveBeenCalledWith({ shelfId: "shelf-1" }),
     );
     await waitFor(() => expect(screen.queryByTestId("revision-editor")).toBeNull());
+  });
+
+  it("restores the editor the backend still has open when the window reloads", async () => {
+    const commands = await import("$lib/ipc/commands");
+    const revision: RevisionMetadata = {
+      schemaVersion: 1,
+      sourceShelfId: "shelf-1",
+      sourceCaptureId: "capture-1",
+      crop: { origin: { x: 0, y: 0 }, size: { width: 100, height: 80 } },
+      size: { width: 100, height: 80 },
+      annotations: [],
+      badgeCounter: 1,
+      activeTool: "arrow",
+      activeColor: "red",
+      activeStroke: "medium",
+      metadata: { title: "", note: "", tags: [] },
+    };
+    vi.mocked(commands.getActiveRevision).mockResolvedValueOnce({
+      status: "ok",
+      data: {
+        shelfId: "shelf-1",
+        captureId: "capture-1",
+        pngPath: "/cache/shelf-1/capture.png",
+        locks: ["editor"],
+        loaderStatus: "full",
+        revision,
+      },
+    });
+    render(App);
+    expect(await screen.findByTestId("revision-editor")).toBeInTheDocument();
   });
 
   it("every button has either visible text or an aria-label", () => {

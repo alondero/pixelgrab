@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import {
     canonicaliseChord,
     displayChord,
@@ -30,7 +31,10 @@
         : "Not registered. Rebind a shortcut below to reactivate them.",
   );
 
+  onDestroy(detachListeners);
+
   function beginCapture(action: HotkeyAction) {
+    detachListeners();
     capturing = action;
     preview = null;
     awaitingConfirmation = false;

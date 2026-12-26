@@ -39,81 +39,6 @@ impl MonitorDescriptor {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn desc(id: &str, x: i32, y: i32, w: u32, h: u32, primary: bool) -> MonitorDescriptor {
-        MonitorDescriptor {
-            id: id.to_string(),
-            label: id.to_string(),
-            is_primary: primary,
-            bounds: PhysicalBounds::from_xywh(x, y, w, h),
-            scale_factor: 1.0,
-            work_area: PhysicalBounds::from_xywh(x, y, w, h),
-        }
-    }
-
-    #[test]
-    fn virtual_bounds_handles_negative_origin() {
-        let layout = MonitorLayout::new(vec![
-            desc("primary", 1920, 0, 2560, 1440, true),
-            desc("secondary", 0, -200, 1920, 1080, false),
-        ]);
-        let v = layout.virtual_bounds().expect("bounds");
-        assert_eq!(v.min, PhysicalPoint::new(0, -200));
-        assert_eq!(v.max, PhysicalPoint::new(4480, 1440));
-        assert_eq!(v.width(), 4480);
-        assert_eq!(v.height(), 1640);
-    }
-
-    #[test]
-    fn virtual_bounds_returns_none_on_empty_layout() {
-        let layout = MonitorLayout::new(vec![]);
-        assert!(layout.virtual_bounds().is_none());
-    }
-
-    #[test]
-    fn primary_returns_nothing_when_no_primary_flag() {
-        let layout = MonitorLayout::new(vec![desc("a", 0, 0, 100, 100, false)]);
-        assert!(layout.primary().is_none());
-    }
-
-    #[test]
-    fn union_work_area_spans_every_monitor() {
-        let mut secondary = desc("secondary", -1920, 0, 1920, 1080, false);
-        secondary.work_area = PhysicalBounds::from_xywh(-1920, 0, 1920, 1032);
-        let layout = MonitorLayout::new(vec![desc("primary", 0, 0, 1920, 1080, true), secondary]);
-        let union = layout.union_work_area().expect("union");
-        assert_eq!(union.origin.x, -1920);
-        assert_eq!(union.origin.y, 0);
-        assert_eq!(union.size.width, 3840);
-        assert_eq!(union.size.height, 1080);
-    }
-
-    #[test]
-    fn fingerprint_changes_with_geometry_but_is_stable_for_equal_layouts() {
-        let a = MonitorLayout::new(vec![desc("primary", 0, 0, 1920, 1080, true)]);
-        let b = MonitorLayout::new(vec![desc("primary", 0, 0, 1920, 1080, true)]);
-        assert_eq!(a.fingerprint(), b.fingerprint());
-
-        let resized = MonitorLayout::new(vec![desc("primary", 0, 0, 1680, 1050, true)]);
-        assert_ne!(a.fingerprint(), resized.fingerprint());
-
-        let mut taskbar_changed = desc("primary", 0, 0, 1920, 1080, true);
-        taskbar_changed.work_area = PhysicalBounds::from_xywh(0, 0, 1920, 1032);
-        let taskbar_layout = MonitorLayout::new(vec![taskbar_changed]);
-        assert_ne!(a.fingerprint(), taskbar_layout.fingerprint());
-
-        let mut dpi_changed = desc("primary", 0, 0, 1920, 1080, true);
-        dpi_changed.scale_factor = 1.5;
-        assert_ne!(
-            a.fingerprint(),
-            MonitorLayout::new(vec![dpi_changed]).fingerprint()
-        );
-    }
-}
-
 /// Ordered list of monitors.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -219,5 +144,80 @@ impl MonitorLayout {
             fold(&mut hash, &[u8::from(m.is_primary)]);
         }
         hash
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn desc(id: &str, x: i32, y: i32, w: u32, h: u32, primary: bool) -> MonitorDescriptor {
+        MonitorDescriptor {
+            id: id.to_string(),
+            label: id.to_string(),
+            is_primary: primary,
+            bounds: PhysicalBounds::from_xywh(x, y, w, h),
+            scale_factor: 1.0,
+            work_area: PhysicalBounds::from_xywh(x, y, w, h),
+        }
+    }
+
+    #[test]
+    fn virtual_bounds_handles_negative_origin() {
+        let layout = MonitorLayout::new(vec![
+            desc("primary", 1920, 0, 2560, 1440, true),
+            desc("secondary", 0, -200, 1920, 1080, false),
+        ]);
+        let v = layout.virtual_bounds().expect("bounds");
+        assert_eq!(v.min, PhysicalPoint::new(0, -200));
+        assert_eq!(v.max, PhysicalPoint::new(4480, 1440));
+        assert_eq!(v.width(), 4480);
+        assert_eq!(v.height(), 1640);
+    }
+
+    #[test]
+    fn virtual_bounds_returns_none_on_empty_layout() {
+        let layout = MonitorLayout::new(vec![]);
+        assert!(layout.virtual_bounds().is_none());
+    }
+
+    #[test]
+    fn primary_returns_nothing_when_no_primary_flag() {
+        let layout = MonitorLayout::new(vec![desc("a", 0, 0, 100, 100, false)]);
+        assert!(layout.primary().is_none());
+    }
+
+    #[test]
+    fn union_work_area_spans_every_monitor() {
+        let mut secondary = desc("secondary", -1920, 0, 1920, 1080, false);
+        secondary.work_area = PhysicalBounds::from_xywh(-1920, 0, 1920, 1032);
+        let layout = MonitorLayout::new(vec![desc("primary", 0, 0, 1920, 1080, true), secondary]);
+        let union = layout.union_work_area().expect("union");
+        assert_eq!(union.origin.x, -1920);
+        assert_eq!(union.origin.y, 0);
+        assert_eq!(union.size.width, 3840);
+        assert_eq!(union.size.height, 1080);
+    }
+
+    #[test]
+    fn fingerprint_changes_with_geometry_but_is_stable_for_equal_layouts() {
+        let a = MonitorLayout::new(vec![desc("primary", 0, 0, 1920, 1080, true)]);
+        let b = MonitorLayout::new(vec![desc("primary", 0, 0, 1920, 1080, true)]);
+        assert_eq!(a.fingerprint(), b.fingerprint());
+
+        let resized = MonitorLayout::new(vec![desc("primary", 0, 0, 1680, 1050, true)]);
+        assert_ne!(a.fingerprint(), resized.fingerprint());
+
+        let mut taskbar_changed = desc("primary", 0, 0, 1920, 1080, true);
+        taskbar_changed.work_area = PhysicalBounds::from_xywh(0, 0, 1920, 1032);
+        let taskbar_layout = MonitorLayout::new(vec![taskbar_changed]);
+        assert_ne!(a.fingerprint(), taskbar_layout.fingerprint());
+
+        let mut dpi_changed = desc("primary", 0, 0, 1920, 1080, true);
+        dpi_changed.scale_factor = 1.5;
+        assert_ne!(
+            a.fingerprint(),
+            MonitorLayout::new(vec![dpi_changed]).fingerprint()
+        );
     }
 }

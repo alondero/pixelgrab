@@ -7,7 +7,13 @@
 
   let { view }: { view: PinViewModel } = $props();
 
-  let dragState: { pointer_id: number; last_x: number; last_y: number } | null = null;
+  let dragState: {
+    pointerId: number;
+    startX: number;
+    startY: number;
+    sentX: number;
+    sentY: number;
+  } | null = null;
   let contextMenuOpen = $state(false);
   let contextMenuX = $state(0);
   let contextMenuY = $state(0);
@@ -21,20 +27,29 @@
     if (event.target instanceof Element && event.target.closest("button, [role='menu']")) return;
     event.preventDefault();
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-    dragState = { pointer_id: event.pointerId, last_x: event.clientX, last_y: event.clientY };
+    dragState = {
+      pointerId: event.pointerId,
+      startX: event.screenX,
+      startY: event.screenY,
+      sentX: 0,
+      sentY: 0,
+    };
   }
 
   function onPointerMove(event: PointerEvent) {
-    if (!dragState || dragState.pointer_id !== event.pointerId) return;
-    const dx = event.clientX - dragState.last_x;
-    const dy = event.clientY - dragState.last_y;
-    dragState.last_x = event.clientX;
-    dragState.last_y = event.clientY;
+    if (!dragState || dragState.pointerId !== event.pointerId) return;
+    const totalX = Math.round((event.screenX - dragState.startX) * window.devicePixelRatio);
+    const totalY = Math.round((event.screenY - dragState.startY) * window.devicePixelRatio);
+    const dx = totalX - dragState.sentX;
+    const dy = totalY - dragState.sentY;
+    if (dx === 0 && dy === 0) return;
+    dragState.sentX = totalX;
+    dragState.sentY = totalY;
     pinStore.applyCommand(view.id, { kind: "drag", dx, dy });
   }
 
   function onPointerUp(event: PointerEvent) {
-    if (!dragState || dragState.pointer_id !== event.pointerId) return;
+    if (!dragState || dragState.pointerId !== event.pointerId) return;
     dragState = null;
     (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
   }
@@ -55,8 +70,8 @@
     } else {
       const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
       const rect = containerEl?.getBoundingClientRect();
-      const cursorX = rect ? event.clientX - rect.left : 0;
-      const cursorY = rect ? event.clientY - rect.top : 0;
+      const cursorX = rect ? (event.clientX - rect.left) * window.devicePixelRatio : 0;
+      const cursorY = rect ? (event.clientY - rect.top) * window.devicePixelRatio : 0;
       pinStore.applyCommand(view.id, {
         kind: "zoom",
         factor,

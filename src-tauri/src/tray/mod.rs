@@ -248,10 +248,8 @@ fn handle_pause_hotkey<R: Runtime>(app: &AppHandle<R>) {
 /// click is always followed by a focus so the user sees their
 /// action landing immediately.
 fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
+    if let Err(err) = crate::companion::reveal(app) {
+        log::warn!("companion reveal from the tray failed: {err}");
     }
 }
 
