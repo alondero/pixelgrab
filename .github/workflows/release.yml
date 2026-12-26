@@ -1,0 +1,98 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+env:
+  PNPM_VERSION: 9.15.0
+
+jobs:
+  verify:
+    name: Verification
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  release:
+    name: Windows installer
+    needs: verify
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-registry-
+            ${{ runner.os }}-cargo-
+
+      - name: Cache Cargo build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Validate manifest versions
+        shell: bash
+        run: |
+          node <<'JS'
+          const fs = require('fs');
+          const tag = process.env.GITHUB_REF_NAME;
+          if (!/^v\d+\.\d+\.\d+$/.test(tag)) {
+            console.error(`::error::Tag ${tag} must look like v0.1.0`);
+            process.exit(1);
+          }
+          const version = tag.slice(1);
+          const cargo = fs.readFileSync('Cargo.toml', 'utf8');
+          const versions = {
+            'package.json': JSON.parse(fs.readFileSync('package.json', 'utf8')).version,
+            'src-tauri/tauri.conf.json': JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json', 'utf8')).version,
+            'Cargo.toml workspace': cargo.match(/^\[workspace\.package\][\s\S]*?^version = "([^"]+)"/m)?.[1],
+          };
+          const wrong = Object.entries(versions).filter(([, found]) => found !== version);
+          if (wrong.length) {
+            console.error(`::error::Tag version ${version} does not match manifests: ${JSON.stringify(Object.fromEntries(wrong))}`);
+            process.exit(1);
+          }
+          JS
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build and publish the draft release
+        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "PixelGrab ${{ github.ref_name }}"
+          releaseBody: "Preview build. PixelGrab is still in active hardening; check the release notes and validation documentation before relying on packaged capture workflows."
+          releaseDraft: true
+          prerelease: true
