@@ -7,9 +7,10 @@ mod workflow_tests {
     };
     use pixelgrab_lib::{
         ipc::commands::{
-            cancel_revision_native, capture_native, commit_capture, commit_revision_native, now_ms,
-            open_revision_context, open_revision_native, start_region_recording_native,
-            start_shelf_drag_native, update_shelf_preferences_native,
+            active_revision_context, cancel_revision_native, capture_native, commit_capture,
+            commit_revision_native, now_ms, open_revision_context, open_revision_native,
+            pin_action_native, start_region_recording_native, start_shelf_drag_native,
+            update_shelf_preferences_native,
         },
         recording::hud::RECORDING_NOTICE_EVENT,
         PixelGrabApp,
@@ -456,6 +457,129 @@ mod workflow_tests {
             runtime.handle(),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn editing_again_while_an_editor_is_open_presents_that_editor_instead_of_blocking() {
+        use tauri::Listener;
+        let (app, runtime, _root) = fixture();
+        for _ in 0..2 {
+            capture_native(
+                &app,
+                intent(CaptureIntent::FullScreen, CaptureMode::Image),
+                runtime.handle(),
+            )
+            .unwrap();
+        }
+        tauri::WebviewWindowBuilder::new(
+            &runtime,
+            "main",
+            tauri::WebviewUrl::App("index.html".into()),
+        )
+        .build()
+        .unwrap();
+        let opened = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let sink = opened.clone();
+        runtime.listen_any("pixelgrab://revision-opened", move |event| {
+            let context: RevisionContext = serde_json::from_str(event.payload()).unwrap();
+            sink.lock().unwrap().push(context.shelf_id);
+        });
+        let cards = app.shelf_queue().snapshot(0).cards;
+        let (first, second) = (cards[0].shelf_id.clone(), cards[1].shelf_id.clone());
+        let edit = |shelf_id: &str| {
+            open_revision_native(
+                &app,
+                OpenRevisionIntent {
+                    shelf_id: shelf_id.to_string(),
+                },
+                runtime.handle(),
+            )
+        };
+
+        assert!(active_revision_context(&app).unwrap().is_none());
+        edit(&first).unwrap();
+        assert_eq!(edit(&first).unwrap().shelf_id, first);
+        let err = edit(&second).expect_err("one editor at a time");
+        assert!(err.message.contains("already open in the editor"));
+        assert!(!app.cache().has_editor_lock(&second));
+        assert_eq!(
+            *opened.lock().unwrap(),
+            [first.clone(), first.clone(), first.clone()]
+        );
+        assert_eq!(
+            active_revision_context(&app).unwrap().unwrap().shelf_id,
+            first
+        );
+
+        cancel_revision_native(&app, &first).unwrap();
+        assert!(active_revision_context(&app).unwrap().is_none());
+        assert_eq!(edit(&second).unwrap().shelf_id, second);
+    }
+
+    #[test]
+    fn pin_copy_publishes_decoded_pixels_and_reset_updates_the_pin_window() {
+        use tauri::Listener;
+        let (_, runtime, root) = fixture();
+        let platform = Arc::new(
+            pixelgrab_lib::platform::synthetic::SyntheticPlatform::with_layout(
+                MonitorLayout::new(vec![MonitorDescriptor {
+                    id: "test".into(),
+                    label: "Test display".into(),
+                    bounds: PhysicalBounds::from_xywh(0, 0, 80, 60),
+                    work_area: PhysicalBounds::from_xywh(0, 0, 80, 60),
+                    scale_factor: 1.0,
+                    is_primary: true,
+                }]),
+                FramePattern::GradientWithWatermark,
+            ),
+        );
+        let app = PixelGrabApp::new(
+            platform.clone(),
+            pixelgrab_lib::hotkey::InMemoryBackend::new(),
+        );
+        app.cache()
+            .set_cache_root(Some(root.path().to_path_buf()))
+            .unwrap();
+        capture_native(
+            &app,
+            intent(CaptureIntent::FullScreen, CaptureMode::Image),
+            runtime.handle(),
+        )
+        .unwrap();
+        let captured = platform.clipboard_images().remove(0);
+        let card = app.shelf_queue().snapshot(0).cards[0].clone();
+        let pin = app
+            .pin_registry()
+            .open(OpenPinRequest {
+                capture_id: card.capture_id.clone(),
+                png_path: card.png_path.clone(),
+                bounds: card.bounds,
+                initial_position: None,
+            })
+            .unwrap();
+
+        pin_action_native(&app, runtime.handle(), &pin.id, PinAction::Copy).unwrap();
+        assert!(platform.clipboard_images().last() == Some(&captured));
+
+        let window = tauri::WebviewWindowBuilder::new(
+            &runtime,
+            format!("pin-{}", pin.id.as_str()),
+            tauri::WebviewUrl::App("pin.html".into()),
+        )
+        .build()
+        .unwrap();
+        let views = Arc::new(std::sync::Mutex::new(Vec::<PinViewModel>::new()));
+        let sink = views.clone();
+        window.listen("pixelgrab://pin-viewmodel", move |event| {
+            sink.lock()
+                .unwrap()
+                .push(serde_json::from_str(event.payload()).unwrap());
+        });
+        app.pin_registry()
+            .apply(&pin.id, PinCommand::SetOpacity { opacity: 0.5 })
+            .unwrap();
+        pin_action_native(&app, runtime.handle(), &pin.id, PinAction::Reset).unwrap();
+        assert_eq!(views.lock().unwrap().last().unwrap().transform.opacity, 1.0);
     }
 
     #[test]

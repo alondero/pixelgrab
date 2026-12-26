@@ -75,11 +75,28 @@ describe("PinWindow pointer handling", () => {
     const { container } = render(PinWindow, { view });
     const image = container.querySelector("img") as HTMLImageElement;
 
-    await fireEvent.pointerDown(image, { button: 0, pointerId: 1, clientX: 10, clientY: 10 });
-    await fireEvent.pointerMove(image, { pointerId: 1, clientX: 15, clientY: 18 });
+    await fireEvent.pointerDown(image, { button: 0, pointerId: 1, screenX: 10, screenY: 10 });
+    await fireEvent.pointerMove(image, { pointerId: 1, screenX: 15, screenY: 18 });
 
     expect(capture).toHaveBeenCalledWith(1);
     expect(mockApplyCommand).toHaveBeenCalledWith("pin-1", { kind: "drag", dx: 5, dy: 8 });
+  });
+
+  it("follows the pointer in physical pixels while the window moves underneath it", async () => {
+    vi.stubGlobal("devicePixelRatio", 1.5);
+    try {
+      const { container } = render(PinWindow, { view });
+      const image = container.querySelector("img") as HTMLImageElement;
+      const at = (screenX: number) => ({ pointerId: 1, clientX: 10, clientY: 10, screenX });
+      await fireEvent.pointerDown(image, { button: 0, ...at(100) });
+      for (const x of [101, 102, 103]) await fireEvent.pointerMove(image, at(x));
+
+      const deltas = mockApplyCommand.mock.calls.map(([, command]) => command.dx);
+      expect(deltas.every(Number.isInteger)).toBe(true);
+      expect(deltas.reduce((sum, dx) => sum + dx, 0)).toBe(5);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

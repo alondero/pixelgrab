@@ -52,6 +52,7 @@ struct SyntheticPlatformState {
     cursor_position: Mutex<Option<pixelgrab_contracts::coordinate::PhysicalPoint>>,
     /// Files published to the clipboard as a file list, oldest first.
     clipboard_files: Mutex<Vec<PathBuf>>,
+    clipboard_images: Mutex<Vec<(Vec<u8>, PhysicalSize)>>,
     /// Files handed to the default application, oldest first.
     opened_files: Mutex<Vec<PathBuf>>,
 }
@@ -70,6 +71,7 @@ impl SyntheticPlatform {
                 topology_dirty: Mutex::new(false),
                 cursor_position: Mutex::new(None),
                 clipboard_files: Mutex::new(Vec::new()),
+                clipboard_images: Mutex::new(Vec::new()),
                 opened_files: Mutex::new(Vec::new()),
             }),
         }
@@ -126,6 +128,10 @@ impl SyntheticPlatform {
         position: Option<pixelgrab_contracts::coordinate::PhysicalPoint>,
     ) {
         *self.inner.cursor_position.lock() = position;
+    }
+
+    pub fn clipboard_images(&self) -> Vec<(Vec<u8>, PhysicalSize)> {
+        self.inner.clipboard_images.lock().clone()
     }
 
     /// Files published through `publish_file_clipboard`, oldest first.
@@ -378,6 +384,19 @@ impl PixelGrabPlatform for SyntheticPlatform {
 
     fn start_drag(&self, request: &DragRequest) -> PlatformResult<DragResult> {
         self.inner.drag.run(request)
+    }
+
+    fn publish_clipboard(
+        &self,
+        _capture_id: &str,
+        rgba: &[u8],
+        size: PhysicalSize,
+    ) -> PlatformResult<()> {
+        self.inner
+            .clipboard_images
+            .lock()
+            .push((rgba.to_vec(), size));
+        Ok(())
     }
 
     fn publish_file_clipboard(&self, path: &Path) -> PlatformResult<()> {

@@ -240,14 +240,7 @@ impl SessionOrchestrator {
                 Ok(EscapeAction::SessionCancelled)
             }
             SessionState::Committing => Ok(EscapeAction::NoOp),
-            SessionState::Reopening => {
-                self.request_transition(SessionTransition {
-                    to: SessionState::Idle,
-                    reason: SessionTransitionReason::RevisionCancelled,
-                })?;
-                Ok(EscapeAction::SessionCancelled)
-            }
-            SessionState::RevisionCommitting => Ok(EscapeAction::NoOp),
+            SessionState::Reopening | SessionState::RevisionCommitting => Ok(EscapeAction::NoOp),
             SessionState::Recording | SessionState::Paused | SessionState::Finalizing => {
                 Ok(EscapeAction::NoOp)
             }
@@ -388,10 +381,7 @@ impl SessionOrchestrator {
         if self.is_busy() {
             return Err(PlatformError::new(
                 PlatformErrorKind::InvalidSessionState,
-                format!(
-                    "cannot reopen: session is already {:?}",
-                    self.current_state()
-                ),
+                "Finish the current screenshot before editing another.",
             ));
         }
         self.request_transition(SessionTransition {

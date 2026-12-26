@@ -90,14 +90,12 @@ impl PinRegistry {
         let transform = PinTransform::at(position, source_size);
         let id = PinId(Uuid::new_v4().to_string());
 
-        {
-            let inner = self.inner.lock();
-            if inner.pins.len() >= MAX_PINS {
-                return Err(PlatformError::new(
-                    PlatformErrorKind::Internal,
-                    format!("pin capacity {} reached", MAX_PINS),
-                ));
-            }
+        let mut inner = self.inner.lock();
+        if inner.pins.len() >= MAX_PINS {
+            return Err(PlatformError::new(
+                PlatformErrorKind::Internal,
+                format!("pin capacity {} reached", MAX_PINS),
+            ));
         }
 
         self.lock_provider.acquire(&source.capture_id);
@@ -109,7 +107,6 @@ impl PinRegistry {
             source,
         };
 
-        let mut inner = self.inner.lock();
         inner.pins.insert(
             id.clone(),
             PinEntry {
