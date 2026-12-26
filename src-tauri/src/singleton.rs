@@ -90,9 +90,9 @@ pub fn forward_to_existing_instance<R: Runtime>(app: &AppHandle<R>, intent: Seco
                 | SecondaryLaunchIntent::CaptureFullScreen
                 | SecondaryLaunchIntent::ShelfHistory
         ) {
-            let _ = window.show();
-            let _ = window.unminimize();
-            let _ = window.set_focus();
+            if let Err(err) = crate::companion::reveal(app) {
+                log::warn!("companion reveal for a launch intent failed: {err}");
+            }
         }
         let _ = window.emit(SINGLE_INSTANCE_EVENT, &intent);
     }

@@ -314,6 +314,13 @@ impl HotkeyRegistry {
             return RegistryOutcome::Changed;
         }
 
+        for action in HotkeyAction::ALL {
+            let live = self.inner.backend.currently_registered(*action);
+            if live.is_some() && live.as_deref() != bindings.get(*action) {
+                self.inner.backend.unregister(*action);
+            }
+        }
+
         let mut registered_now: Vec<HotkeyAction> = Vec::new();
         for action in HotkeyAction::ALL {
             let Some(raw) = bindings.get(*action) else {
@@ -593,6 +600,69 @@ mod tests {
         assert_eq!(snap.len(), HotkeyAction::ALL.len());
         assert!(reg.status().active);
         assert!(!reg.status().paused);
+    }
+
+    #[derive(Debug, Default)]
+    struct OsGrabBackend {
+        live: Mutex<std::collections::HashMap<HotkeyAction, String>>,
+        grabbed: Mutex<HashSet<String>>,
+    }
+
+    impl GlobalShortcutBackend for OsGrabBackend {
+        fn register(&self, action: HotkeyAction, canonical: &str) -> Result<(), PlatformError> {
+            if self.live.lock().get(&action).map(String::as_str) == Some(canonical) {
+                return Ok(());
+            }
+            if canonical == "CommandOrControl+Alt+X"
+                || !self.grabbed.lock().insert(canonical.to_string())
+            {
+                return Err(PlatformError::new(PlatformErrorKind::Internal, "held"));
+            }
+            self.live.lock().insert(action, canonical.to_string());
+            Ok(())
+        }
+        fn unregister(&self, action: HotkeyAction) {
+            if let Some(chord) = self.live.lock().remove(&action) {
+                self.grabbed.lock().remove(&chord);
+            }
+        }
+        fn currently_registered(&self, action: HotkeyAction) -> Option<String> {
+            self.live.lock().get(&action).cloned()
+        }
+    }
+
+    fn chords(bindings: &HotkeyBindings) -> HashSet<String> {
+        HotkeyAction::ALL
+            .iter()
+            .filter_map(|action| bindings.get(*action).map(str::to_string))
+            .collect()
+    }
+
+    #[test]
+    fn replacing_bindings_releases_old_chords_and_restores_them_on_conflict() {
+        let backend = Arc::new(OsGrabBackend::default());
+        let reg = HotkeyRegistry::new(backend.clone());
+        let _ = reg.apply();
+        let defaults = HotkeyBindings::defaults();
+
+        let mut moved = defaults.clone();
+        moved.region_capture = Some("CommandOrControl+Alt+R".to_string());
+        reg.apply_replacements(&moved).unwrap();
+        assert_eq!(*backend.grabbed.lock(), chords(&moved));
+
+        let mut swapped = moved.clone();
+        std::mem::swap(
+            &mut swapped.region_capture,
+            &mut swapped.full_screen_capture,
+        );
+        reg.apply_replacements(&swapped).unwrap();
+        assert_eq!(*backend.grabbed.lock(), chords(&swapped));
+
+        let mut refused = swapped.clone();
+        refused.region_capture = Some("CommandOrControl+Alt+X".to_string());
+        assert!(reg.apply_replacements(&refused).is_err());
+        assert_eq!(*backend.grabbed.lock(), chords(&swapped));
+        assert!(reg.status().active);
     }
 
     #[test]

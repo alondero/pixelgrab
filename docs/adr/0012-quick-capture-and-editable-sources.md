@@ -49,6 +49,13 @@ corresponding immutable image, so removing annotations could not restore pixels.
    delivery. Reveal failure rolls back the session and lock. Failed revision
    delivery retains the source lock and restores Reopening for retry/close.
    Shelf dismissal cannot release another consumer's Editor guard.
+   One editor is open at a time. Every reveal of the companion restores it from
+   minimised, because it has no taskbar button and would otherwise stay
+   unreachable. Opening a capture while an editor is open presents that editor
+   and delivers its scene again; a different capture is refused with an
+   actionable message. A reloaded companion asks the backend for the open
+   scene. Only editor close or commit ends the session: an overlay Escape does
+   not, because the editor still holds its lock.
 7. Main, overlay, and shelf windows are preallocated and survive OS close
    requests. Closing the companion cancels its open revision and clears the UI;
    closing is blocked during an in-flight revision commit. Settings

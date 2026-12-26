@@ -182,9 +182,9 @@ pub enum PinCommand {
     Zoom {
         /// Multiplicative zoom factor (e.g. 1.10 for +10%).
         factor: f32,
-        /// Cursor x in the window's client coordinates (CSS pixels).
+        /// Cursor x in the window's client coordinates (physical pixels).
         cursor_x: f32,
-        /// Cursor y in the window's client coordinates (CSS pixels).
+        /// Cursor y in the window's client coordinates (physical pixels).
         cursor_y: f32,
     },
     /// Adjust opacity by a multiplicative factor (Ctrl+wheel).

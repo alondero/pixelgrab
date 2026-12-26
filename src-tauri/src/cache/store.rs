@@ -948,6 +948,10 @@ impl Cache {
         self.inner.lock().editor_guards.contains_key(shelf_id)
     }
 
+    pub fn editing_shelf_id(&self) -> Option<ShelfId> {
+        self.inner.lock().editor_guards.keys().next().cloned()
+    }
+
     /// Resolve a committed entry by its capture id. The pin registry's
     /// cache-backed lock provider keys its `PinLockProvider` contract
     /// on `capture_id`, so the mapping from pin source → shelf entry

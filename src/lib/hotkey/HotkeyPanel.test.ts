@@ -70,4 +70,15 @@ describe("HotkeyPanel capture", () => {
     await waitFor(() => expect(setBinding).toHaveBeenCalledTimes(1));
     expect(setBinding).toHaveBeenCalledWith("region_capture", "CommandOrControl+Shift+S");
   });
+
+  it("stops intercepting keys when it unmounts during a capture", async () => {
+    const { store } = makeStore();
+    const { getByTestId, unmount } = render(HotkeyPanel, { store });
+    await fireEvent.click(getByTestId("hotkey-rebind-region_capture"));
+    unmount();
+
+    const event = new KeyboardEvent("keydown", { key: "a", cancelable: true });
+    window.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+  });
 });

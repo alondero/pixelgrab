@@ -295,9 +295,8 @@ pub fn request_capture(
 ) -> IpcResponse<CaptureResponse> {
     let result = capture_native(&app, payload, &handle);
     if result.is_err() && !app.session().current_state().is_recording() {
-        if let Some(window) = handle.get_webview_window("main") {
-            let _ = window.show();
-            let _ = window.set_focus();
+        if let Err(err) = crate::companion::reveal(&handle) {
+            log::warn!("companion reveal after a failed capture failed: {err}");
         }
     }
     IpcResponse::from_result(result)
@@ -541,27 +540,47 @@ pub fn open_revision_native<R: Runtime>(
     handle: &AppHandle<R>,
 ) -> PlatformResult<RevisionContext> {
     crate::recording::reject_while_recording(&app.session(), handle)?;
+    if let Some(active) = active_revision_context(app)? {
+        present_editor(handle, &active)?;
+        if active.shelf_id == payload.shelf_id {
+            return Ok(active);
+        }
+        return Err(PlatformError::new(
+            PlatformErrorKind::InvalidSessionState,
+            "Finish or close the screenshot already open in the editor first.",
+        ));
+    }
     let context = open_revision_context(app, payload)?;
-    let reveal = (|| {
-        let window = handle.get_webview_window("main").ok_or_else(|| {
-            PlatformError::new(PlatformErrorKind::Io, "editor_window_unavailable")
-        })?;
-        window
-            .show()
-            .map_err(|_| PlatformError::new(PlatformErrorKind::Io, "editor_window_show_failed"))?;
-        handle
-            .emit("pixelgrab://revision-opened", &context)
-            .map_err(|_| {
-                PlatformError::new(PlatformErrorKind::Io, "editor_scene_delivery_failed")
-            })?;
-        let _ = window.set_focus();
-        Ok(())
-    })();
-    if let Err(err) = reveal {
+    if let Err(err) = present_editor(handle, &context) {
         let _ = cancel_revision_native(app, &context.shelf_id);
         return Err(err);
     }
     Ok(context)
+}
+
+fn present_editor<R: Runtime>(
+    handle: &AppHandle<R>,
+    context: &RevisionContext,
+) -> PlatformResult<()> {
+    crate::companion::reveal(handle)?;
+    handle
+        .emit("pixelgrab://revision-opened", context)
+        .map_err(|_| PlatformError::new(PlatformErrorKind::Io, "editor_scene_delivery_failed"))
+}
+
+#[tauri::command]
+pub fn get_active_revision(app: AppState<'_>) -> IpcResponse<Option<RevisionContext>> {
+    IpcResponse::from_result(active_revision_context(&app))
+}
+
+pub fn active_revision_context(app: &PixelGrabApp) -> PlatformResult<Option<RevisionContext>> {
+    if app.session().current_state() != pixelgrab_contracts::SessionState::Reopening {
+        return Ok(None);
+    }
+    app.cache()
+        .editing_shelf_id()
+        .map(|shelf_id| load_revision_context(app, &shelf_id))
+        .transpose()
 }
 
 /// Acquire the editor session and restore the immutable source and scene.
@@ -570,15 +589,14 @@ pub fn open_revision_context(
     payload: OpenRevisionIntent,
 ) -> PlatformResult<RevisionContext> {
     app.session().request_reopen()?;
-    let acquired = app.cache().acquire_editor_lock(&payload.shelf_id);
-    let (entry, revision) = match acquired {
-        Ok(ok) => ok,
-        Err(err) => {
-            let _ = app.session().cancel_session();
-            return Err(err);
-        }
-    };
-    let source_path = app.cache().revision_source(&payload.shelf_id).filter(|_| {
+    load_revision_context(app, &payload.shelf_id).inspect_err(|_| {
+        let _ = app.session().cancel_session();
+    })
+}
+
+fn load_revision_context(app: &PixelGrabApp, shelf_id: &str) -> PlatformResult<RevisionContext> {
+    let (entry, revision) = app.cache().acquire_editor_lock(shelf_id)?;
+    let source_path = app.cache().revision_source(shelf_id).filter(|_| {
         revision
             .as_ref()
             .is_some_and(|scene| scene.schema_version == REVISION_SCHEMA_VERSION)
@@ -1048,13 +1066,33 @@ pub async fn save_shelf_card_as(
     handle: AppHandle,
     window: tauri::WebviewWindow,
 ) -> Result<IpcResponse<SaveShelfCardAsResponse>, PlatformError> {
-    use tauri_plugin_dialog::DialogExt;
     let file = match shelf_delivery_file(&app, &payload.shelf_id) {
         Ok(file) => file,
         Err(err) => return Ok(IpcResponse::from_result(Err(err))),
     };
     let source = std::path::PathBuf::from(&file.path);
-    let kind = file.media_kind;
+    let result = save_copy_with_dialog(handle, window, source, file.media_kind)
+        .await
+        .map(|saved| match saved {
+            Some((path, written)) => SaveShelfCardAsResponse {
+                path: Some(path.to_string_lossy().to_string()),
+                png_bytes: written,
+            },
+            None => SaveShelfCardAsResponse {
+                path: None,
+                png_bytes: 0,
+            },
+        });
+    Ok(IpcResponse::from_result(result))
+}
+
+async fn save_copy_with_dialog(
+    handle: AppHandle,
+    window: tauri::WebviewWindow,
+    source: std::path::PathBuf,
+    kind: pixelgrab_contracts::MediaKind,
+) -> PlatformResult<Option<(std::path::PathBuf, u64)>> {
+    use tauri_plugin_dialog::DialogExt;
     let suggested = source
         .file_name()
         .and_then(|s| s.to_str())
@@ -1072,27 +1110,13 @@ pub async fn save_shelf_card_as(
     .await
     .unwrap_or(None);
     let Some(target) = chosen else {
-        return Ok(IpcResponse::from_result(Ok(SaveShelfCardAsResponse {
-            path: None,
-            png_bytes: 0,
-        })));
+        return Ok(None);
     };
-    let target_path = match target.into_path() {
-        Ok(p) => p,
-        Err(_err) => {
-            return Ok(IpcResponse::from_result(Err(PlatformError::new(
-                PlatformErrorKind::Io,
-                "save_as_invalid_target",
-            ))));
-        }
-    };
-    let result = crate::shelf::delivery::save_delivery_file(&source, &target_path).map(|written| {
-        SaveShelfCardAsResponse {
-            path: Some(target_path.to_string_lossy().to_string()),
-            png_bytes: written,
-        }
-    });
-    Ok(IpcResponse::from_result(result))
+    let target = target
+        .into_path()
+        .map_err(|_| PlatformError::new(PlatformErrorKind::Io, "save_as_invalid_target"))?;
+    let written = crate::shelf::delivery::save_delivery_file(&source, &target)?;
+    Ok(Some((target, written)))
 }
 
 /// Save the active capture (crop + annotations) to a user-chosen
@@ -1548,11 +1572,7 @@ fn emit_shelf_updated<R: tauri::Runtime>(
 /// Revision opening owns its own native reveal; the tray is the resident UI.
 #[tauri::command]
 pub fn show_main_window(handle: AppHandle) -> IpcResponse<()> {
-    if let Some(window) = handle.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
-    IpcResponse::from_result(Ok(()))
+    IpcResponse::from_result(crate::companion::reveal(&handle))
 }
 
 /// Minimum lifetime granted after an accepted drop so terminal and other
@@ -1972,19 +1992,42 @@ pub fn list_pins(app: AppState<'_>) -> IpcResponse<Vec<PinViewModel>> {
 /// Apply a context-menu action to a pin. Copy / SaveAs / Reset / Close.
 /// The Close route also destroys the native TopMost window (issue #63).
 #[tauri::command]
-pub fn pin_action(
+pub async fn pin_action(
     app: AppState<'_>,
     pin_id: PinId,
     action: PinAction,
     handle: AppHandle,
-) -> IpcResponse<PinActionOutcome> {
-    let result = perform_pin_action(&app, &pin_id, action);
-    if result.is_ok()
-        && matches!(result, Ok(ref outcome) if matches!(outcome.action, PinAction::Close))
-    {
-        crate::pin::window::destroy_pin_window(&handle, &pin_id);
-    }
-    IpcResponse::from_result(result)
+    window: tauri::WebviewWindow,
+) -> Result<IpcResponse<PinActionOutcome>, PlatformError> {
+    let result = if action == PinAction::SaveAs {
+        save_pin_as(&app, pin_id, handle, window).await
+    } else {
+        pin_action_native(&app, &handle, &pin_id, action)
+    };
+    Ok(IpcResponse::from_result(result))
+}
+
+async fn save_pin_as(
+    app: &PixelGrabApp,
+    pin_id: PinId,
+    handle: AppHandle,
+    window: tauri::WebviewWindow,
+) -> PlatformResult<PinActionOutcome> {
+    let view = app.pin_registry().view(&pin_id)?;
+    let source = pin_source_path(&view)?.to_path_buf();
+    let saved = save_copy_with_dialog(
+        handle,
+        window,
+        source,
+        pixelgrab_contracts::MediaKind::Image,
+    )
+    .await?;
+    Ok(PinActionOutcome {
+        pin_id,
+        action: PinAction::SaveAs,
+        bytes: saved.map(|(_, written)| written),
+        png_path: view.source.png_path,
+    })
 }
 
 /// Notify the registry that the monitor layout has changed. The registry
@@ -1996,76 +2039,57 @@ pub fn notify_pin_display_change(app: AppState<'_>, work_area: PhysicalBounds) -
     IpcResponse::from_result(Ok(()))
 }
 
-/// Implementation of a pin action. The Copy / SaveAs path reads the PNG
-/// from disk (the single source of truth established by the tracer-02
-/// commit pipeline) and routes through the same platform contract the
-/// commit pipeline uses — so the pin source pixels are guaranteed to
-/// match the shelf's source pixels.
-fn perform_pin_action(
+pub fn pin_action_native<R: Runtime>(
     app: &PixelGrabApp,
+    handle: &AppHandle<R>,
     pin_id: &PinId,
     action: PinAction,
 ) -> PlatformResult<PinActionOutcome> {
     let view = app.pin_registry().view(pin_id)?;
-    let outcome = match action {
+    let mut outcome = PinActionOutcome {
+        pin_id: pin_id.clone(),
+        action,
+        bytes: None,
+        png_path: view.source.png_path.clone(),
+    };
+    match action {
         PinAction::Copy => {
-            let (bytes, size) = read_pin_source(&view)?;
-            app.platform()
-                .publish_clipboard(&view.source.capture_id, &bytes, size)?;
-            PinActionOutcome {
-                pin_id: pin_id.clone(),
-                action,
-                bytes: Some(bytes.len() as u64),
-                png_path: view.source.png_path.clone(),
-            }
+            let path = pin_source_path(&view)?;
+            app.platform().publish_png_clipboard(path)?;
+            outcome.bytes = std::fs::metadata(path).map(|m| m.len()).ok();
         }
         PinAction::SaveAs => {
-            let (bytes, _) = read_pin_source(&view)?;
-            PinActionOutcome {
-                pin_id: pin_id.clone(),
-                action,
-                bytes: Some(bytes.len() as u64),
-                png_path: view.source.png_path.clone(),
-            }
+            return Err(PlatformError::new(
+                PlatformErrorKind::InvalidPayload,
+                "pin_save_as_needs_a_dialog",
+            ));
         }
         PinAction::Reset => {
-            app.pin_registry().apply(pin_id, PinCommand::Reset)?;
-            PinActionOutcome {
-                pin_id: pin_id.clone(),
-                action,
-                bytes: None,
-                png_path: view.source.png_path.clone(),
-            }
+            let view = app.pin_registry().apply(pin_id, PinCommand::Reset)?;
+            crate::pin::window::sync_window_to_view(handle, &view)
+                .map_err(|reason| PlatformError::new(PlatformErrorKind::Internal, reason))?;
+            crate::pin::window::emit_view(handle, &view);
         }
         PinAction::Close => {
             app.pin_registry().close(pin_id)?;
-            PinActionOutcome {
-                pin_id: pin_id.clone(),
-                action,
-                bytes: None,
-                png_path: None,
-            }
+            crate::pin::window::destroy_pin_window(handle, pin_id);
+            outcome.png_path = None;
         }
-    };
+    }
     Ok(outcome)
 }
 
-/// Read the pin source PNG. Returns the raw bytes and the source size.
-/// The cache lock guarantees the file is still on disk; the PNG path
-/// stored on the view model is the single source of truth established by
-/// the tracer-02 commit pipeline.
-fn read_pin_source(view: &PinViewModel) -> PlatformResult<(Vec<u8>, PhysicalSize)> {
-    let path = view.source.png_path.as_ref().ok_or_else(|| {
-        PlatformError::new(
-            PlatformErrorKind::InvalidPayload,
-            "pin source has no png_path",
-        )
-    })?;
-    let bytes = std::fs::read(path).map_err(|err| {
-        PlatformError::new(PlatformErrorKind::Io, format!("read pin source: {err}"))
-    })?;
-    let size = view.source.bounds.size;
-    Ok((bytes, size))
+fn pin_source_path(view: &PinViewModel) -> PlatformResult<&std::path::Path> {
+    view.source
+        .png_path
+        .as_deref()
+        .map(std::path::Path::new)
+        .ok_or_else(|| {
+            PlatformError::new(
+                PlatformErrorKind::InvalidPayload,
+                "pin source has no png_path",
+            )
+        })
 }
 
 /// Return the persisted hotkey bindings. Mirrors the
@@ -2086,10 +2110,14 @@ pub fn get_hotkey_bindings(app: AppState<'_>) -> IpcResponse<HotkeyBindingsDto> 
 #[tauri::command]
 pub fn update_hotkey_bindings(
     app: AppState<'_>,
+    handle: AppHandle,
     payload: pixelgrab_contracts::ipc::UpdateHotkeyBindingsRequest,
 ) -> IpcResponse<HotkeyBindingsDto> {
     let new: pixelgrab_contracts::HotkeyBindings = payload.bindings.into();
     let outcome = app.hotkeys().apply_replacements(&new);
+    if let Some(tray) = handle.try_state::<crate::tray::TrayState>() {
+        crate::tray::refresh_tray(&tray, &app.hotkeys());
+    }
     match outcome {
         Ok(()) => {
             if let Err(err) = app.hotkey_store().update(app.hotkeys().current_bindings()) {

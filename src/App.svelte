@@ -1,7 +1,7 @@
 ﻿<script lang="ts">
   import { onMount } from "svelte";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-  import { requestCapture } from "$lib/ipc/commands";
+  import { getActiveRevision, requestCapture } from "$lib/ipc/commands";
   import type { CaptureMode, RevisionContext, SecondaryLaunchIntent } from "$lib/ipc/types";
   import SettingsPage from "$lib/settings/SettingsPage.svelte";
   import RevisionEditor from "$lib/revision/RevisionEditor.svelte";
@@ -47,6 +47,17 @@
     view = next;
   }
 
+  async function restoreActiveRevision() {
+    try {
+      const response = await getActiveRevision();
+      if (response.status === "ok" && response.data && !revisionScene) {
+        revisionScene = response.data;
+      }
+    } catch {
+      pendingError = "Could not check for an open screenshot. Please try again.";
+    }
+  }
+
   onMount(() => {
     void hotkeys.refresh().then(() => (hotkeysLoaded = true));
     const subscriptions: Promise<UnlistenFn>[] = [
@@ -65,18 +76,20 @@
       }),
       listen<RevisionContext>("pixelgrab://revision-opened", (event) => {
         selectView("captures");
-        revisionScene = event.payload;
+        if (revisionScene?.shelfId !== event.payload.shelfId) revisionScene = event.payload;
       }),
       listen("pixelgrab://revision-closed", () => {
         revisionScene = null;
       }),
       listen("pixelgrab://revision-close-requested", () => {
-        revisionCloseRequest += 1;
+        if (revisionScene) revisionCloseRequest += 1;
+        else void restoreActiveRevision();
       }),
       listen("pixelgrab://show-recent", () => {
         selectView("captures");
       }),
     ];
+    void Promise.allSettled(subscriptions).then(() => restoreActiveRevision());
     void preferences.refresh();
     return () => {
       for (const subscription of subscriptions) void subscription.then((fn) => fn());
@@ -211,7 +224,11 @@
             </p>
           </section>
 
-          <RecentCaptures onEdit={(context) => (revisionScene = context)} />
+          <RecentCaptures
+            onEdit={(context) => {
+              if (revisionScene?.shelfId !== context.shelfId) revisionScene = context;
+            }}
+          />
           <p class="tip">
             Need to mark it up first? Hold <kbd>Ctrl</kbd> as you release to add arrows, text, highlights,
             step numbers and blur before it is copied.

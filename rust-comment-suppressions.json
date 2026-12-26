@@ -171,7 +171,7 @@
   },
   "src-tauri/src/ipc/commands.rs": {
     "rust/no-comments": {
-      "count": 315
+      "count": 306
     }
   },
   "src-tauri/src/ipc/mod.rs": {
