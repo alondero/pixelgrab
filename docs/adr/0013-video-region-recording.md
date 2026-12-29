@@ -57,8 +57,8 @@ I420 input type. Tagging the input type alone left the finished stream
 untagged. The transfer function is the conventional tag for desktop video;
 sRGB sample values are not re-encoded to the BT.709 curve.
 `encoder_writes_a_playable_h264_mp4` reads the tags back from the finished
-MP4. It needs Media Foundation and is ignored in CI, so a Windows run is the
-evidence that the platform encoder stores them.
+MP4. It needs Media Foundation, so it is ignored by default and the Windows CI
+job runs it explicitly.
 
 Recordings made before the conversion was corrected hold BT.601 samples in
 an untagged stream. They are never rewritten. The private cache manifest
