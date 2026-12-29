@@ -57,7 +57,10 @@ We adopt a two-phase commit pipeline with a **manifest sentinel**:
 ```
 
 Every Phase-1 file is written via `atomic::write_atomic` (tmp + fsync +
-rename). The manifest is the **only** signal the shelf consumes: the
+rename), which refuses to replace a file whose contents differ.
+`Cache::update_metadata` replaces `metadata.json` and `manifest.json` through
+`atomic::replace_atomic`, which renames over the old file, so a crash always
+leaves a readable manifest. The manifest is the **only** signal the shelf consumes: the
 shelf enumerates the cache root and considers an entry durable iff
 its `manifest.json` exists. A partial entry (assets present, manifest
 absent) is a crashed commit and is reaped by `Cache::load_or_recover`

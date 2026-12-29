@@ -58,7 +58,7 @@ use pixelgrab_contracts::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::atomic::{write_atomic, AtomicWriteOutcome};
+use super::atomic::{replace_atomic, write_atomic, AtomicWriteOutcome};
 use super::locks::{ActiveLockSet, LockGuard};
 
 /// Names of the files inside each cache-entry directory. Centralised so
@@ -131,6 +131,7 @@ impl VideoMatrices {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VideoFootage {
     pub path: PathBuf,
+    pub duration_ms: u64,
     pub matrix: VideoMatrix,
 }
 
@@ -780,8 +781,12 @@ impl Cache {
             })?
             .to_path_buf();
 
+        let video_matrices = match entry.media_kind {
+            MediaKind::Video => read_manifest(&entry_dir)?.video_matrices,
+            MediaKind::Image => None,
+        };
         let metadata_json = serde_json::to_vec_pretty(&metadata)?;
-        write_atomic(&entry_dir.join(file_names::METADATA_JSON), &metadata_json)?;
+        replace_atomic(&entry_dir.join(file_names::METADATA_JSON), &metadata_json)?;
 
         let updated_metadata_only = PublicCacheEntry {
             metadata: metadata.clone(),
@@ -804,7 +809,7 @@ impl Cache {
                     .map(str::to_string)
             }),
             duration_ms: updated_metadata_only.duration_ms,
-            video_matrices: read_manifest(&entry_dir)?.video_matrices,
+            video_matrices,
             bitmap_path: None,
             bounds: updated_metadata_only.bounds,
             size: updated_metadata_only.size,
@@ -814,7 +819,7 @@ impl Cache {
             monitor_id: updated_metadata_only.monitor_id.clone(),
         };
         let manifest_json = serde_json::to_vec_pretty(&manifest)?;
-        write_atomic(&entry_dir.join(file_names::MANIFEST_JSON), &manifest_json)?;
+        replace_atomic(&entry_dir.join(file_names::MANIFEST_JSON), &manifest_json)?;
         let total_size_bytes = entry_assets_size(&entry_dir);
         let updated = PublicCacheEntry {
             size_bytes: total_size_bytes,
@@ -900,11 +905,13 @@ impl Cache {
             .map(|(source, _)| source)
     }
 
-    pub fn video_footage(&self, shelf_id: &str) -> Option<VideoFootage> {
-        let (source, is_original) = self.resolve_video_source(shelf_id)?;
+    pub fn video_footage(&self, shelf_id: &str) -> PlatformResult<Option<VideoFootage>> {
+        let Some((source, is_original)) = self.resolve_video_source(shelf_id) else {
+            return Ok(None);
+        };
         let path = PathBuf::from(source.media_path);
-        let matrices = read_manifest(path.parent()?)
-            .ok()?
+        let entry_dir = path.parent().unwrap_or(Path::new(""));
+        let matrices = read_manifest(entry_dir)?
             .video_matrices
             .unwrap_or(VideoMatrices::UNRECORDED);
         let matrix = if is_original {
@@ -912,7 +919,11 @@ impl Cache {
         } else {
             matrices.capture
         };
-        Some(VideoFootage { path, matrix })
+        Ok(Some(VideoFootage {
+            path,
+            duration_ms: source.duration_ms,
+            matrix,
+        }))
     }
 
     fn resolve_video_source(&self, shelf_id: &str) -> Option<(VideoRevisionSource, bool)> {

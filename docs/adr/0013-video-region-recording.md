@@ -63,7 +63,8 @@ job runs it explicitly.
 Recordings made before the conversion was corrected hold BT.601 samples in
 an untagged stream. They are never rewritten. The private cache manifest
 stores the matrix of `capture.mp4` and `source.mp4` as `videoMatrices`, and a
-manifest without it means BT.601.
+manifest without it means BT.601. A manifest that cannot be read fails the
+export instead of guessing, and a metadata edit carries the matrices over.
 [ADR-0024](0024-video-editing.md) describes how such footage is exported.
 
 The sink writer is configured in the standard Media Foundation order:

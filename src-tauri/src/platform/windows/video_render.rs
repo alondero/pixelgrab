@@ -50,7 +50,11 @@ pub fn render_video(
         let re_encode = !plan.annotations.is_empty() || request.source_matrix != VideoMatrix::Bt709;
         if frame_count == 0 || re_encode {
             let rgba = i420_to_rgba(&i420, size.width, size.height, request.source_matrix);
-            let flat = flatten_annotations(&rgba, size, &plan.annotations);
+            let flat = if plan.annotations.is_empty() {
+                rgba
+            } else {
+                flatten_annotations(&rgba, size, &plan.annotations)
+            };
             if frame_count == 0 {
                 write_thumbnail(&request.thumbnail_path, &flat, size.width, size.height)?;
             }

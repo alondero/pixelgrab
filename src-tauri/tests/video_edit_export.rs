@@ -3,10 +3,10 @@ use std::sync::Arc;
 
 use pixelgrab_contracts::{
     coordinate::{PhysicalBounds, PhysicalPoint},
-    Annotation, AnnotationColor, AnnotationId, AnnotationStroke, CacheEntry, CommitRevisionIntent,
-    ExportVideoIntent, ExportVideoResult, OpenRevisionIntent, PlatformError, PlatformErrorKind,
-    RevisionContext, RevisionLoaderStatus, SessionState, TimeSpan, VideoClip, VideoEdit,
-    VideoExportDestination, VideoMatrix,
+    Annotation, AnnotationColor, AnnotationId, AnnotationStroke, CacheEntry, CacheEntryMetadata,
+    CommitRevisionIntent, ExportVideoIntent, ExportVideoResult, OpenRevisionIntent, PlatformError,
+    PlatformErrorKind, RevisionContext, RevisionLoaderStatus, SessionState, TimeSpan, VideoClip,
+    VideoEdit, VideoExportDestination, VideoMatrix,
 };
 use pixelgrab_lib::ipc::commands::{
     cancel_revision_native, commit_revision_native, now_ms, open_revision_context,
@@ -208,7 +208,75 @@ fn make_legacy(entry: &CacheEntry) {
 }
 
 fn footage_matrix(fixture: &Fixture, shelf_id: &str) -> VideoMatrix {
-    fixture.app.cache().video_footage(shelf_id).unwrap().matrix
+    let footage = fixture.app.cache().video_footage(shelf_id);
+    footage.unwrap().unwrap().matrix
+}
+
+fn titled(title: &str) -> CacheEntryMetadata {
+    CacheEntryMetadata {
+        title: title.into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_metadata_edit_keeps_the_matrices_of_a_card_made_from_legacy_footage() {
+    let fixture = Fixture::new();
+    let original = fixture.recording(25_000);
+    make_legacy(&original);
+    let context = fixture.open(&original.shelf_id);
+    let intent = middle_cut_intent(&context, VideoExportDestination::Shelf);
+    let card = committed(fixture.export(&intent, None).unwrap());
+
+    for (shelf_id, title) in [
+        (&original.shelf_id, "legacy"),
+        (&card.shelf_id, "first"),
+        (&card.shelf_id, "second"),
+    ] {
+        fixture
+            .app
+            .cache()
+            .update_metadata(shelf_id, titled(title))
+            .expect("metadata is replaced");
+    }
+
+    assert_eq!(
+        footage_matrix(&fixture, &original.shelf_id),
+        VideoMatrix::Bt601
+    );
+    let context = fixture.open(&card.shelf_id);
+    let intent = middle_cut_intent(&context, VideoExportDestination::Shelf);
+    committed(fixture.export(&intent, None).unwrap());
+    assert_eq!(
+        fixture.platform.video_renders()[1].source_matrix,
+        VideoMatrix::Bt601
+    );
+
+    std::fs::write(
+        Path::new(&card.png_path).with_file_name("revision.json"),
+        b"broken",
+    )
+    .unwrap();
+    assert_eq!(footage_matrix(&fixture, &card.shelf_id), VideoMatrix::Bt709);
+}
+
+#[test]
+fn an_unreadable_manifest_is_reported_as_an_io_failure() {
+    let fixture = Fixture::new();
+    let original = fixture.recording(25_000);
+    let context = fixture.open(&original.shelf_id);
+    let intent = middle_cut_intent(&context, VideoExportDestination::Shelf);
+    let manifest = Path::new(&original.png_path).with_file_name("manifest.json");
+    let intact = std::fs::read(&manifest).unwrap();
+
+    std::fs::write(&manifest, b"broken").unwrap();
+    let err = fixture.export(&intent, None).unwrap_err();
+    assert_eq!(err.kind, PlatformErrorKind::Io);
+    assert!(fixture.platform.video_renders().is_empty());
+    fixture.assert_editor_can_retry(&original.shelf_id);
+
+    std::fs::write(&manifest, intact).unwrap();
+    committed(fixture.export(&intent, None).expect("retry succeeds"));
 }
 
 #[test]

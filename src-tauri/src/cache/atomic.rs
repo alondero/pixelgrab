@@ -82,6 +82,14 @@ pub fn write_atomic(final_path: &Path, bytes: &[u8]) -> Result<AtomicWriteOutcom
         ));
     }
 
+    let bytes = replace_atomic(final_path, bytes)?;
+    Ok(AtomicWriteOutcome::Written {
+        final_path: final_path.to_path_buf(),
+        bytes,
+    })
+}
+
+pub fn replace_atomic(final_path: &Path, bytes: &[u8]) -> Result<u64, PlatformError> {
     let tmp_path = tmp_path_for(final_path);
     let _ = fs::remove_file(&tmp_path);
 
@@ -124,10 +132,7 @@ pub fn write_atomic(final_path: &Path, bytes: &[u8]) -> Result<AtomicWriteOutcom
         ));
     }
 
-    Ok(AtomicWriteOutcome::Written {
-        final_path: final_path.to_path_buf(),
-        bytes: bytes.len() as u64,
-    })
+    Ok(bytes.len() as u64)
 }
 
 /// Compute the temp path used during an atomic write. We append `.tmp`
@@ -184,6 +189,28 @@ mod tests {
         let target = fs.join("file.bin");
         write_atomic(&target, b"abc").expect("first write");
         let err = write_atomic(&target, b"xyz").unwrap_err();
+        assert_eq!(err.kind, PlatformErrorKind::Io);
+        assert_eq!(fs::read(&target).expect("read"), b"abc");
+    }
+
+    #[test]
+    fn replace_atomic_swaps_contents_repeatedly_without_leaving_a_temp() {
+        let fs = IsolatedFilesystem::new("atomic-replace").expect("fs");
+        let target = fs.join("file.bin");
+        for contents in [b"abc", b"xyz", b"xyz"] {
+            assert_eq!(replace_atomic(&target, contents).expect("replace"), 3);
+            assert_eq!(fs::read(&target).expect("read"), contents);
+            assert!(!tmp_path_for(&target).exists());
+        }
+    }
+
+    #[test]
+    fn a_failed_replace_keeps_the_previous_contents() {
+        let fs = IsolatedFilesystem::new("atomic-replace-fail").expect("fs");
+        let target = fs.join("file.bin");
+        write_atomic(&target, b"abc").expect("first write");
+        std::fs::create_dir(tmp_path_for(&target)).expect("block the temp path");
+        let err = replace_atomic(&target, b"xyz").unwrap_err();
         assert_eq!(err.kind, PlatformErrorKind::Io);
         assert_eq!(fs::read(&target).expect("read"), b"abc");
     }

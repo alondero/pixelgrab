@@ -69,15 +69,11 @@ impl VideoExportOrchestrator {
             .cache
             .entry(&intent.shelf_id)
             .ok_or_else(|| invalid("revision_source_unavailable"))?;
-        let source = self
-            .cache
-            .video_revision_source(&intent.shelf_id)
-            .ok_or_else(|| invalid("revision_source_is_not_a_video"))?;
         let footage = self
             .cache
-            .video_footage(&intent.shelf_id)
-            .ok_or_else(|| invalid("revision_source_unavailable"))?;
-        let edit = intent.edit_of(source.duration_ms)?;
+            .video_footage(&intent.shelf_id)?
+            .ok_or_else(|| invalid("revision_source_is_not_a_video"))?;
+        let edit = intent.edit_of(footage.duration_ms)?;
         let staging_dir = self
             .cache
             .cache_root()
@@ -187,6 +183,7 @@ impl VideoExportOrchestrator {
                 },
                 &VideoFootage {
                     path: rendered.source_path.clone(),
+                    duration_ms: rendered.edit.duration_ms,
                     matrix: rendered.source_matrix,
                 },
                 intent.revision.clone(),
