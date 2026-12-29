@@ -76,7 +76,8 @@ impl Fixture {
         intent: &ExportVideoIntent,
         target: Option<&Path>,
     ) -> Result<VideoExport, PlatformError> {
-        self.app.video_export().export(intent, target, &mut |_| {})
+        let exporter = self.app.video_export();
+        exporter.run(exporter.accept(intent.clone())?, target, &mut |_| {})
     }
 
     fn assert_editor_can_retry(&self, shelf_id: &str) {
@@ -284,14 +285,15 @@ fn cancelling_mid_render_returns_to_the_editor() {
     let intent = middle_cut_intent(&context, VideoExportDestination::Shelf);
     let exporter = fixture.app.video_export();
     let mut seen = Vec::new();
+    let accepted = exporter.accept(intent.clone()).unwrap();
     let export = exporter
-        .export(&intent, None, &mut |percent| {
+        .run(accepted, None, &mut |percent| {
             seen.push(percent);
             assert!(
                 cancel_revision_native(&fixture.app, &original.shelf_id).is_err(),
                 "the editor cannot be closed underneath a render"
             );
-            assert!(exporter.export(&intent, None, &mut |_| {}).is_err());
+            assert!(exporter.accept(intent.clone()).is_err());
             if percent == 40 {
                 exporter.cancel();
             }
@@ -301,6 +303,28 @@ fn cancelling_mid_render_returns_to_the_editor() {
     assert_eq!(seen.last(), Some(&40));
     fixture.assert_editor_can_retry(&original.shelf_id);
     assert_eq!(fixture.app.cache().entries().len(), 1);
+}
+
+#[test]
+fn cancelling_an_accepted_export_before_it_starts_is_honoured() {
+    let fixture = Fixture::new();
+    let original = fixture.recording(25_000);
+    let context = fixture.open(&original.shelf_id);
+    let intent = middle_cut_intent(&context, VideoExportDestination::Shelf);
+    let exporter = fixture.app.video_export();
+    let accepted = exporter.accept(intent.clone()).unwrap();
+    exporter.cancel();
+    assert!(exporter.accept(intent.clone()).is_err());
+    assert_eq!(
+        exporter.run(accepted, None, &mut |_| {}).unwrap(),
+        VideoExport::Cancelled
+    );
+    fixture.assert_editor_can_retry(&original.shelf_id);
+    committed(
+        fixture
+            .export(&intent, None)
+            .expect("a retry is not cancelled"),
+    );
 }
 
 #[test]

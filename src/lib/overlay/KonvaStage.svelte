@@ -911,12 +911,12 @@
       }
       if (key === "a") {
         event.preventDefault();
-        annotationStore.selectAll();
+        annotationStore.selectAll(isShown);
         return;
       }
       if (key === "d") {
         event.preventDefault();
-        annotationStore.duplicateSelection();
+        if (shownSelection().length > 0) annotationStore.duplicateSelection(isShown);
         return;
       }
       if (key === "[" || key === "{") {
@@ -944,7 +944,7 @@
       const dy = event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0;
       if (shownSelection().length > 0) {
         event.preventDefault();
-        annotationStore.nudgeSelection(dx, dy);
+        annotationStore.nudgeSelection(dx, dy, isShown);
       } else if (lastSelection && !fixedSelection) {
         event.preventDefault();
         nudgeCrop(dx, dy, event.altKey);
@@ -958,9 +958,9 @@
       return;
     }
     if (event.key === "Delete" || event.key === "Backspace") {
-      if (annotationStore.selection.size > 0) {
+      if (shownSelection().length > 0) {
         event.preventDefault();
-        annotationStore.deleteSelection();
+        annotationStore.deleteSelection(isShown);
       }
       return;
     }

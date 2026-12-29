@@ -46,6 +46,20 @@ pub fn bgra_to_i420(src: &[u8], stride: usize, width: u32, height: u32) -> Vec<u
     out
 }
 
+fn unsupported_layout() -> PlatformError {
+    PlatformError::new(
+        PlatformErrorKind::InvalidPayload,
+        "video_frame_layout_unsupported",
+    )
+}
+
+pub fn positive_stride(raw: u32) -> PlatformResult<usize> {
+    match i32::from_ne_bytes(raw.to_ne_bytes()) {
+        stride @ 1.. => Ok(stride as usize),
+        _ => Err(unsupported_layout()),
+    }
+}
+
 pub fn nv12_to_i420(
     src: &[u8],
     stride: usize,
@@ -55,12 +69,15 @@ pub fn nv12_to_i420(
 ) -> PlatformResult<Vec<u8>> {
     let w = width as usize;
     let h = height as usize;
-    let chroma_start = stride * coded_height;
-    if w > stride || h > coded_height || src.len() < chroma_start + stride * (coded_height / 2) {
-        return Err(PlatformError::new(
-            PlatformErrorKind::InvalidPayload,
-            "video_frame_layout_unsupported",
-        ));
+    let chroma_start = stride
+        .checked_mul(coded_height)
+        .ok_or_else(unsupported_layout)?;
+    let needed = stride
+        .checked_mul(coded_height / 2)
+        .and_then(|chroma| chroma.checked_add(chroma_start))
+        .ok_or_else(unsupported_layout)?;
+    if w > stride || h > coded_height || src.len() < needed {
+        return Err(unsupported_layout());
     }
     let mut out = Vec::with_capacity(i420_len(width, height));
     for row in src.chunks_exact(stride).take(h) {
@@ -147,5 +164,14 @@ mod tests {
     fn a_short_or_narrow_frame_is_rejected() {
         assert!(nv12_to_i420(&[0; 10], 4, 4, 4, 4).is_err());
         assert!(nv12_to_i420(&[0; 24], 4, 4, 6, 4).is_err());
+    }
+
+    #[test]
+    fn bottom_up_and_overflowing_layouts_are_rejected() {
+        assert_eq!(positive_stride(1920).unwrap(), 1920);
+        assert!(positive_stride(0).is_err());
+        assert!(positive_stride((-1920i32) as u32).is_err());
+        assert!(nv12_to_i420(&[0; 24], usize::MAX, 4, 4, 4).is_err());
+        assert!(nv12_to_i420(&[0; 24], usize::MAX / 4, 4, 4, 4).is_err());
     }
 }

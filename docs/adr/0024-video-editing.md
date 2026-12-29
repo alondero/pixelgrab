@@ -45,7 +45,8 @@ tools, the shortcuts and the export rules.
 - `VideoExportOrchestrator` owns the ordered workflow: check the editor lock
   and the edit, claim the session, render to `<cache_root>/recordings/<uuid>/`,
   then commit a card, copy its file, or save to a chosen path. The staging
-  directory is removed on every path.
+  directory is removed on every path. An export is accepted, which clears any
+  earlier cancellation, before it is queued, so a cancel is never overwritten.
 - A committed export ends the editing session. A saved file, cancellation or
   failure returns the session from `RevisionCommitting` to `Reopening`, so the
   edit stays open. The editor cannot be closed underneath a render.
@@ -61,7 +62,9 @@ tools, the shortcuts and the export rules.
 
 - `RevisionEditor` gains a timeline when the scene has a video. The stage draws
   the `<video>` element and shows, selects and hits only annotations visible at
-  the playhead. Drawing pauses playback.
+  the playhead. Selection survives scrubbing so timing can be set from another
+  moment, but Delete, nudge, duplicate and Select all act only on what is shown.
+  Drawing pauses playback.
 - A new annotation runs from the playhead to the end. `[` and `]` start or end
   the selected annotation, or the last one drawn, at the playhead.
 - Playback skips removed clips. Seeking into one while paused shows the footage

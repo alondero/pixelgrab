@@ -14,7 +14,7 @@ use windows::Win32::Media::MediaFoundation::{
     MF_SOURCE_READER_FIRST_VIDEO_STREAM,
 };
 
-use super::super::yuv::{i420_to_rgba, nv12_to_i420, rgba_to_i420};
+use super::super::yuv::{i420_to_rgba, nv12_to_i420, positive_stride, rgba_to_i420};
 use super::recording::{
     init_apartment, start_media_foundation, win_err, write_thumbnail, VideoEncoder,
 };
@@ -130,7 +130,7 @@ impl VideoDecoder {
                 .map_err(|err| win_err("read decoded frame size", err))?;
             (frame_size, current.GetUINT32(&MF_MT_DEFAULT_STRIDE).ok())
         };
-        self.stride = stride.unwrap_or((frame_size >> 32) as u32) as usize;
+        self.stride = positive_stride(stride.unwrap_or((frame_size >> 32) as u32))?;
         self.coded_height = (frame_size & 0xffff_ffff) as usize;
         Ok(())
     }

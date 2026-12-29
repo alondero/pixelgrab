@@ -51,6 +51,10 @@ export function createPlayback(options: {
   function advance() {
     pendingFrame = null;
     if (!playing) return;
+    if (element.seeking) {
+      pendingFrame = requestAnimationFrame(advance);
+      return;
+    }
     const now = element.currentTime * 1_000;
     const kept = nextKeptTime(clips(), now);
     if (kept === null) {

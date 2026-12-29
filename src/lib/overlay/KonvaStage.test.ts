@@ -334,6 +334,30 @@ describe("KonvaStage", () => {
       playback.seek(6_000);
       click();
       expect(annotationStore.selection.size).toBe(1);
+      const before = JSON.stringify(annotationStore.annotations);
+      playback.seek(12_000);
+      for (const init of [
+        { key: "Delete" },
+        { key: "Backspace" },
+        { key: "ArrowLeft" },
+        { key: "d", ctrlKey: true },
+      ]) {
+        fireEvent.keyDown(window, init);
+      }
+      expect(JSON.stringify(annotationStore.annotations)).toBe(before);
+      annotationStore.timeNewAnnotations(() => ({ startMs: 11_000, endMs: 13_000 }));
+      annotationStore.beginDraft("line", { x: 10, y: 20 });
+      annotationStore.updateDraft({ x: 90, y: 20 });
+      annotationStore.commitDraft();
+      fireEvent.keyDown(window, { key: "a", ctrlKey: true });
+      fireEvent.keyDown(window, { key: "Delete" });
+      expect(annotationStore.annotations.map((annotation) => annotation.span?.startMs)).toEqual([
+        5_000,
+      ]);
+      playback.seek(6_000);
+      annotationStore.selectAll();
+      fireEvent.keyDown(window, { key: "Delete" });
+      expect(annotationStore.annotations).toHaveLength(0);
     } finally {
       vi.unstubAllGlobals();
     }

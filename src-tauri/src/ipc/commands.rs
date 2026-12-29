@@ -709,8 +709,12 @@ pub async fn export_video_revision(
     let recovery = exporter.clone();
     let shelf_id = payload.shelf_id.clone();
     let progress_handle = handle.clone();
+    let accepted = match exporter.accept(payload) {
+        Ok(accepted) => accepted,
+        Err(err) => return Ok(IpcResponse::from_result(Err(err))),
+    };
     let result = tauri::async_runtime::spawn_blocking(move || {
-        exporter.export(&payload, target.as_deref(), &mut |percent| {
+        exporter.run(accepted, target.as_deref(), &mut |percent| {
             let _ = progress_handle.emit(
                 "pixelgrab://video-export-progress",
                 VideoExportProgress {
