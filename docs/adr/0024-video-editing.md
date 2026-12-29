@@ -82,8 +82,8 @@ tools, the shortcuts and the export rules.
 - Export length follows the source, and a large recording with a full-frame
   annotation is the slowest case.
 - CI covers the workflow with the synthetic renderer and the colour conversions
-  directly. The Media Foundation renderer has an ignored round-trip test and
-  needs a Windows run.
+  directly. The Media Foundation encoder and renderer have ignored round-trip
+  tests over generated frames, which the Windows CI job runs explicitly.
 
 ## Alternatives
 

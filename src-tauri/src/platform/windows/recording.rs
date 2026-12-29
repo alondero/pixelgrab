@@ -1185,10 +1185,6 @@ mod tests {
         mp4.windows(4).any(|window| window == kind)
     }
 
-    /// Encodes synthetic frames through the real Media Foundation sink
-    /// writer, without screen capture. Ignored by default because Windows
-    /// Server images (CI) do not always ship the Media Foundation feature;
-    /// run it with `cargo test --features synthetic -- --ignored encoder`.
     #[test]
     #[ignore = "needs the Windows Media Foundation H.264 encoder"]
     fn encoder_writes_a_playable_h264_mp4() {
