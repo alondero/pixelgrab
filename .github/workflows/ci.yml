@@ -103,6 +103,8 @@ jobs:
         run: cargo clippy --workspace --all-targets --features synthetic -- -D warnings
       - name: Test
         run: cargo test --workspace --features synthetic
+      - name: Video encoder and decoder test
+        run: cargo test -p pixelgrab --features synthetic --lib -- --ignored encoder
 
   frontend:
     name: Frontend (lint, typecheck, test)

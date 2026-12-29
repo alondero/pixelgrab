@@ -1,8 +1,8 @@
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use parking_lot::Mutex;
 use pixelgrab_contracts::{
     CacheEntry, ExportVideoIntent, PlatformError, PlatformErrorKind, PlatformResult,
     VideoExportDestination, VideoRenderRequest, VIDEO_FRAME_RATE,
@@ -27,7 +27,14 @@ pub struct VideoExportOrchestrator {
     platform: Arc<dyn PixelGrabPlatform>,
     cache: Arc<Cache>,
     session: Arc<SessionOrchestrator>,
-    cancelled: Arc<AtomicBool>,
+    cancelled: Arc<Mutex<bool>>,
+}
+
+pub struct AcceptedExport {
+    intent: ExportVideoIntent,
+    source_entry: CacheEntry,
+    request: VideoRenderRequest,
+    staging_dir: PathBuf,
 }
 
 impl VideoExportOrchestrator {
@@ -40,12 +47,12 @@ impl VideoExportOrchestrator {
             platform,
             cache,
             session,
-            cancelled: Arc::new(AtomicBool::new(false)),
+            cancelled: Arc::new(Mutex::new(false)),
         }
     }
 
     pub fn cancel(&self) {
-        self.cancelled.store(true, Ordering::SeqCst);
+        *self.cancelled.lock() = true;
     }
 
     pub fn recover_after_panic(&self) {
@@ -54,12 +61,7 @@ impl VideoExportOrchestrator {
         }
     }
 
-    pub fn export(
-        &self,
-        intent: &ExportVideoIntent,
-        save_target: Option<&Path>,
-        on_progress: &mut dyn FnMut(u8),
-    ) -> PlatformResult<VideoExport> {
+    pub fn accept(&self, intent: ExportVideoIntent) -> PlatformResult<AcceptedExport> {
         if !self.cache.has_editor_lock(&intent.shelf_id) {
             return Err(invalid("revision_no_active_session"));
         }
@@ -95,15 +97,36 @@ impl VideoExportOrchestrator {
             annotations: intent.revision.annotations.clone(),
         };
 
+        let mut cancelled = self.cancelled.lock();
         self.session.request_revision_commit()?;
-        self.cancelled.store(false, Ordering::SeqCst);
+        *cancelled = false;
+        Ok(AcceptedExport {
+            intent,
+            source_entry: entry,
+            request,
+            staging_dir,
+        })
+    }
+
+    pub fn run(
+        &self,
+        accepted: AcceptedExport,
+        save_target: Option<&Path>,
+        on_progress: &mut dyn FnMut(u8),
+    ) -> PlatformResult<VideoExport> {
+        let AcceptedExport {
+            intent,
+            source_entry,
+            request,
+            staging_dir,
+        } = accepted;
         let staging = StagingDir(staging_dir);
         let result = std::fs::create_dir_all(&staging.0)
             .map_err(|_| PlatformError::new(PlatformErrorKind::Io, "video_export_staging_failed"))
             .and_then(|()| self.render(&request, on_progress))
             .and_then(|rendered| {
                 if rendered {
-                    self.deliver(intent, &entry, &request, save_target)
+                    self.deliver(&intent, &source_entry, &request, save_target)
                 } else {
                     Ok(VideoExport::Cancelled)
                 }
@@ -126,7 +149,7 @@ impl VideoExportOrchestrator {
     ) -> PlatformResult<bool> {
         let mut reported = None;
         let result = self.platform.render_video(request, &mut |percent| {
-            if self.cancelled.load(Ordering::SeqCst) {
+            if *self.cancelled.lock() {
                 return ControlFlow::Break(());
             }
             if reported != Some(percent) {

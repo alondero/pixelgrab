@@ -115,6 +115,8 @@ function snapshotOf(state: AnnotationStore): Snapshot {
   };
 }
 
+const everyAnnotation: (annotation: Annotation) => boolean = () => true;
+
 function createAnnotationStore() {
   const inner: AnnotationStore = $state(defaultState());
   let newSpan: (() => TimeSpan) | null = null;
@@ -189,11 +191,11 @@ function createAnnotationStore() {
     );
   }
 
-  function selectedAnnotations(): Annotation[] {
+  function selectedAnnotations(included = everyAnnotation): Annotation[] {
     const ids = inner.selection;
     const out: Annotation[] = [];
     for (const ann of inner.annotations) {
-      if (ids.has(ann.id)) out.push(ann);
+      if (ids.has(ann.id) && included(ann)) out.push(ann);
     }
     return out;
   }
@@ -469,11 +471,7 @@ function createAnnotationStore() {
         inner.selection.add(id);
       }
     },
-    selectMarquee(
-      rect: PhysicalRect,
-      mode: "replace" | "add",
-      selectable: (annotation: Annotation) => boolean = () => true,
-    ) {
+    selectMarquee(rect: PhysicalRect, mode: "replace" | "add", selectable = everyAnnotation) {
       if (mode === "replace") {
         inner.selection.clear();
       }
@@ -483,11 +481,11 @@ function createAnnotationStore() {
         }
       }
     },
-    selectAll() {
+    selectAll(selectable = everyAnnotation) {
       if (inner.annotations.length === 0) return;
       inner.tool = "select";
       for (const ann of inner.annotations) {
-        inner.selection.add(ann.id);
+        if (selectable(ann)) inner.selection.add(ann.id);
       }
     },
     clearSelection() {
@@ -682,8 +680,8 @@ function createAnnotationStore() {
       }
     },
 
-    nudgeSelection(dx: number, dy: number) {
-      const anns = selectedAnnotations();
+    nudgeSelection(dx: number, dy: number, included = everyAnnotation) {
+      const anns = selectedAnnotations(included);
       if (anns.length === 0) return;
       pushHistory();
       for (const ann of anns) {
@@ -695,8 +693,8 @@ function createAnnotationStore() {
       }
     },
 
-    duplicateSelection() {
-      const anns = selectedAnnotations();
+    duplicateSelection(included = everyAnnotation) {
+      const anns = selectedAnnotations(included);
       if (anns.length === 0) return;
       pushHistory();
       const copies: Annotation[] = [];
@@ -720,12 +718,12 @@ function createAnnotationStore() {
       for (const copy of copies) inner.selection.add(copy.id);
     },
 
-    deleteSelection() {
-      if (inner.selection.size === 0) return;
+    deleteSelection(included = everyAnnotation) {
+      const ids = new Set(selectedAnnotations(included).map((ann) => ann.id));
+      if (ids.size === 0) return;
       pushHistory();
-      const ids = inner.selection;
       inner.annotations = inner.annotations.filter((a) => !ids.has(a.id));
-      inner.selection.clear();
+      for (const id of ids) inner.selection.delete(id);
     },
     raiseSelection() {
       const anns = selectedAnnotations();

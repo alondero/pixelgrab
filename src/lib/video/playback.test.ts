@@ -41,6 +41,19 @@ describe("edited playback", () => {
     expect(playback.timeMs).toBe(2_000);
   });
 
+  it("waits for a restart seek to land before deciding it has reached the end", () => {
+    const { playback, playTo } = readyPlayback(25_000, () => clips);
+    playback.seek(25_000);
+    playback.play();
+    Object.defineProperty(playback.element, "seeking", { configurable: true, value: true });
+    playTo(25_000);
+    expect(playback.playing).toBe(true);
+    expect(playback.timeMs).toBe(0);
+    Object.defineProperty(playback.element, "seeking", { configurable: true, value: false });
+    playTo(40);
+    expect(playback.timeMs).toBe(40);
+  });
+
   it("can inspect cut footage while paused", () => {
     const { playback } = readyPlayback(25_000, () => clips);
     playback.play();
