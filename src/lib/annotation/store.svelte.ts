@@ -514,8 +514,8 @@ function createAnnotationStore() {
         size: { width: Math.max(0, maxX - minX), height: Math.max(0, maxY - minY) },
       };
     },
-    selectionColor(): SelectionColorState {
-      const anns = selectedAnnotations();
+    selectionColor(included = everyAnnotation): SelectionColorState {
+      const anns = selectedAnnotations(included);
       if (anns.length === 0) return null;
       const first = anns[0].color;
       for (const ann of anns) {
@@ -523,8 +523,8 @@ function createAnnotationStore() {
       }
       return first;
     },
-    selectionStroke(): SelectionStrokeState {
-      const anns = selectedAnnotations();
+    selectionStroke(included = everyAnnotation): SelectionStrokeState {
+      const anns = selectedAnnotations(included);
       if (anns.length === 0) return null;
       const first = anns[0].stroke;
       for (const ann of anns) {
@@ -652,8 +652,8 @@ function createAnnotationStore() {
       inner.transform = null;
     },
 
-    applyColorToSelection(color: AnnotationColor) {
-      const anns = selectedAnnotations();
+    applyColorToSelection(color: AnnotationColor, included = everyAnnotation) {
+      const anns = selectedAnnotations(included);
       if (anns.length === 0) {
         inner.color = color;
         return;
@@ -664,8 +664,8 @@ function createAnnotationStore() {
         ann.color = color;
       }
     },
-    applyStrokeToSelection(stroke: AnnotationStroke) {
-      const anns = selectedAnnotations();
+    applyStrokeToSelection(stroke: AnnotationStroke, included = everyAnnotation) {
+      const anns = selectedAnnotations(included);
       if (anns.length === 0) {
         inner.stroke = stroke;
         return;
@@ -725,24 +725,24 @@ function createAnnotationStore() {
       inner.annotations = inner.annotations.filter((a) => !ids.has(a.id));
       for (const id of ids) inner.selection.delete(id);
     },
-    raiseSelection() {
-      const anns = selectedAnnotations();
+    raiseSelection(included = everyAnnotation) {
+      const anns = selectedAnnotations(included);
       if (anns.length === 0) return;
       pushHistory();
       for (const ann of anns) {
         ann.zOrder += 1;
       }
     },
-    lowerSelection() {
-      const anns = selectedAnnotations();
+    lowerSelection(included = everyAnnotation) {
+      const anns = selectedAnnotations(included);
       if (anns.length === 0) return;
       pushHistory();
       for (const ann of anns) {
         ann.zOrder -= 1;
       }
     },
-    bringToFrontSelection() {
-      const anns = selectedAnnotations();
+    bringToFrontSelection(included = everyAnnotation) {
+      const anns = selectedAnnotations(included);
       if (anns.length === 0) return;
       pushHistory();
       const maxZ = inner.annotations.reduce((m, a) => Math.max(m, a.zOrder), 0);
@@ -752,8 +752,8 @@ function createAnnotationStore() {
         cursor += 1;
       }
     },
-    sendToBackSelection() {
-      const anns = selectedAnnotations();
+    sendToBackSelection(included = everyAnnotation) {
+      const anns = selectedAnnotations(included);
       if (anns.length === 0) return;
       pushHistory();
       const minZ = inner.annotations.reduce((m, a) => Math.min(m, a.zOrder), 0);

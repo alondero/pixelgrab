@@ -197,7 +197,10 @@ impl VideoDecoder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pixelgrab_contracts::{PhysicalSize, VideoClip, VideoEdit};
+    use pixelgrab_contracts::{
+        Annotation, AnnotationColor, AnnotationId, PhysicalPoint, PhysicalSize, TimeSpan,
+        VideoClip, VideoEdit,
+    };
 
     #[test]
     #[ignore = "needs the Windows Media Foundation H.264 codecs"]
@@ -222,6 +225,14 @@ mod tests {
             }
             encoder.finalize().expect("finalize");
         }
+        let mut highlight = Annotation::highlight(
+            AnnotationId(1),
+            PhysicalPoint::new(96, 64),
+            PhysicalSize::new(128, 96),
+            AnnotationColor::Red,
+            1,
+        );
+        highlight.span = Some(TimeSpan::new(1_200, 1_600));
         let request = VideoRenderRequest {
             source_path,
             output_path: dir.path().join("out.mp4"),
@@ -243,7 +254,7 @@ mod tests {
                     },
                 ],
             },
-            annotations: Vec::new(),
+            annotations: vec![highlight],
         };
         let result = render_video(&request, &mut |_| ControlFlow::Continue(()))
             .expect("render")
@@ -256,12 +267,42 @@ mod tests {
         };
         let _apartment = init_apartment();
         let mut decoder = VideoDecoder::open(&replay).expect("output decodes");
-        let (sample, first_hns) = decoder.next_sample().unwrap().expect("first frame");
-        assert!(first_hns < 400_000);
-        let i420 = decoder
-            .read_i420(&sample, size.width, size.height)
-            .expect("pixels");
-        let rgba = i420_to_rgba(&i420, size.width, size.height);
-        assert!(rgba[0].abs_diff(200) < 12, "only the kept half remains");
+        let mut first_ms = None;
+        let (mut highlighted, mut plain) = (0, 0);
+        while let Some((sample, output_hns)) = decoder.next_sample().unwrap() {
+            let output_ms = output_hns / 10_000;
+            first_ms.get_or_insert(output_ms);
+            let i420 = decoder
+                .read_i420(&sample, size.width, size.height)
+                .expect("pixels");
+            let rgba = i420_to_rgba(&i420, size.width, size.height);
+            let pixel = |x: usize, y: usize| {
+                let at = (y * size.width as usize + x) * 4;
+                [rgba[at], rgba[at + 1], rgba[at + 2]]
+            };
+            let near = |actual: [u8; 3], expected: [u8; 3]| {
+                actual.iter().zip(expected).all(|(a, e)| a.abs_diff(e) < 16)
+            };
+            assert!(
+                near(pixel(20, 20), [200; 3]),
+                "only the kept half remains, unmarked outside the highlight: {:?} at {output_ms} ms",
+                pixel(20, 20)
+            );
+            let centre = pixel(160, 112);
+            match output_ms {
+                240..=560 => {
+                    highlighted += 1;
+                    assert!(near(centre, [180, 46, 46]), "{centre:?} at {output_ms} ms");
+                }
+                0..=160 | 640.. => {
+                    plain += 1;
+                    assert!(near(centre, [200; 3]), "{centre:?} at {output_ms} ms");
+                }
+                _ => {}
+            }
+        }
+        assert!(first_ms.is_some_and(|ms| ms < 40));
+        assert!(highlighted >= 8, "{highlighted} highlighted frames");
+        assert!(plain >= 12, "{plain} plain frames");
     }
 }

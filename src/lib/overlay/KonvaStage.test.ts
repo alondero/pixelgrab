@@ -341,10 +341,20 @@ describe("KonvaStage", () => {
         { key: "Backspace" },
         { key: "ArrowLeft" },
         { key: "d", ctrlKey: true },
+        { key: "[", ctrlKey: true },
+        { key: "]", ctrlKey: true },
+        { key: "{", ctrlKey: true, shiftKey: true },
+        { key: "}", ctrlKey: true, shiftKey: true },
       ]) {
         fireEvent.keyDown(window, init);
       }
       expect(JSON.stringify(annotationStore.annotations)).toBe(before);
+      playback.seek(6_000);
+      fireEvent.keyDown(window, { key: "]", ctrlKey: true });
+      expect(JSON.stringify(annotationStore.annotations)).not.toBe(before);
+      annotationStore.undo();
+      expect(JSON.stringify(annotationStore.annotations)).toBe(before);
+      playback.seek(12_000);
       annotationStore.timeNewAnnotations(() => ({ startMs: 11_000, endMs: 13_000 }));
       annotationStore.beginDraft("line", { x: 10, y: 20 });
       annotationStore.updateDraft({ x: 90, y: 20 });
