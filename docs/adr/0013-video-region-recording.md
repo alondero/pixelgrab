@@ -48,8 +48,23 @@ The Windows recorder lives in
 (0.61, already in `Cargo.lock` through `xcap`, so no new download):
 Windows Graphics Capture for the frames, a D3D11 staging texture for the
 region crop, and Media Foundation `IMFSinkWriter` for the H.264 MP4.
-Frames are converted to planar I420 with the BT.709 studio-swing
-coefficients, and the encoder is told the stream is BT.709.
+
+Colour is BT.709 limited range throughout. `platform/yuv.rs` converts frames
+to planar I420 with the BT.709 luma weights (0.2126, 0.7152, 0.0722).
+`COLOUR_TAGS` in the recorder sets the BT.709 matrix, primaries and transfer
+function and the 16–235 nominal range on both the H.264 output type and the
+I420 input type. Tagging the input type alone left the finished stream
+untagged. The transfer function is the conventional tag for desktop video;
+sRGB sample values are not re-encoded to the BT.709 curve.
+`encoder_writes_a_playable_h264_mp4` reads the tags back from the finished
+MP4. It needs Media Foundation and is ignored in CI, so a Windows run is the
+evidence that the platform encoder stores them.
+
+Recordings made before the conversion was corrected hold BT.601 samples in
+an untagged stream. They are never rewritten. The private cache manifest
+stores the matrix of `capture.mp4` and `source.mp4` as `videoMatrices`, and a
+manifest without it means BT.601.
+[ADR-0024](0024-video-editing.md) describes how such footage is exported.
 
 The sink writer is configured in the standard Media Foundation order:
 `AddStream` declares the encoded H.264 output type (frame size, rate and an

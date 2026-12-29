@@ -3,7 +3,7 @@ use std::os::windows::ffi::OsStrExt;
 
 use pixelgrab_contracts::{
     flatten_annotations, PlatformError, PlatformErrorKind, PlatformResult, RecordingResult,
-    VideoRenderRequest,
+    VideoMatrix, VideoRenderRequest,
 };
 use windows::core::PCWSTR;
 use windows::Win32::Media::MediaFoundation::{
@@ -47,13 +47,14 @@ pub fn render_video(
             continue;
         };
         let mut i420 = decoder.read_i420(&sample, size.width, size.height)?;
-        if frame_count == 0 || !plan.annotations.is_empty() {
-            let rgba = i420_to_rgba(&i420, size.width, size.height);
+        let re_encode = !plan.annotations.is_empty() || request.source_matrix != VideoMatrix::Bt709;
+        if frame_count == 0 || re_encode {
+            let rgba = i420_to_rgba(&i420, size.width, size.height, request.source_matrix);
             let flat = flatten_annotations(&rgba, size, &plan.annotations);
             if frame_count == 0 {
                 write_thumbnail(&request.thumbnail_path, &flat, size.width, size.height)?;
             }
-            if !plan.annotations.is_empty() {
+            if re_encode {
                 i420 = rgba_to_i420(flat, size.width, size.height);
             }
         }
@@ -224,6 +225,7 @@ mod tests {
         }
         let request = VideoRenderRequest {
             source_path,
+            source_matrix: VideoMatrix::Bt709,
             output_path: dir.path().join("out.mp4"),
             thumbnail_path: dir.path().join("thumb.png"),
             size,
@@ -261,7 +263,7 @@ mod tests {
         let i420 = decoder
             .read_i420(&sample, size.width, size.height)
             .expect("pixels");
-        let rgba = i420_to_rgba(&i420, size.width, size.height);
+        let rgba = i420_to_rgba(&i420, size.width, size.height, VideoMatrix::Bt709);
         assert!(rgba[0].abs_diff(200) < 12, "only the kept half remains");
     }
 }

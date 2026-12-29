@@ -54,8 +54,15 @@ tools, the shortcuts and the export rules.
 - `PixelGrabPlatform::render_video` decodes each kept frame with a Media
   Foundation source reader and writes it through the recording encoder. Frames
   with an annotation on screen go through `flatten_annotations`; other frames
-  keep their decoded samples. `platform/yuv.rs` holds both colour conversions so
-  they stay inverses.
+  keep their decoded samples. `platform/yuv.rs` derives both colour conversions
+  from one set of luma weights so they stay inverses.
+- Exports are always BT.709. `VideoRenderRequest::source_matrix` names the
+  matrix of the footage, read from the cache manifest
+  ([ADR-0013](0013-video-region-recording.md)). Every kept frame of BT.601
+  footage is decoded with that matrix and re-encoded as BT.709, annotated or
+  not. The new card records that its `source.mp4` is still BT.601. The manifest
+  is used rather than the stream's own tags, because old streams have none and
+  a decoder may report a default.
 
 ### Editor
 

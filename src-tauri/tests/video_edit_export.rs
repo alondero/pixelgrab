@@ -6,7 +6,7 @@ use pixelgrab_contracts::{
     Annotation, AnnotationColor, AnnotationId, AnnotationStroke, CacheEntry, CommitRevisionIntent,
     ExportVideoIntent, ExportVideoResult, OpenRevisionIntent, PlatformError, PlatformErrorKind,
     RevisionContext, RevisionLoaderStatus, SessionState, TimeSpan, VideoClip, VideoEdit,
-    VideoExportDestination,
+    VideoExportDestination, VideoMatrix,
 };
 use pixelgrab_lib::ipc::commands::{
     cancel_revision_native, commit_revision_native, now_ms, open_revision_context,
@@ -195,6 +195,72 @@ fn an_edited_card_keeps_its_source_and_size_after_a_restart() {
             .duration_ms,
         25_000
     );
+}
+
+fn make_legacy(entry: &CacheEntry) {
+    let path = Path::new(&entry.png_path).with_file_name("manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let removed = manifest.as_object_mut().unwrap().remove("videoMatrices");
+    assert!(removed.is_some());
+    std::fs::write(path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+}
+
+fn footage_matrix(fixture: &Fixture, shelf_id: &str) -> VideoMatrix {
+    fixture.app.cache().video_footage(shelf_id).unwrap().matrix
+}
+
+#[test]
+fn a_new_recording_is_rendered_as_bt709() {
+    let fixture = Fixture::new();
+    let original = fixture.recording(25_000);
+    let context = fixture.open(&original.shelf_id);
+    let intent = middle_cut_intent(&context, VideoExportDestination::Shelf);
+    committed(fixture.export(&intent, None).unwrap());
+    assert_eq!(
+        fixture.platform.video_renders()[0].source_matrix,
+        VideoMatrix::Bt709
+    );
+}
+
+#[test]
+fn a_recording_from_before_the_matrix_was_stored_is_always_decoded_as_bt601() {
+    let fixture = Fixture::new();
+    let original = fixture.recording(25_000);
+    make_legacy(&original);
+
+    let context = fixture.open(&original.shelf_id);
+    let intent = middle_cut_intent(&context, VideoExportDestination::Shelf);
+    let card = committed(fixture.export(&intent, None).unwrap());
+    let context = fixture.open(&card.shelf_id);
+    let intent = middle_cut_intent(&context, VideoExportDestination::Shelf);
+    committed(fixture.export(&intent, None).unwrap());
+
+    let matrices: Vec<_> = fixture
+        .platform
+        .video_renders()
+        .iter()
+        .map(|render| render.source_matrix)
+        .collect();
+    assert_eq!(matrices, [VideoMatrix::Bt601, VideoMatrix::Bt601]);
+}
+
+#[test]
+fn a_flat_fallback_uses_the_matrix_of_the_rendered_video() {
+    let fixture = Fixture::new();
+    let original = fixture.recording(25_000);
+    make_legacy(&original);
+    let context = fixture.open(&original.shelf_id);
+    let intent = middle_cut_intent(&context, VideoExportDestination::Shelf);
+    let card = committed(fixture.export(&intent, None).unwrap());
+    assert_eq!(footage_matrix(&fixture, &card.shelf_id), VideoMatrix::Bt601);
+
+    std::fs::write(
+        Path::new(&card.png_path).with_file_name("revision.json"),
+        b"broken",
+    )
+    .unwrap();
+    assert_eq!(footage_matrix(&fixture, &card.shelf_id), VideoMatrix::Bt709);
 }
 
 #[test]

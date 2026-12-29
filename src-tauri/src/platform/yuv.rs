@@ -1,4 +1,39 @@
-use pixelgrab_contracts::{PlatformError, PlatformErrorKind, PlatformResult};
+use pixelgrab_contracts::{PlatformError, PlatformErrorKind, PlatformResult, VideoMatrix};
+
+const LUMA_RANGE: f32 = 219.0 / 255.0;
+const CHROMA_RANGE: f32 = 224.0 / 255.0;
+
+struct LumaWeights {
+    red: f32,
+    green: f32,
+    blue: f32,
+}
+
+impl LumaWeights {
+    fn of(matrix: VideoMatrix) -> Self {
+        let (red, blue) = match matrix {
+            VideoMatrix::Bt601 => (0.299, 0.114),
+            VideoMatrix::Bt709 => (0.2126, 0.0722),
+        };
+        Self {
+            red,
+            green: 1.0 - red - blue,
+            blue,
+        }
+    }
+
+    fn luma(&self, r: f32, g: f32, b: f32) -> f32 {
+        self.red * r + self.green * g + self.blue * b
+    }
+
+    fn cb_scale(&self) -> f32 {
+        2.0 * (1.0 - self.blue)
+    }
+
+    fn cr_scale(&self) -> f32 {
+        2.0 * (1.0 - self.red)
+    }
+}
 
 pub fn i420_len(width: u32, height: u32) -> usize {
     let luma = width as usize * height as usize;
@@ -6,6 +41,7 @@ pub fn i420_len(width: u32, height: u32) -> usize {
 }
 
 pub fn bgra_to_i420(src: &[u8], stride: usize, width: u32, height: u32) -> Vec<u8> {
+    let weights = LumaWeights::of(VideoMatrix::Bt709);
     let w = width as usize;
     let h = height as usize;
     let luma_size = w * h;
@@ -16,7 +52,7 @@ pub fn bgra_to_i420(src: &[u8], stride: usize, width: u32, height: u32) -> Vec<u
         for x in 0..w {
             let pixel = &src[y * stride + x * 4..];
             let (r, g, b) = (pixel[2] as f32, pixel[1] as f32, pixel[0] as f32);
-            let luma = 0.256_788 * r + 0.504_129 * g + 0.097_906 * b + 16.0;
+            let luma = LUMA_RANGE * weights.luma(r, g, b) + 16.0;
             out[y * w + x] = luma.round().clamp(0.0, 255.0) as u8;
         }
     }
@@ -36,8 +72,9 @@ pub fn bgra_to_i420(src: &[u8], stride: usize, width: u32, height: u32) -> Vec<u
             r /= 4.0;
             g /= 4.0;
             b /= 4.0;
-            let cb = -0.148_223 * r - 0.290_993 * g + 0.439_216 * b + 128.0;
-            let cr = 0.439_216 * r - 0.367_788 * g - 0.071_427 * b + 128.0;
+            let luma = weights.luma(r, g, b);
+            let cb = CHROMA_RANGE * (b - luma) / weights.cb_scale() + 128.0;
+            let cr = CHROMA_RANGE * (r - luma) / weights.cr_scale() + 128.0;
             out[luma_size + cy * chroma_width + cx] = cb.round().clamp(0.0, 255.0) as u8;
             out[luma_size + chroma_size + cy * chroma_width + cx] =
                 cr.round().clamp(0.0, 255.0) as u8;
@@ -74,7 +111,8 @@ pub fn nv12_to_i420(
     Ok(out)
 }
 
-pub fn i420_to_rgba(src: &[u8], width: u32, height: u32) -> Vec<u8> {
+pub fn i420_to_rgba(src: &[u8], width: u32, height: u32, matrix: VideoMatrix) -> Vec<u8> {
+    let weights = LumaWeights::of(matrix);
     let w = width as usize;
     let h = height as usize;
     let luma_size = w * h;
@@ -84,12 +122,12 @@ pub fn i420_to_rgba(src: &[u8], width: u32, height: u32) -> Vec<u8> {
     for y in 0..h {
         for x in 0..w {
             let chroma = luma_size + (y / 2) * chroma_width + x / 2;
-            let luma = 1.164_384 * (src[y * w + x] as f32 - 16.0);
-            let cb = src[chroma] as f32 - 128.0;
-            let cr = src[chroma + chroma_size] as f32 - 128.0;
-            let r = luma + 1.596_027 * cr;
-            let g = luma - 0.391_762 * cb - 0.812_968 * cr;
-            let b = luma + 2.017_232 * cb;
+            let luma = (src[y * w + x] as f32 - 16.0) / LUMA_RANGE;
+            let cb = (src[chroma] as f32 - 128.0) / CHROMA_RANGE;
+            let cr = (src[chroma + chroma_size] as f32 - 128.0) / CHROMA_RANGE;
+            let r = luma + weights.cr_scale() * cr;
+            let b = luma + weights.cb_scale() * cb;
+            let g = (luma - weights.red * r - weights.blue * b) / weights.green;
             out.extend([r, g, b].map(|value| value.round().clamp(0.0, 255.0) as u8));
             out.push(255);
         }
@@ -108,6 +146,68 @@ pub fn rgba_to_i420(mut rgba: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    const RED: [u8; 3] = [255, 0, 0];
+    const GREEN: [u8; 3] = [0, 255, 0];
+    const BLUE: [u8; 3] = [0, 0, 255];
+    const WHITE: [u8; 3] = [255, 255, 255];
+    const BLACK: [u8; 3] = [0, 0, 0];
+    const GREY: [u8; 3] = [128, 128, 128];
+
+    const BT709: [([u8; 3], [u8; 3]); 6] = [
+        (RED, [63, 102, 240]),
+        (GREEN, [173, 42, 26]),
+        (BLUE, [32, 240, 118]),
+        (WHITE, [235, 128, 128]),
+        (BLACK, [16, 128, 128]),
+        (GREY, [126, 128, 128]),
+    ];
+
+    const BT601: [([u8; 3], [u8; 3]); 6] = [
+        (RED, [81, 90, 240]),
+        (GREEN, [145, 54, 34]),
+        (BLUE, [41, 240, 110]),
+        (WHITE, [235, 128, 128]),
+        (BLACK, [16, 128, 128]),
+        (GREY, [126, 128, 128]),
+    ];
+
+    fn planes([y, cb, cr]: [u8; 3]) -> Vec<u8> {
+        vec![y, y, y, y, cb, cr]
+    }
+
+    fn assert_close(actual: &[u8], expected: &[u8], tolerance: u8) {
+        assert_eq!(actual.len(), expected.len());
+        for (a, e) in actual.iter().zip(expected) {
+            assert!(a.abs_diff(*e) <= tolerance, "{actual:?} vs {expected:?}");
+        }
+    }
+
+    #[test]
+    fn known_colours_encode_to_bt709_limited_range() {
+        for ([r, g, b], yuv) in BT709 {
+            let bgra = [b, g, r, 255].repeat(4);
+            assert_eq!(bgra_to_i420(&bgra, 8, 2, 2), planes(yuv));
+        }
+    }
+
+    #[test]
+    fn known_planes_decode_with_their_own_matrix() {
+        for (matrix, table) in [(VideoMatrix::Bt709, BT709), (VideoMatrix::Bt601, BT601)] {
+            for ([r, g, b], yuv) in table {
+                let rgba = i420_to_rgba(&planes(yuv), 2, 2, matrix);
+                assert_close(&rgba, &[r, g, b, 255].repeat(4), 2);
+            }
+        }
+    }
+
+    #[test]
+    fn legacy_bt601_footage_is_re_encoded_as_bt709() {
+        for ((_, legacy), (_, current)) in BT601.into_iter().zip(BT709) {
+            let rgba = i420_to_rgba(&planes(legacy), 2, 2, VideoMatrix::Bt601);
+            assert_close(&rgba_to_i420(rgba, 2, 2), &planes(current), 1);
+        }
+    }
+
     #[test]
     fn colours_survive_the_round_trip_through_video_planes() {
         let colours = [
@@ -120,7 +220,7 @@ mod tests {
         ];
         for [r, g, b] in colours {
             let rgba: Vec<u8> = [r, g, b, 255].repeat(16);
-            let back = i420_to_rgba(&rgba_to_i420(rgba.clone(), 4, 4), 4, 4);
+            let back = i420_to_rgba(&rgba_to_i420(rgba.clone(), 4, 4), 4, 4, VideoMatrix::Bt709);
             for (actual, expected) in back.iter().zip(&rgba) {
                 assert!(actual.abs_diff(*expected) <= 3, "{actual} vs {expected}");
             }
