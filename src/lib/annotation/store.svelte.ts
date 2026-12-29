@@ -1,3 +1,4 @@
+import { SvelteSet } from "svelte/reactivity";
 import type {
   Annotation,
   AnnotationColor,
@@ -7,6 +8,8 @@ import type {
   PhysicalPoint,
   PhysicalSize,
   RevisionMetadata,
+  TimeSpan,
+  VideoClip,
 } from "$lib/ipc/types";
 import {
   BADGE_RADIUS_BY_STROKE,
@@ -49,6 +52,7 @@ export type SelectionStrokeState = AnnotationStroke | "mixed" | null;
 
 interface Snapshot {
   annotations: Annotation[];
+  clips: VideoClip[];
   selectedIds: number[];
 }
 
@@ -71,9 +75,11 @@ interface AnnotationStore {
   draftAnchor: PhysicalPoint | null;
   highlightColor: AnnotationColor;
   shapeColor: AnnotationColor | null;
+  clips: VideoClip[];
+  lastAddedId: number | null;
   nextId: number;
   badgeCounter: number;
-  selection: Set<number>;
+  selection: SvelteSet<number>;
   history: {
     past: Snapshot[];
     future: Snapshot[];
@@ -91,9 +97,11 @@ function defaultState(): AnnotationStore {
     draftAnchor: null,
     highlightColor: "yellow",
     shapeColor: null,
+    clips: [],
+    lastAddedId: null,
     nextId: 1,
     badgeCounter: 1,
-    selection: new Set<number>(),
+    selection: new SvelteSet<number>(),
     history: { past: [], future: [] },
     transform: null,
   };
@@ -102,12 +110,17 @@ function defaultState(): AnnotationStore {
 function snapshotOf(state: AnnotationStore): Snapshot {
   return {
     annotations: $state.snapshot(state.annotations) as Annotation[],
+    clips: $state.snapshot(state.clips),
     selectedIds: Array.from(state.selection),
   };
 }
 
+const everyAnnotation: (annotation: Annotation) => boolean = () => true;
+
 function createAnnotationStore() {
   const inner: AnnotationStore = $state(defaultState());
+  let newSpan: (() => TimeSpan) | null = null;
+  let timingBefore: string | null = null;
 
   function pushHistory() {
     inner.history.past.push(snapshotOf(inner));
@@ -127,6 +140,7 @@ function createAnnotationStore() {
     if (!inner.draft) return;
     if (!inner.annotations.includes(inner.draft)) {
       inner.annotations.push(inner.draft);
+      inner.lastAddedId = inner.draft.id;
     }
     inner.draft = null;
     inner.draftAnchor = null;
@@ -177,11 +191,11 @@ function createAnnotationStore() {
     );
   }
 
-  function selectedAnnotations(): Annotation[] {
+  function selectedAnnotations(included = everyAnnotation): Annotation[] {
     const ids = inner.selection;
     const out: Annotation[] = [];
     for (const ann of inner.annotations) {
-      if (ids.has(ann.id)) out.push(ann);
+      if (ids.has(ann.id) && included(ann)) out.push(ann);
     }
     return out;
   }
@@ -192,13 +206,57 @@ function createAnnotationStore() {
 
   function restoreSnapshot(snap: Snapshot) {
     inner.annotations = snap.annotations;
+    inner.clips = snap.clips;
     inner.selection.clear();
     for (const id of snap.selectedIds) {
       inner.selection.add(id);
     }
   }
 
+  function timingState(): string {
+    return JSON.stringify([
+      inner.clips,
+      inner.annotations.map((annotation) => [annotation.id, annotation.span ?? null]),
+    ]);
+  }
+
   return {
+    get clips() {
+      return inner.clips;
+    },
+    get timingIds(): number[] {
+      if (inner.selection.size > 0) return [...inner.selection];
+      const id = inner.lastAddedId;
+      return id !== null && findById(id) ? [id] : [];
+    },
+    timeNewAnnotations(span: () => TimeSpan) {
+      newSpan = span;
+    },
+    setClips(clips: VideoClip[]) {
+      if (JSON.stringify(clips) === JSON.stringify(inner.clips)) return;
+      if (timingBefore === null) pushHistory();
+      inner.clips = clips;
+    },
+    setSpans(spans: Map<number, TimeSpan | undefined>) {
+      const changed = [...spans].filter(
+        ([id, span]) => JSON.stringify(findById(id)?.span) !== JSON.stringify(span),
+      );
+      if (changed.length === 0) return;
+      if (timingBefore === null) pushHistory();
+      for (const [id, span] of changed) {
+        const annotation = findById(id);
+        if (annotation) annotation.span = span;
+      }
+    },
+    beginTimingDrag() {
+      pushHistory();
+      timingBefore = timingState();
+    },
+    endTimingDrag() {
+      if (timingBefore === null) return;
+      if (timingBefore === timingState()) inner.history.past.pop();
+      timingBefore = null;
+    },
     get tool() {
       return inner.tool;
     },
@@ -301,6 +359,7 @@ function createAnnotationStore() {
         stroke: inner.stroke,
         zOrder: inner.annotations.length + 1,
         ...(kind === "numbered_badge" ? { number: inner.badgeCounter } : {}),
+        ...(newSpan ? { span: newSpan() } : {}),
       };
       inner.draft = annotation;
       inner.draftAnchor = { ...point };
@@ -412,25 +471,26 @@ function createAnnotationStore() {
         inner.selection.add(id);
       }
     },
-    selectMarquee(rect: PhysicalRect, mode: "replace" | "add") {
+    selectMarquee(rect: PhysicalRect, mode: "replace" | "add", selectable = everyAnnotation) {
       if (mode === "replace") {
         inner.selection.clear();
       }
       for (const ann of inner.annotations) {
-        if (rectIntersects(annotationBounds(ann), rect)) {
+        if (selectable(ann) && rectIntersects(annotationBounds(ann), rect)) {
           inner.selection.add(ann.id);
         }
       }
     },
-    selectAll() {
+    selectAll(selectable = everyAnnotation) {
       if (inner.annotations.length === 0) return;
       inner.tool = "select";
       for (const ann of inner.annotations) {
-        inner.selection.add(ann.id);
+        if (selectable(ann)) inner.selection.add(ann.id);
       }
     },
     clearSelection() {
       inner.selection.clear();
+      inner.lastAddedId = null;
     },
     isSelected(id: number): boolean {
       return inner.selection.has(id);
@@ -454,8 +514,8 @@ function createAnnotationStore() {
         size: { width: Math.max(0, maxX - minX), height: Math.max(0, maxY - minY) },
       };
     },
-    selectionColor(): SelectionColorState {
-      const anns = selectedAnnotations();
+    selectionColor(included = everyAnnotation): SelectionColorState {
+      const anns = selectedAnnotations(included);
       if (anns.length === 0) return null;
       const first = anns[0].color;
       for (const ann of anns) {
@@ -463,8 +523,8 @@ function createAnnotationStore() {
       }
       return first;
     },
-    selectionStroke(): SelectionStrokeState {
-      const anns = selectedAnnotations();
+    selectionStroke(included = everyAnnotation): SelectionStrokeState {
+      const anns = selectedAnnotations(included);
       if (anns.length === 0) return null;
       const first = anns[0].stroke;
       for (const ann of anns) {
@@ -592,8 +652,8 @@ function createAnnotationStore() {
       inner.transform = null;
     },
 
-    applyColorToSelection(color: AnnotationColor) {
-      const anns = selectedAnnotations();
+    applyColorToSelection(color: AnnotationColor, included = everyAnnotation) {
+      const anns = selectedAnnotations(included);
       if (anns.length === 0) {
         inner.color = color;
         return;
@@ -604,8 +664,8 @@ function createAnnotationStore() {
         ann.color = color;
       }
     },
-    applyStrokeToSelection(stroke: AnnotationStroke) {
-      const anns = selectedAnnotations();
+    applyStrokeToSelection(stroke: AnnotationStroke, included = everyAnnotation) {
+      const anns = selectedAnnotations(included);
       if (anns.length === 0) {
         inner.stroke = stroke;
         return;
@@ -620,8 +680,8 @@ function createAnnotationStore() {
       }
     },
 
-    nudgeSelection(dx: number, dy: number) {
-      const anns = selectedAnnotations();
+    nudgeSelection(dx: number, dy: number, included = everyAnnotation) {
+      const anns = selectedAnnotations(included);
       if (anns.length === 0) return;
       pushHistory();
       for (const ann of anns) {
@@ -633,8 +693,8 @@ function createAnnotationStore() {
       }
     },
 
-    duplicateSelection() {
-      const anns = selectedAnnotations();
+    duplicateSelection(included = everyAnnotation) {
+      const anns = selectedAnnotations(included);
       if (anns.length === 0) return;
       pushHistory();
       const copies: Annotation[] = [];
@@ -646,6 +706,7 @@ function createAnnotationStore() {
           stroke: ann.stroke,
           zOrder: inner.annotations.length + copies.length + 1,
         };
+        if (ann.span) copy.span = { ...ann.span };
         if (ann.number !== undefined) {
           copy.number = inner.badgeCounter;
           inner.badgeCounter += 1;
@@ -657,31 +718,31 @@ function createAnnotationStore() {
       for (const copy of copies) inner.selection.add(copy.id);
     },
 
-    deleteSelection() {
-      if (inner.selection.size === 0) return;
+    deleteSelection(included = everyAnnotation) {
+      const ids = new Set(selectedAnnotations(included).map((ann) => ann.id));
+      if (ids.size === 0) return;
       pushHistory();
-      const ids = inner.selection;
       inner.annotations = inner.annotations.filter((a) => !ids.has(a.id));
-      inner.selection.clear();
+      for (const id of ids) inner.selection.delete(id);
     },
-    raiseSelection() {
-      const anns = selectedAnnotations();
+    raiseSelection(included = everyAnnotation) {
+      const anns = selectedAnnotations(included);
       if (anns.length === 0) return;
       pushHistory();
       for (const ann of anns) {
         ann.zOrder += 1;
       }
     },
-    lowerSelection() {
-      const anns = selectedAnnotations();
+    lowerSelection(included = everyAnnotation) {
+      const anns = selectedAnnotations(included);
       if (anns.length === 0) return;
       pushHistory();
       for (const ann of anns) {
         ann.zOrder -= 1;
       }
     },
-    bringToFrontSelection() {
-      const anns = selectedAnnotations();
+    bringToFrontSelection(included = everyAnnotation) {
+      const anns = selectedAnnotations(included);
       if (anns.length === 0) return;
       pushHistory();
       const maxZ = inner.annotations.reduce((m, a) => Math.max(m, a.zOrder), 0);
@@ -691,8 +752,8 @@ function createAnnotationStore() {
         cursor += 1;
       }
     },
-    sendToBackSelection() {
-      const anns = selectedAnnotations();
+    sendToBackSelection(included = everyAnnotation) {
+      const anns = selectedAnnotations(included);
       if (anns.length === 0) return;
       pushHistory();
       const minZ = inner.annotations.reduce((m, a) => Math.min(m, a.zOrder), 0);
@@ -726,6 +787,8 @@ function createAnnotationStore() {
 
     reset(): void {
       inner.transform = null;
+      newSpan = null;
+      timingBefore = null;
       Object.assign(inner, defaultState());
     },
 
@@ -733,6 +796,7 @@ function createAnnotationStore() {
     loadScene(scene: RevisionMetadata): void {
       Object.assign(inner, defaultState());
       inner.annotations = structuredClone($state.snapshot(scene.annotations));
+      inner.clips = structuredClone($state.snapshot(scene.video?.clips ?? []));
       inner.tool = scene.activeTool;
       inner.color = scene.activeColor;
       inner.stroke = scene.activeStroke;

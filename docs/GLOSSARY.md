@@ -38,6 +38,17 @@ add them here.
   control bar displayed during a live recording with status indicator,
   elapsed timer, Pause/Resume, Stop, and Cancel controls.
 
+## Video editing
+
+- **Clip** — one stretch of a recording's timeline, kept or removed.
+  Clips are contiguous and cover the whole source, so a cut can always
+  be restored. See [ADR-0024](adr/0024-video-editing.md).
+- **Annotation span** — the source times between which an annotation is
+  on screen. An annotation without one shows for the whole video.
+- **Playhead** — the source time the video editor is showing.
+- **Video export** — rendering the kept clips and their annotations into
+  a new MP4 for a new shelf card, the clipboard, or a chosen file.
+
 ## Coordinate systems
 
 - **Client coordinates** — coordinates relative to the WebView's CSS
@@ -114,8 +125,8 @@ add them here.
 - **Shelf card** — a single still capture or video recording on the
   shelf. Exposes copy, save-as, hover-pause, drag, and dismiss actions;
   still cards additionally support reopen and pin, while video cards
-  show a first-frame thumbnail with a duration badge and open in the
-  default media player. Rendered by `ShelfCard.svelte`.
+  show a first-frame thumbnail with a duration badge, open in the
+  default media player, and can be edited. Rendered by `ShelfCard.svelte`.
 - **Shelf placement** — `pixelgrab_contracts::shelf_preferences::fit_shelf_snapshot`
   fits the visible cards and overflow group to the selected monitor's work
   area. It uses `placement_for_overflow` to convert card, gap, and overflow

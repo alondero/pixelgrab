@@ -67,7 +67,7 @@ impl SessionState {
             Self::Committing => &[Self::Cleanup],
             Self::Cleanup => &[Self::Idle],
             Self::Reopening => &[Self::RevisionCommitting, Self::Cleanup, Self::Idle],
-            Self::RevisionCommitting => &[Self::Cleanup, Self::Idle],
+            Self::RevisionCommitting => &[Self::Cleanup, Self::Idle, Self::Reopening],
             Self::Recording => &[Self::Paused, Self::Finalizing, Self::Cleanup],
             Self::Paused => &[Self::Recording, Self::Finalizing, Self::Cleanup],
             Self::Finalizing => &[Self::Cleanup],
@@ -119,6 +119,7 @@ pub enum SessionTransitionReason {
     /// User cancelled the reopen session (Escape). Tracer-10.
     /// Transitions `Reopening -> Idle`.
     RevisionCancelled,
+    RevisionResumed,
     /// User pressed Record on a selected region. `Selecting -> Recording`.
     RecordingStarted,
     /// User paused the active recording. `Recording -> Paused`.

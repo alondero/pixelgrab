@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import Konva from "konva";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import type { Annotation, AnnotationTool, PhysicalBounds, PhysicalPoint } from "$lib/ipc/types";
@@ -20,6 +20,8 @@
     textPadding,
   } from "$lib/annotation/shapes";
   import { annotationNode, type BlurSource } from "./annotationNodes";
+  import type { Playback } from "$lib/video/playback.svelte";
+  import { isVisibleAt } from "$lib/video/timeline";
 
   function resolveAssetUrl(url: string): string {
     if (url.startsWith("data:") || url.startsWith("asset:") || url.startsWith("http")) {
@@ -40,6 +42,7 @@
     onCancel?: () => void;
     onSaveAs?: () => void;
     recordMode?: boolean;
+    playback?: Playback | null;
   }
 
   let {
@@ -54,6 +57,7 @@
     onCancel,
     onSaveAs,
     recordMode = false,
+    playback = null,
   }: Props = $props();
 
   const FRAME_STROKE = "white";
@@ -77,7 +81,7 @@
   let stage: Konva.Stage | null = null;
   let imageLayer: Konva.Layer | null = null;
   let imageNode: Konva.Image | null = null;
-  let sourceImage: HTMLImageElement | null = null;
+  let sourceImage: { image: BlurSource["image"]; width: number; height: number } | null = null;
   let overlayLayer: Konva.Layer | null = null;
   let dimMaskTop: Konva.Rect | null = null;
   let dimMaskBottom: Konva.Rect | null = null;
@@ -444,8 +448,8 @@
       context = null;
     }
     if (!context) return;
-    const imageScaleX = sourceImage.naturalWidth / stageWidth;
-    const imageScaleY = sourceImage.naturalHeight / stageHeight;
+    const imageScaleX = sourceImage.width / stageWidth;
+    const imageScaleY = sourceImage.height / stageHeight;
     const centreX = Math.floor(pointerPos.x * imageScaleX);
     const centreY = Math.floor(pointerPos.y * imageScaleY);
     const half = Math.floor(LOUPE_SAMPLES / 2);
@@ -455,7 +459,7 @@
     context.fillStyle = "#0e1016";
     context.fillRect(0, 0, size, size);
     context.drawImage(
-      sourceImage,
+      sourceImage.image,
       centreX - half,
       centreY - half,
       LOUPE_SAMPLES,
@@ -489,15 +493,36 @@
 
   function blurSource(): BlurSource | null {
     if (!sourceImage || !lastSelection || imageState !== "ready") return null;
-    const imageScaleX = sourceImage.naturalWidth / bounds.size.width;
-    const imageScaleY = sourceImage.naturalHeight / bounds.size.height;
+    const imageScaleX = sourceImage.width / bounds.size.width;
+    const imageScaleY = sourceImage.height / bounds.size.height;
     return {
-      image: sourceImage,
+      image: sourceImage.image,
       cropX: (lastSelection.origin.x - bounds.origin.x) * imageScaleX,
       cropY: (lastSelection.origin.y - bounds.origin.y) * imageScaleY,
       scaleX: imageScaleX,
       scaleY: imageScaleY,
+      ...(playback ? { frame: untrack(() => playback.frame) } : {}),
     };
+  }
+
+  function isShown(annotation: Annotation): boolean {
+    return !playback || isVisibleAt(annotation, playback.timeMs, playback.durationMs);
+  }
+
+  const shownIds = $derived(
+    playback
+      ? annotationStore.annotations
+          .filter(isShown)
+          .map((annotation) => annotation.id)
+          .join()
+      : null,
+  );
+
+  function shownSelection(): Annotation[] {
+    if (playback?.playing) return [];
+    return annotationStore.annotations.filter(
+      (annotation) => annotationStore.isSelected(annotation.id) && isShown(annotation),
+    );
   }
 
   function annotationHitTest(pos: CssPoint): Annotation | null {
@@ -506,7 +531,7 @@
     const local = pointerToCropLocal(pos, crop);
     if (!local) return null;
     const tolerance = HIT_SLOP_CSS / scaleX();
-    const sorted = [...annotationStore.annotations].sort((a, b) => b.zOrder - a.zOrder);
+    const sorted = annotationStore.annotations.filter(isShown).sort((a, b) => b.zOrder - a.zOrder);
     for (const ann of sorted) {
       if (hitsAnnotation(ann, local, tolerance)) return ann;
     }
@@ -518,8 +543,7 @@
     if (!crop) return false;
     const local = pointerToCropLocal(pos, crop);
     if (!local) return false;
-    for (const ann of annotationStore.annotations) {
-      if (!annotationStore.isSelected(ann.id)) continue;
+    for (const ann of shownSelection()) {
       const b = geometryBounds(ann.geometry);
       if (
         local.x >= b.origin.x &&
@@ -548,7 +572,7 @@
     placeLayer(highlightLayer, crop);
     const source = blurSource();
     const editingId = textEdit?.id ?? null;
-    const ordered = [...annotationStore.annotations].sort(
+    const ordered = untrack(() => annotationStore.annotations.filter(isShown)).sort(
       (a, b) => a.zOrder - b.zOrder || a.id - b.id,
     );
     const draft = annotationStore.draft;
@@ -598,8 +622,8 @@
     const sx = scaleX();
     const sy = scaleY();
     placeLayer(annotationSelectionLayer, crop);
-    for (const ann of annotationStore.annotations) {
-      if (!annotationStore.isSelected(ann.id) || ann.id === textEdit?.id) continue;
+    for (const ann of untrack(shownSelection)) {
+      if (ann.id === textEdit?.id) continue;
       const rect = geometryBounds(ann.geometry);
       if (!isSegmentGeometry(ann.geometry)) {
         const grow = 3 / sx;
@@ -685,8 +709,7 @@
     if (!local) return null;
     const toleranceX = ANNOTATION_HANDLE_SIZE / scaleX();
     const toleranceY = ANNOTATION_HANDLE_SIZE / scaleY();
-    for (const ann of annotationStore.annotations) {
-      if (!annotationStore.isSelected(ann.id)) continue;
+    for (const ann of shownSelection()) {
       const rect = geometryBounds(ann.geometry);
       for (const handle of annotationStore.handlesFor(ann)) {
         if (handle === "move") continue;
@@ -888,24 +911,26 @@
       }
       if (key === "a") {
         event.preventDefault();
-        annotationStore.selectAll();
+        annotationStore.selectAll(isShown);
         return;
       }
       if (key === "d") {
         event.preventDefault();
-        annotationStore.duplicateSelection();
+        if (shownSelection().length > 0) annotationStore.duplicateSelection(isShown);
         return;
       }
       if (key === "[" || key === "{") {
         event.preventDefault();
-        if (event.shiftKey) annotationStore.sendToBackSelection();
-        else annotationStore.lowerSelection();
+        if (shownSelection().length === 0) return;
+        if (event.shiftKey) annotationStore.sendToBackSelection(isShown);
+        else annotationStore.lowerSelection(isShown);
         return;
       }
       if (key === "]" || key === "}") {
         event.preventDefault();
-        if (event.shiftKey) annotationStore.bringToFrontSelection();
-        else annotationStore.raiseSelection();
+        if (shownSelection().length === 0) return;
+        if (event.shiftKey) annotationStore.bringToFrontSelection(isShown);
+        else annotationStore.raiseSelection(isShown);
         return;
       }
       if (key === "c" && lastSelection) {
@@ -919,9 +944,9 @@
       const step = event.shiftKey ? 10 : 1;
       const dx = event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0;
       const dy = event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0;
-      if (annotationStore.selection.size > 0) {
+      if (shownSelection().length > 0) {
         event.preventDefault();
-        annotationStore.nudgeSelection(dx, dy);
+        annotationStore.nudgeSelection(dx, dy, isShown);
       } else if (lastSelection && !fixedSelection) {
         event.preventDefault();
         nudgeCrop(dx, dy, event.altKey);
@@ -935,9 +960,9 @@
       return;
     }
     if (event.key === "Delete" || event.key === "Backspace") {
-      if (annotationStore.selection.size > 0) {
+      if (shownSelection().length > 0) {
         event.preventDefault();
-        annotationStore.deleteSelection();
+        annotationStore.deleteSelection(isShown);
       }
       return;
     }
@@ -1019,6 +1044,7 @@
       commitTextEdit();
       return;
     }
+    playback?.pause();
     const crop = cropSelectionGeometry();
     if (!crop) {
       if (!fixedSelection) startCropCreate(pos);
@@ -1196,7 +1222,7 @@
         };
         marqueeRect.visible(false);
         if (rect.size.width >= MIN_SELECTION_DIM && rect.size.height >= MIN_SELECTION_DIM) {
-          annotationStore.selectMarquee(rect, "add");
+          annotationStore.selectMarquee(rect, "add", isShown);
         }
       }
       marqueeStart = null;
@@ -1222,6 +1248,14 @@
     }
   }
 
+  function showSource(image: HTMLImageElement | HTMLVideoElement, width: number, height: number) {
+    sourceImage = { image, width, height };
+    imageState = "ready";
+    imageNode = new Konva.Image({ image, x: 0, y: 0, width: stageWidth, height: stageHeight });
+    imageLayer?.add(imageNode);
+    imageLayer?.draw();
+  }
+
   onMount(() => {
     stage = new Konva.Stage({
       container,
@@ -1243,26 +1277,16 @@
     if (highlightCanvas) highlightCanvas.style.mixBlendMode = "multiply";
 
     const img = new Image();
-    img.onload = () => {
-      sourceImage = img;
-      imageState = "ready";
-      imageNode = new Konva.Image({
-        image: img,
-        x: 0,
-        y: 0,
-        width: stageWidth,
-        height: stageHeight,
-      });
-      imageLayer?.add(imageNode);
-      imageLayer?.draw();
-    };
-    img.onerror = () => {
-      imageState = "error";
-    };
-    try {
-      img.src = resolveAssetUrl(assetUrl);
-    } catch {
-      imageState = "error";
+    if (!playback) {
+      img.onload = () => showSource(img, img.naturalWidth, img.naturalHeight);
+      img.onerror = () => {
+        imageState = "error";
+      };
+      try {
+        img.src = resolveAssetUrl(assetUrl);
+      } catch {
+        imageState = "error";
+      }
     }
 
     const dimAttrs = {
@@ -1387,6 +1411,8 @@
     void lastSelection;
     void imageState;
     void textEdit;
+    void shownIds;
+    void playback?.playing;
     const width = stageWidth;
     const height = stageHeight;
     if (fontLoaded) syncTextSizes();
@@ -1399,6 +1425,29 @@
     }
     rerenderAnnotations();
     rerenderSelection();
+  });
+
+  $effect(() => {
+    const status = playback?.status;
+    untrack(() => {
+      if (!playback || !stage) return;
+      if (status === "error") imageState = "error";
+      else if (status === "ready" && imageState !== "ready") {
+        showSource(playback.element, playback.element.videoWidth, playback.element.videoHeight);
+      }
+    });
+  });
+
+  $effect(() => {
+    void playback?.frame;
+    untrack(() => {
+      if (!playback || !stage) return;
+      imageLayer?.batchDraw();
+      const liveBlur = annotationStore.annotations.some(
+        (annotation) => annotation.geometry.kind === "blur" && isShown(annotation),
+      );
+      if (liveBlur) rerenderAnnotations();
+    });
   });
 
   $effect(() => {
@@ -1436,10 +1485,16 @@
 {#if imageState !== "ready"}
   <div class="image-status">
     {#if imageState === "error"}
-      <p role="alert">Could not load the screenshot. Close it and try capturing again.</p>
-      <button type="button" onclick={() => onCancel?.()}>Close screenshot</button>
+      <p role="alert">
+        {playback
+          ? "Could not play this recording. Close it and try opening it again."
+          : "Could not load the screenshot. Close it and try capturing again."}
+      </p>
+      <button type="button" onclick={() => onCancel?.()}>
+        {playback ? "Close recording" : "Close screenshot"}
+      </button>
     {:else}
-      <p role="status">Loading screenshot…</p>
+      <p role="status">{playback ? "Loading recording…" : "Loading screenshot…"}</p>
     {/if}
   </div>
 {/if}

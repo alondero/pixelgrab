@@ -25,12 +25,14 @@ use pixelgrab_contracts::{
         CopyShelfCardRequest, CopyShelfCardResponse, SaveShelfCardAsRequest,
         SaveShelfCardAsResponse, ShelfQueueSnapshot,
     },
-    CaptureDiagnostics, MonitorDescriptor, MonitorLayout, OpenPinRequest, PinAction,
-    PinActionOutcome, PinCommand, PinId, PinViewModel, PlatformError, PlatformErrorKind,
-    PlatformResult, RecordingStatus, ShelfId, ShelfPreferences, StartRecordingRequest,
+    CaptureDiagnostics, ExportVideoIntent, ExportVideoResult, MediaKind, MonitorDescriptor,
+    MonitorLayout, OpenPinRequest, PinAction, PinActionOutcome, PinCommand, PinId, PinViewModel,
+    PlatformError, PlatformErrorKind, PlatformResult, RecordingStatus, ShelfId, ShelfPreferences,
+    StartRecordingRequest, VideoEdit, VideoExportDestination, VideoExportProgress,
 };
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
+use crate::video_export::VideoExport;
 use crate::PixelGrabApp;
 
 use super::super::hotkey::{status_to_dto, HotkeyConflict};
@@ -547,7 +549,7 @@ pub fn open_revision_native<R: Runtime>(
         }
         return Err(PlatformError::new(
             PlatformErrorKind::InvalidSessionState,
-            "Finish or close the screenshot already open in the editor first.",
+            "Finish or close the capture already open in the editor first.",
         ));
     }
     let context = open_revision_context(app, payload)?;
@@ -596,6 +598,11 @@ pub fn open_revision_context(
 
 fn load_revision_context(app: &PixelGrabApp, shelf_id: &str) -> PlatformResult<RevisionContext> {
     let (entry, revision) = app.cache().acquire_editor_lock(shelf_id)?;
+    if entry.media_kind == MediaKind::Video {
+        return load_video_revision_context(app, &entry, revision).inspect_err(|_| {
+            app.cache().release_editor_lock(shelf_id);
+        });
+    }
     let source_path = app.cache().revision_source(shelf_id).filter(|_| {
         revision
             .as_ref()
@@ -625,9 +632,147 @@ fn load_revision_context(app: &PixelGrabApp, shelf_id: &str) -> PlatformResult<R
         png_path: source_path.unwrap_or_else(|| entry.png_path.clone()),
         revision,
         locks,
+        video: None,
         loader_status,
     };
     Ok(context)
+}
+
+fn load_video_revision_context(
+    app: &PixelGrabApp,
+    entry: &pixelgrab_contracts::CacheEntry,
+    revision: Option<RevisionMetadata>,
+) -> PlatformResult<RevisionContext> {
+    let source = app
+        .cache()
+        .video_revision_source(&entry.shelf_id)
+        .filter(|source| std::path::Path::new(&source.media_path).is_file())
+        .ok_or_else(|| PlatformError::new(PlatformErrorKind::Io, "video_source_missing"))?;
+    let previous = revision.filter(|scene| {
+        scene
+            .video
+            .as_ref()
+            .is_some_and(|edit| edit.duration_ms == source.duration_ms)
+    });
+    let rendered_from_lost_source =
+        previous.is_none() && app.cache().has_video_source_asset(&entry.shelf_id);
+    let revision = previous.unwrap_or_else(|| {
+        let mut scene = RevisionMetadata::empty(
+            entry.shelf_id.clone(),
+            entry.capture_id.clone(),
+            entry.bounds,
+            entry.size,
+        );
+        scene.metadata = entry.metadata.clone();
+        scene.video = Some(VideoEdit::whole(source.duration_ms));
+        scene
+    });
+    Ok(RevisionContext {
+        shelf_id: entry.shelf_id.clone(),
+        capture_id: entry.capture_id.clone(),
+        png_path: entry.png_path.clone(),
+        revision,
+        locks: app.cache().locks().owners_of(&entry.shelf_id),
+        video: Some(source),
+        loader_status: if rendered_from_lost_source {
+            RevisionLoaderStatus::FlatFallback
+        } else {
+            RevisionLoaderStatus::Full
+        },
+    })
+}
+
+#[tauri::command]
+pub async fn export_video_revision(
+    app: AppState<'_>,
+    payload: ExportVideoIntent,
+    handle: AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<IpcResponse<ExportVideoResult>, PlatformError> {
+    let target = if payload.destination == VideoExportDestination::File {
+        match choose_save_target(
+            handle.clone(),
+            window,
+            "edited-recording.mp4".to_string(),
+            MediaKind::Video,
+        )
+        .await
+        {
+            Ok(Some(target)) => Some(target),
+            Ok(None) => return Ok(IpcResponse::from_result(Ok(ExportVideoResult::Cancelled))),
+            Err(err) => return Ok(IpcResponse::from_result(Err(err))),
+        }
+    } else {
+        None
+    };
+    let exporter = app.video_export();
+    let recovery = exporter.clone();
+    let shelf_id = payload.shelf_id.clone();
+    let progress_handle = handle.clone();
+    let accepted = match exporter.accept(payload) {
+        Ok(accepted) => accepted,
+        Err(err) => return Ok(IpcResponse::from_result(Err(err))),
+    };
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        exporter.run(accepted, target.as_deref(), &mut |percent| {
+            let _ = progress_handle.emit(
+                "pixelgrab://video-export-progress",
+                VideoExportProgress {
+                    shelf_id: shelf_id.clone(),
+                    percent,
+                },
+            );
+        })
+    })
+    .await
+    .unwrap_or_else(|_| {
+        recovery.recover_after_panic();
+        Err(PlatformError::new(
+            PlatformErrorKind::Internal,
+            "video_export_worker_failed",
+        ))
+    });
+    Ok(IpcResponse::from_result(
+        result.map(|export| publish_video_export(&app, &handle, export)),
+    ))
+}
+
+pub fn publish_video_export<R: Runtime>(
+    app: &PixelGrabApp,
+    handle: &AppHandle<R>,
+    export: VideoExport,
+) -> ExportVideoResult {
+    let entry = match export {
+        VideoExport::Committed(entry) => *entry,
+        VideoExport::Saved(path) => {
+            return ExportVideoResult::Saved {
+                path: path.to_string_lossy().to_string(),
+            }
+        }
+        VideoExport::Cancelled => return ExportVideoResult::Cancelled,
+    };
+    let outcome = pixelgrab_contracts::CommitOutcome {
+        capture_id: entry.capture_id.clone(),
+        shelf_id: Some(entry.shelf_id.clone()),
+        png_path: Some(entry.png_path.clone()),
+        png_bytes: std::fs::metadata(&entry.png_path).map_or(0, |file| file.len()),
+        size_bytes: entry.size_bytes,
+        created_at_ms: entry.created_at_ms,
+    };
+    app.shelf_queue().add(entry, now_ms());
+    if let Some(window) = handle.get_webview_window("main") {
+        let _ = window.hide();
+    }
+    let snapshot = snapshot_with_position(app);
+    sync_shelf_window(handle, &snapshot);
+    emit_shelf_queue_updated(handle, snapshot);
+    ExportVideoResult::Committed { outcome }
+}
+
+#[tauri::command]
+pub fn cancel_video_export(app: AppState<'_>) -> IpcResponse<()> {
+    app.video_export().cancel();
+    IpcResponse::from_result(Ok(()))
 }
 
 /// Persist the in-progress editor scene to the source entry's
@@ -693,6 +838,12 @@ fn revision_source_pixels(
             format!("unknown shelf id: {}", shelf_id),
         )
     })?;
+    if source_entry.media_kind == MediaKind::Video {
+        return Err(PlatformError::new(
+            PlatformErrorKind::InvalidPayload,
+            "revision_source_is_a_video",
+        ));
+    }
     let source_path = app
         .cache()
         .revision_source(shelf_id)
@@ -887,6 +1038,12 @@ pub fn cancel_revision_native(
     app: &PixelGrabApp,
     shelf_id: &str,
 ) -> PlatformResult<CancelRevisionResult> {
+    if app.session().current_state() == pixelgrab_contracts::SessionState::RevisionCommitting {
+        return Err(PlatformError::new(
+            PlatformErrorKind::InvalidSessionState,
+            "revision_export_in_progress",
+        ));
+    }
     let result = if app.cache().has_editor_lock(shelf_id) {
         app.cache().release_editor_lock(shelf_id);
         app.session().cancel_session()?;
@@ -1092,12 +1249,25 @@ async fn save_copy_with_dialog(
     source: std::path::PathBuf,
     kind: pixelgrab_contracts::MediaKind,
 ) -> PlatformResult<Option<(std::path::PathBuf, u64)>> {
-    use tauri_plugin_dialog::DialogExt;
     let suggested = source
         .file_name()
         .and_then(|s| s.to_str())
         .map(str::to_string)
         .unwrap_or_else(|| format!("capture.{}", kind.file_extension()));
+    let Some(target) = choose_save_target(handle, window, suggested, kind).await? else {
+        return Ok(None);
+    };
+    let written = crate::shelf::delivery::save_delivery_file(&source, &target)?;
+    Ok(Some((target, written)))
+}
+
+async fn choose_save_target(
+    handle: AppHandle,
+    window: tauri::WebviewWindow,
+    suggested: String,
+    kind: MediaKind,
+) -> PlatformResult<Option<std::path::PathBuf>> {
+    use tauri_plugin_dialog::DialogExt;
     let chosen = tauri::async_runtime::spawn_blocking(move || {
         handle
             .dialog()
@@ -1109,14 +1279,13 @@ async fn save_copy_with_dialog(
     })
     .await
     .unwrap_or(None);
-    let Some(target) = chosen else {
-        return Ok(None);
-    };
-    let target = target
-        .into_path()
-        .map_err(|_| PlatformError::new(PlatformErrorKind::Io, "save_as_invalid_target"))?;
-    let written = crate::shelf::delivery::save_delivery_file(&source, &target)?;
-    Ok(Some((target, written)))
+    chosen
+        .map(|target| {
+            target
+                .into_path()
+                .map_err(|_| PlatformError::new(PlatformErrorKind::Io, "save_as_invalid_target"))
+        })
+        .transpose()
 }
 
 /// Save the active capture (crop + annotations) to a user-chosen

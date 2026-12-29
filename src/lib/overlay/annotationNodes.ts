@@ -23,10 +23,12 @@ export interface BlurSource {
   /** Image pixels per physical pixel (1 unless the image was downscaled). */
   scaleX: number;
   scaleY: number;
+  frame?: number;
 }
 
 const blurCache = new Map<string, HTMLCanvasElement>();
 const BLUR_CACHE_LIMIT = 48;
+let cachedFrame: number | undefined;
 /** Above this many pixels a live blur preview is skipped while dragging. */
 const LIVE_BLUR_PIXEL_BUDGET = 1_500_000;
 
@@ -37,6 +39,10 @@ function blurredCanvas(
   height: number,
   radius: number,
 ): HTMLCanvasElement | null {
+  if (source.frame !== cachedFrame) {
+    blurCache.clear();
+    cachedFrame = source.frame;
+  }
   const key = `${source.cropX},${source.cropY},${origin.x},${origin.y},${width},${height},${radius}`;
   const cached = blurCache.get(key);
   if (cached) return cached;

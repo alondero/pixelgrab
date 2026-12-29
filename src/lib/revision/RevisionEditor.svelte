@@ -1,10 +1,29 @@
 ﻿<script lang="ts">
   import { onMount } from "svelte";
-  import type { CacheEntryMetadata, RevisionContext, RevisionMetadata } from "$lib/ipc/types";
-  import { cancelRevision, commitRevision, saveCaptureAs, updateRevision } from "$lib/ipc/commands";
+  import { convertFileSrc } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
+  import type {
+    Annotation,
+    CacheEntryMetadata,
+    RevisionContext,
+    RevisionMetadata,
+    VideoExportDestination,
+    VideoExportProgress,
+  } from "$lib/ipc/types";
+  import {
+    cancelRevision,
+    cancelVideoExport,
+    commitRevision,
+    exportVideoRevision,
+    saveCaptureAs,
+    updateRevision,
+  } from "$lib/ipc/commands";
   import KonvaStage from "$lib/overlay/KonvaStage.svelte";
   import AnnotationToolbar from "$lib/annotation/AnnotationToolbar.svelte";
   import { annotationStore } from "$lib/annotation/store.svelte";
+  import VideoTimeline from "$lib/video/VideoTimeline.svelte";
+  import { createPlayback } from "$lib/video/playback.svelte";
+  import { clipIndexAt, isVisibleAt, startSpanAt } from "$lib/video/timeline";
 
   let {
     scene,
@@ -39,6 +58,24 @@
   let closeWhenIdle = $state(false);
   // svelte-ignore state_referenced_locally
   let handledCloseRequest = closeRequest;
+  // svelte-ignore state_referenced_locally
+  const playback = scene.video
+    ? createPlayback({
+        src: convertFileSrc(scene.video.mediaPath),
+        durationMs: scene.video.durationMs,
+        clips: () => annotationStore.clips,
+      })
+    : null;
+  const medium = playback ? "recording" : "screenshot";
+  let exportPercent = $state<number | null>(null);
+  const exporting = $derived(exportPercent !== null);
+  const isShown = (annotation: Annotation) =>
+    !playback || isVisibleAt(annotation, playback.timeMs, playback.durationMs);
+  const atCutSection = $derived(
+    playback !== null &&
+      !playback.playing &&
+      annotationStore.clips[clipIndexAt(annotationStore.clips, playback.timeMs)]?.removed === true,
+  );
 
   function metadataSnapshot(source: CacheEntryMetadata): CacheEntryMetadata {
     return {
@@ -51,7 +88,13 @@
   function revisionFingerprint(
     revision: Pick<
       RevisionMetadata,
-      "annotations" | "badgeCounter" | "activeTool" | "activeColor" | "activeStroke" | "metadata"
+      | "annotations"
+      | "badgeCounter"
+      | "activeTool"
+      | "activeColor"
+      | "activeStroke"
+      | "metadata"
+      | "video"
     >,
   ): string {
     return JSON.stringify({
@@ -61,6 +104,7 @@
       activeColor: revision.activeColor,
       activeStroke: revision.activeStroke,
       metadata: metadataSnapshot(revision.metadata),
+      video: revision.video,
     });
   }
 
@@ -99,6 +143,11 @@
   }
 
   function onWindowKeyDownCapture(event: KeyboardEvent): void {
+    if (exporting) {
+      event.stopPropagation();
+      if (event.key === "Escape") void cancelVideoExport();
+      return;
+    }
     if (detailsOpen && event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -138,6 +187,19 @@
 
   onMount(() => {
     annotationStore.loadScene(scene.revision);
+    if (playback) {
+      const { durationMs } = playback;
+      annotationStore.timeNewAnnotations(() =>
+        startSpanAt({ startMs: 0, endMs: durationMs }, playback.timeMs, durationMs),
+      );
+    }
+    const progress = playback
+      ? listen<VideoExportProgress>("pixelgrab://video-export-progress", (event) => {
+          if (busy && event.payload.shelfId === scene.shelfId) {
+            exportPercent = event.payload.percent;
+          }
+        })
+      : null;
     const syncSize = () => {
       if (!viewport) return;
       const w = viewport.clientWidth || window.innerWidth;
@@ -167,6 +229,8 @@
       if (savedTimer) clearTimeout(savedTimer);
       if (autosaveTimer) clearTimeout(autosaveTimer);
       annotationStore.reset();
+      playback?.dispose();
+      void progress?.then((unlisten) => unlisten());
     };
   });
 
@@ -194,6 +258,14 @@
       activeColor: annotationStore.color,
       activeStroke: annotationStore.stroke,
       metadata: metadata(),
+      ...(playback
+        ? {
+            video: {
+              durationMs: playback.durationMs,
+              clips: $state.snapshot(annotationStore.clips),
+            },
+          }
+        : {}),
     };
   }
 
@@ -241,7 +313,48 @@
     };
   });
 
+  function showSaved(): void {
+    saved = true;
+    savedTimer = setTimeout(() => {
+      saved = false;
+    }, 2800);
+  }
+
+  async function exportVideo(destination: VideoExportDestination): Promise<void> {
+    if (busy || annotationStore.draft) return;
+    playback?.pause();
+    busy = true;
+    saved = false;
+    if (savedTimer) clearTimeout(savedTimer);
+    lastError = null;
+    try {
+      const result = await exportVideoRevision({
+        shelfId: scene.shelfId,
+        revision: currentRevision(),
+        destination,
+      });
+      if (result.status === "err") {
+        lastError = "Could not export the video. Your edit is still here, so you can try again.";
+      } else if (result.data.status === "saved") {
+        showSaved();
+      } else if (result.data.status === "committed") {
+        if (result.data.outcome.shelfId) onCommitted(result.data.outcome.shelfId);
+        onClosed();
+      }
+    } catch {
+      lastError = "Could not export the video. Your edit is still here, so you can try again.";
+    } finally {
+      busy = false;
+      exportPercent = null;
+    }
+  }
+
+  function focusOnMount(node: HTMLElement) {
+    node.focus();
+  }
+
   async function onCommit(toClipboard = false): Promise<void> {
+    if (playback) return exportVideo(toClipboard ? "clipboard" : "shelf");
     if (busy || annotationStore.draft) return;
     busy = true;
     lastError = null;
@@ -310,6 +423,7 @@
   });
 
   async function onSaveAs(): Promise<void> {
+    if (playback) return exportVideo("file");
     if (busy || annotationStore.draft) return;
     busy = true;
     saved = false;
@@ -322,12 +436,7 @@
         suggestedFilename: `pixelgrab-${scene.captureId.slice(0, 8)}.png`,
       });
       if (result.status === "err") lastError = result.error.message;
-      else if (result.data.path) {
-        saved = true;
-        savedTimer = setTimeout(() => {
-          saved = false;
-        }, 2800);
-      }
+      else if (result.data.path) showSaved();
     } catch {
       lastError = "Could not save the screenshot. Please try again.";
     } finally {
@@ -336,8 +445,12 @@
   }
 </script>
 
-<section class="editor" data-testid="revision-editor" aria-label="Screenshot editor">
-  <header class="editor-bar">
+<section
+  class="editor"
+  data-testid="revision-editor"
+  aria-label={playback ? "Video editor" : "Screenshot editor"}
+>
+  <header class="editor-bar" inert={exporting}>
     <div class="bar-left" bind:this={detailsAnchor}>
       <button
         type="button"
@@ -394,7 +507,7 @@
           id="revision-details-popover"
           class="details-popover"
           role="dialog"
-          aria-label="Screenshot details"
+          aria-label="{playback ? 'Recording' : 'Screenshot'} details"
           data-testid="revision-details-popover"
         >
           <div class="popover-header">
@@ -407,7 +520,7 @@
               id="revision-title"
               data-testid="revision-title"
               type="text"
-              placeholder="Untitled screenshot"
+              placeholder="Untitled {medium}"
               bind:value={title}
             />
           </label>
@@ -436,7 +549,7 @@
     </div>
 
     <div class="bar-center">
-      <AnnotationToolbar visible embedded />
+      <AnnotationToolbar visible embedded editable={isShown} />
     </div>
 
     <div class="bar-right" aria-label="Export actions">
@@ -518,7 +631,7 @@
     </div>
   </header>
 
-  <div class="workspace-shell">
+  <div class="workspace-shell" inert={exporting}>
     <div class="workspace" bind:this={viewport} onwheel={onWorkspaceWheel}>
       <div class="canvas-center">
         <div class="stage-frame" style:width="{stageWidth}px" style:height="{stageHeight}px">
@@ -532,7 +645,12 @@
             onCommit={(target) => onCommit(target === "clipboard")}
             {onCancel}
             {onSaveAs}
+            {playback}
           />
+          {#if atCutSection}
+            <span class="cut-badge" data-testid="cut-badge">This section is cut from the video</span
+            >
+          {/if}
         </div>
       </div>
     </div>
@@ -600,7 +718,7 @@
         >
           <path d="M3.25 8.25L6.5 11.5L12.75 4.75" />
         </svg>
-        <span>Screenshot saved.</span>
+        <span>{playback ? "Video" : "Screenshot"} saved.</span>
       </div>
     {/if}
 
@@ -618,6 +736,35 @@
       </div>
     {/if}
   </div>
+
+  {#if playback}
+    <div inert={exporting}>
+      <VideoTimeline {playback} />
+    </div>
+  {/if}
+
+  {#if exportPercent !== null}
+    <div class="export-backdrop">
+      <div
+        class="export-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Exporting video"
+        data-testid="video-export-dialog"
+      >
+        <strong>Exporting video… {exportPercent}%</strong>
+        <progress max="100" value={exportPercent} aria-label="Export progress"></progress>
+        <button
+          type="button"
+          class="chrome-btn secondary"
+          use:focusOnMount
+          onclick={() => void cancelVideoExport()}
+        >
+          Cancel export
+        </button>
+      </div>
+    </div>
+  {/if}
 </section>
 
 <style>
@@ -876,6 +1023,50 @@
     box-shadow:
       0 20px 56px rgba(0, 0, 0, 0.58),
       0 0 0 1px rgba(255, 255, 255, 0.1);
+  }
+
+  .cut-badge {
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(18, 20, 26, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+    font-size: 0.75rem;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+
+  .export-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 60;
+    display: grid;
+    place-items: center;
+    background: rgba(10, 12, 17, 0.66);
+  }
+
+  .export-dialog {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: min(320px, calc(100vw - 40px));
+    padding: 18px;
+    border-radius: 11px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: #1a1d25;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+    font-size: 0.86rem;
+    font-variant-numeric: tabular-nums;
+    box-sizing: border-box;
+  }
+
+  .export-dialog progress {
+    width: 100%;
+    accent-color: #7c82ff;
   }
 
   .canvas-hud {

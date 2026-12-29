@@ -381,7 +381,7 @@ impl SessionOrchestrator {
         if self.is_busy() {
             return Err(PlatformError::new(
                 PlatformErrorKind::InvalidSessionState,
-                "Finish the current screenshot before editing another.",
+                "Finish the current capture before editing another.",
             ));
         }
         self.request_transition(SessionTransition {
@@ -398,6 +398,13 @@ impl SessionOrchestrator {
         self.request_transition(SessionTransition {
             to: SessionState::RevisionCommitting,
             reason: SessionTransitionReason::RevisionCommitRequested,
+        })
+    }
+
+    pub fn resume_revision(&self) -> PlatformResult<()> {
+        self.request_transition(SessionTransition {
+            to: SessionState::Reopening,
+            reason: SessionTransitionReason::RevisionResumed,
         })
     }
 

@@ -21,6 +21,7 @@ pub mod session;
 pub mod shelf;
 pub mod singleton;
 pub mod tray;
+pub mod video_export;
 
 #[cfg(any(test, feature = "synthetic"))]
 pub use platform::synthetic;
@@ -43,6 +44,7 @@ use crate::preferences::PreferencesStore;
 use crate::recording::RecordingOrchestrator;
 use crate::session::SessionState;
 use crate::shelf::queue::ShelfQueueEngine;
+use crate::video_export::VideoExportOrchestrator;
 
 /// How often the background shelf ticker expires cards. The frontend
 /// also drives its own tick from `requestAnimationFrame` for visual
@@ -62,6 +64,7 @@ pub struct PixelGrabApp {
     session: Arc<SessionOrchestrator>,
     cache: Arc<Cache>,
     recording: Arc<RecordingOrchestrator>,
+    video_export: VideoExportOrchestrator,
     /// Shelf queue engine. The queue mirrors the cache for
     /// list-ordering and timer purposes; the cache still owns
     /// durability and the lock registry.
@@ -122,6 +125,8 @@ impl PixelGrabApp {
             cache.clone(),
             session.clone(),
         ));
+        let video_export =
+            VideoExportOrchestrator::new(platform.clone(), cache.clone(), session.clone());
         let pin_registry = Arc::new(PinRegistry::new(Arc::new(
             crate::pin::lock::CachePinLockProvider::new((*cache).clone()),
         )));
@@ -136,6 +141,7 @@ impl PixelGrabApp {
             session,
             cache,
             recording,
+            video_export,
             shelf_queue,
             preferences,
             cache_policy,
@@ -160,6 +166,8 @@ impl PixelGrabApp {
             cache.clone(),
             session.clone(),
         ));
+        let video_export =
+            VideoExportOrchestrator::new(platform.clone(), cache.clone(), session.clone());
         let shelf_queue = Arc::new(ShelfQueueEngine::default());
         let preferences = Arc::new(PreferencesStore::new());
         let cache_policy = Arc::new(CachePolicyStore::new());
@@ -172,6 +180,7 @@ impl PixelGrabApp {
             session,
             cache,
             recording,
+            video_export,
             shelf_queue,
             preferences,
             cache_policy,
@@ -201,6 +210,10 @@ impl PixelGrabApp {
     /// Handle to the video-recording orchestrator.
     pub fn recording(&self) -> Arc<RecordingOrchestrator> {
         self.recording.clone()
+    }
+
+    pub fn video_export(&self) -> VideoExportOrchestrator {
+        self.video_export.clone()
     }
 
     /// Handle to the shelf queue engine. Tracer 08 moved the
@@ -498,6 +511,8 @@ pub fn run() {
             ipc::get_active_revision,
             ipc::update_revision,
             ipc::commit_revision,
+            ipc::export_video_revision,
+            ipc::cancel_video_export,
             ipc::cancel_revision,
         ])
         .build(tauri::generate_context!())

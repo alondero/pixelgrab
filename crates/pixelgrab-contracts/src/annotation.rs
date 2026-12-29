@@ -220,9 +220,15 @@ pub struct Annotation {
     /// mirrors the editor store 1:1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub span: Option<TimeSpan>,
 }
 
 impl Annotation {
+    pub fn visible_at(&self, time_ms: u64) -> bool {
+        self.span.map_or(true, |span| span.contains(time_ms))
+    }
+
     /// Build a straight line annotation.
     pub fn line(
         id: AnnotationId,
@@ -239,6 +245,7 @@ impl Annotation {
             stroke,
             z_order,
             number: None,
+            span: None,
         }
     }
 
@@ -258,6 +265,7 @@ impl Annotation {
             stroke,
             z_order,
             number: None,
+            span: None,
         }
     }
 
@@ -276,6 +284,7 @@ impl Annotation {
             stroke: AnnotationStroke::Medium,
             z_order,
             number: None,
+            span: None,
         }
     }
 
@@ -294,6 +303,7 @@ impl Annotation {
             stroke,
             z_order,
             number: None,
+            span: None,
         }
     }
 
@@ -313,6 +323,7 @@ impl Annotation {
             stroke,
             z_order,
             number: None,
+            span: None,
         }
     }
 
@@ -332,6 +343,7 @@ impl Annotation {
             stroke,
             z_order,
             number: None,
+            span: None,
         }
     }
 
@@ -352,6 +364,7 @@ impl Annotation {
             stroke,
             z_order,
             number: Some(number),
+            span: None,
         }
     }
 
@@ -372,6 +385,7 @@ impl Annotation {
             stroke,
             z_order,
             number: None,
+            span: None,
         }
     }
 
@@ -394,12 +408,14 @@ impl Annotation {
             stroke: AnnotationStroke::Medium,
             z_order,
             number: None,
+            span: None,
         }
     }
 }
 
 pub use crate::coordinate::{PhysicalPoint, PhysicalSize};
 use crate::raster;
+use crate::video_edit::TimeSpan;
 
 /// Flatten a list of annotations into the source RGBA buffer in
 /// deterministic z-order. Returns the annotated RGBA. The buffer is

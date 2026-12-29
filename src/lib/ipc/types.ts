@@ -405,6 +405,46 @@ export interface Annotation {
   stroke: AnnotationStroke;
   zOrder: number;
   number?: number;
+  span?: TimeSpan;
+}
+
+export interface TimeSpan {
+  startMs: number;
+  endMs: number;
+}
+
+export interface VideoClip {
+  startMs: number;
+  endMs: number;
+  removed: boolean;
+}
+
+export interface VideoEdit {
+  durationMs: number;
+  clips: VideoClip[];
+}
+
+export interface VideoRevisionSource {
+  mediaPath: string;
+  durationMs: number;
+}
+
+export type VideoExportDestination = "shelf" | "clipboard" | "file";
+
+export interface ExportVideoIntent {
+  shelfId: string;
+  revision: RevisionMetadata;
+  destination: VideoExportDestination;
+}
+
+export type ExportVideoResult =
+  | { status: "committed"; outcome: CommitRevisionResult["outcome"] }
+  | { status: "saved"; path: string }
+  | { status: "cancelled" };
+
+export interface VideoExportProgress {
+  shelfId: string;
+  percent: number;
 }
 
 export type AnnotationTool = "select" | AnnotationKind;
@@ -542,6 +582,7 @@ export interface RevisionMetadata {
   activeStroke: AnnotationStroke;
   /** User-authored metadata (title / note / tags). */
   metadata: CacheEntryMetadata;
+  video?: VideoEdit;
 }
 
 /**
@@ -562,6 +603,7 @@ export interface RevisionContext {
   locks: LockOwner[];
   /** Stable diagnostic label describing the loader's path. */
   loaderStatus: RevisionLoaderStatus;
+  video?: VideoRevisionSource;
 }
 
 /** Diagnostic label describing how the revision was resolved. */

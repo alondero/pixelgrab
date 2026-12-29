@@ -271,7 +271,7 @@
   },
   "src-tauri/src/platform/windows/recording.rs": {
     "rust/no-comments": {
-      "count": 146
+      "count": 137
     }
   },
   "src-tauri/src/platform/windows/shell.rs": {

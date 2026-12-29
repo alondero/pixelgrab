@@ -54,7 +54,7 @@
         revisionScene = response.data;
       }
     } catch {
-      pendingError = "Could not check for an open screenshot. Please try again.";
+      pendingError = "Could not check for an open edit. Please try again.";
     }
   }
 

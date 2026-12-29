@@ -34,6 +34,7 @@ use serde::{Deserialize, Serialize};
 use crate::annotation::{Annotation, AnnotationColor, AnnotationStroke};
 use crate::cache::{CacheEntryMetadata, ShelfId};
 use crate::coordinate::{PhysicalBounds, PhysicalSize};
+use crate::video_edit::{VideoEdit, VideoRevisionSource};
 use crate::CaptureId;
 
 /// Current `revision.json` schema version. Bumped when the wire
@@ -89,6 +90,8 @@ pub struct RevisionMetadata {
     /// session starts with the same author-visible labels.
     #[serde(default)]
     pub metadata: CacheEntryMetadata,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<VideoEdit>,
 }
 
 /// Active draw tool. Mirrors the frontend's `AnnotationTool` enum
@@ -141,6 +144,7 @@ impl RevisionMetadata {
             active_color: AnnotationColor::Red,
             active_stroke: AnnotationStroke::Medium,
             metadata: CacheEntryMetadata::default(),
+            video: None,
         }
     }
 
@@ -174,6 +178,7 @@ impl RevisionMetadata {
             active_color: self.active_color,
             active_stroke: self.active_stroke,
             metadata: self.metadata.clone(),
+            video: self.video.clone().filter(VideoEdit::is_valid),
         }
     }
 }
@@ -203,6 +208,8 @@ pub struct RevisionContext {
     /// surface a "reduced editability" hint when the sidecar was
     /// missing or unparseable.
     pub loader_status: RevisionLoaderStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<VideoRevisionSource>,
 }
 
 /// Stable diagnostic label describing how the revision metadata was
@@ -308,6 +315,7 @@ mod tests {
                 crate::cache::LockOwner::Editor,
             ],
             loader_status: RevisionLoaderStatus::Full,
+            video: None,
         };
         let json = serde_json::to_string(&ctx).expect("serialize");
         assert!(json.contains("\"shelfId\":\"shelf-1\""));

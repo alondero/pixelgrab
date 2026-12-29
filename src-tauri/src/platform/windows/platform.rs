@@ -12,6 +12,7 @@
 //! All clipboard bytes are derived from a single flattened RGBA buffer so
 //! the PNG and the bitmap never disagree about pixel values.
 
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -20,7 +21,8 @@ use pixelgrab_contracts::{
     capture::{CaptureRequest, CaptureResolution},
     coordinate::{PhysicalBounds, PhysicalSize},
     monitor::MonitorLayout,
-    PlatformError, PlatformErrorKind, PlatformResult, RecordingRequest,
+    PlatformError, PlatformErrorKind, PlatformResult, RecordingRequest, RecordingResult,
+    VideoRenderRequest,
 };
 
 use super::super::contract::{PixelGrabPlatform, RecordingSession};
@@ -184,6 +186,14 @@ impl PixelGrabPlatform for WindowsPlatform {
         request: &RecordingRequest,
     ) -> PlatformResult<Box<dyn RecordingSession>> {
         super::recording::start_recording(request.clone())
+    }
+
+    fn render_video(
+        &self,
+        request: &VideoRenderRequest,
+        on_progress: &mut dyn FnMut(u8) -> ControlFlow<()>,
+    ) -> PlatformResult<Option<RecordingResult>> {
+        super::video_render::render_video(request, on_progress)
     }
 }
 

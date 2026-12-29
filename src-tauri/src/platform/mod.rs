@@ -12,6 +12,8 @@ pub mod recording_synthetic;
 #[cfg(any(test, feature = "synthetic"))]
 pub mod synthetic;
 
+pub mod yuv;
+
 #[cfg(target_os = "windows")]
 pub mod windows;
 

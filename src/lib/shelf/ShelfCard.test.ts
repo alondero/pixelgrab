@@ -42,7 +42,7 @@ describe("ShelfCard media badge", () => {
 describe("ShelfCard video actions", () => {
   const video = () => card({ mediaKind: "video", mediaPath: "capture.mp4", durationMs: 3_000 });
 
-  it("offers Open, Copy and Save as MP4 on a video card, without Pin or Edit", () => {
+  it("offers Open, Copy, Save as MP4 and Edit on a video card, without Pin", () => {
     const { getByTestId, queryByTestId } = render(ShelfCard, { card: video(), nowMs: 0 });
     expect(getByTestId("shelf-open").getAttribute("aria-label")).toBe(
       "Open video in default player",
@@ -50,7 +50,7 @@ describe("ShelfCard video actions", () => {
     expect(getByTestId("shelf-copy").getAttribute("aria-label")).toBe("Copy video file");
     expect(getByTestId("shelf-save-as").getAttribute("aria-label")).toBe("Save video as MP4");
     expect(queryByTestId("shelf-pin")).toBeNull();
-    expect(queryByTestId("shelf-edit")).toBeNull();
+    expect(getByTestId("shelf-edit").getAttribute("aria-label")).toBe("Edit video");
   });
 
   it("keeps Pin and Edit on a still capture and offers no Open", () => {
@@ -71,7 +71,7 @@ describe("ShelfCard video actions", () => {
     expect(onEdit).not.toHaveBeenCalled();
   });
 
-  it("opens a video with Enter and ignores the pin shortcut", async () => {
+  it("plays a video with Enter, edits it with E and ignores the pin shortcut", async () => {
     const onOpen = vi.fn();
     const onPin = vi.fn();
     const onEdit = vi.fn();
@@ -86,8 +86,8 @@ describe("ShelfCard video actions", () => {
     await fireEvent.keyDown(region, { key: "Enter" });
     await fireEvent.keyDown(region, { key: "p" });
     await fireEvent.keyDown(region, { key: "e" });
-    expect(onOpen).toHaveBeenCalledTimes(2);
+    expect(onOpen).toHaveBeenCalledTimes(1);
     expect(onPin).not.toHaveBeenCalled();
-    expect(onEdit).not.toHaveBeenCalled();
+    expect(onEdit).toHaveBeenCalledTimes(1);
   });
 });

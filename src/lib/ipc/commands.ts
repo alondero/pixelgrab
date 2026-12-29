@@ -13,6 +13,8 @@ import type {
   CopyShelfCardResponse,
   DismissCacheEntryRequest,
   DismissCacheEntryResponse,
+  ExportVideoIntent,
+  ExportVideoResult,
   HotkeyBindingsDto,
   HotkeyRegistryStatusDto,
   HoverShelfCardRequest,
@@ -225,4 +227,14 @@ export async function cancelRevision(
   payload: CancelRevisionIntent,
 ): Promise<IpcResponse<CancelRevisionResult>> {
   return invoke<IpcResponse<CancelRevisionResult>>("cancel_revision", { payload });
+}
+
+export async function exportVideoRevision(
+  payload: ExportVideoIntent,
+): Promise<IpcResponse<ExportVideoResult>> {
+  return invoke<IpcResponse<ExportVideoResult>>("export_video_revision", { payload });
+}
+
+export async function cancelVideoExport(): Promise<IpcResponse<void>> {
+  return invoke<IpcResponse<void>>("cancel_video_export");
 }
