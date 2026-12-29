@@ -70,8 +70,8 @@ tools, the shortcuts and the export rules.
 - `RevisionEditor` gains a timeline when the scene has a video. The stage draws
   the `<video>` element and shows, selects and hits only annotations visible at
   the playhead. Selection survives scrubbing so timing can be set from another
-  moment, but Delete, nudge, duplicate and Select all act only on what is shown.
-  Drawing pauses playback.
+  moment, but Delete, nudge, duplicate, reorder, restyle and Select all act only
+  on what is shown. Drawing pauses playback.
 - A new annotation runs from the playhead to the end. `[` and `]` start or end
   the selected annotation, or the last one drawn, at the playhead.
 - Playback skips removed clips. Seeking into one while paused shows the footage

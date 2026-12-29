@@ -921,14 +921,16 @@
       }
       if (key === "[" || key === "{") {
         event.preventDefault();
-        if (event.shiftKey) annotationStore.sendToBackSelection();
-        else annotationStore.lowerSelection();
+        if (shownSelection().length === 0) return;
+        if (event.shiftKey) annotationStore.sendToBackSelection(isShown);
+        else annotationStore.lowerSelection(isShown);
         return;
       }
       if (key === "]" || key === "}") {
         event.preventDefault();
-        if (event.shiftKey) annotationStore.bringToFrontSelection();
-        else annotationStore.raiseSelection();
+        if (shownSelection().length === 0) return;
+        if (event.shiftKey) annotationStore.bringToFrontSelection(isShown);
+        else annotationStore.raiseSelection(isShown);
         return;
       }
       if (key === "c" && lastSelection) {

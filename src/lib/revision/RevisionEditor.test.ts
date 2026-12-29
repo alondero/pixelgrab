@@ -441,6 +441,29 @@ describe("RevisionEditor for a recording", () => {
     ]);
   });
 
+  it("restyles a selected annotation only while it is on screen", async () => {
+    const context = videoContext();
+    context.revision.annotations = [
+      {
+        id: 1,
+        geometry: { kind: "arrow", tail: { x: 0, y: 0 }, tip: { x: 9, y: 9 } },
+        color: "red",
+        stroke: "medium",
+        zOrder: 1,
+        span: { startMs: 5_000, endMs: 8_000 },
+      },
+    ];
+    render(RevisionEditor, { scene: context });
+    annotationStore.selectOnly(1);
+    await fireEvent.click(screen.getByTestId("color-green"));
+    expect(annotationStore.annotations[0].color).toBe("red");
+    expect(annotationStore.color).toBe("green");
+    await fireEvent.click(screen.getByRole("button", { name: "Whole video" }));
+    await fireEvent.click(screen.getByTestId("color-blue"));
+    expect(annotationStore.annotations[0].color).toBe("blue");
+    expect(annotationStore.color).toBe("green");
+  });
+
   it("persists cuts with the scene and leaves an untouched recording alone", async () => {
     vi.useFakeTimers();
     try {

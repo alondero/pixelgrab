@@ -3,6 +3,7 @@
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import type {
+    Annotation,
     CacheEntryMetadata,
     RevisionContext,
     RevisionMetadata,
@@ -22,7 +23,7 @@
   import { annotationStore } from "$lib/annotation/store.svelte";
   import VideoTimeline from "$lib/video/VideoTimeline.svelte";
   import { createPlayback } from "$lib/video/playback.svelte";
-  import { clipIndexAt, startSpanAt } from "$lib/video/timeline";
+  import { clipIndexAt, isVisibleAt, startSpanAt } from "$lib/video/timeline";
 
   let {
     scene,
@@ -68,6 +69,8 @@
   const medium = playback ? "recording" : "screenshot";
   let exportPercent = $state<number | null>(null);
   const exporting = $derived(exportPercent !== null);
+  const isShown = (annotation: Annotation) =>
+    !playback || isVisibleAt(annotation, playback.timeMs, playback.durationMs);
   const atCutSection = $derived(
     playback !== null &&
       !playback.playing &&
@@ -546,7 +549,7 @@
     </div>
 
     <div class="bar-center">
-      <AnnotationToolbar visible embedded />
+      <AnnotationToolbar visible embedded editable={isShown} />
     </div>
 
     <div class="bar-right" aria-label="Export actions">

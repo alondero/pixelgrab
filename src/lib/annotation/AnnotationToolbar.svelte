@@ -1,12 +1,18 @@
 <script lang="ts">
   import { annotationStore } from "./store.svelte";
-  import type { AnnotationColor, AnnotationStroke, AnnotationTool } from "$lib/ipc/types";
+  import type {
+    Annotation,
+    AnnotationColor,
+    AnnotationStroke,
+    AnnotationTool,
+  } from "$lib/ipc/types";
 
   interface Props {
     visible?: boolean;
     embedded?: boolean;
+    editable?: (annotation: Annotation) => boolean;
   }
-  let { visible = true, embedded = false }: Props = $props();
+  let { visible = true, embedded = false, editable = () => true }: Props = $props();
 
   type ToolDef = { id: AnnotationTool; label: string; key: string };
   const TOOLS: ToolDef[] = [
@@ -38,8 +44,8 @@
     { id: "thick", label: "Large", px: 8 },
   ];
 
-  const selectionColor = $derived(annotationStore.selectionColor());
-  const selectionStroke = $derived(annotationStore.selectionStroke());
+  const selectionColor = $derived(annotationStore.selectionColor(editable));
+  const selectionStroke = $derived(annotationStore.selectionStroke(editable));
   const activeColor = $derived(selectionColor === null ? annotationStore.color : selectionColor);
   const activeStroke = $derived(
     selectionStroke === null ? annotationStore.stroke : selectionStroke,
@@ -49,10 +55,10 @@
     annotationStore.setTool(tool);
   }
   function selectColor(color: AnnotationColor) {
-    annotationStore.applyColorToSelection(color);
+    annotationStore.applyColorToSelection(color, editable);
   }
   function selectStroke(stroke: AnnotationStroke) {
-    annotationStore.applyStrokeToSelection(stroke);
+    annotationStore.applyStrokeToSelection(stroke, editable);
   }
   function runUndo() {
     annotationStore.undo();
