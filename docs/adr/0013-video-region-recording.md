@@ -157,7 +157,8 @@ of a recording), and a video entry without its media path is an error.
 - **Save As**: the dialog filters to MP4, and the file is copied to a hidden
   sibling and renamed into place, so a failure never leaves a truncated file.
 - **Drag**: file formats only (ADR-0006).
-- Pin and Edit are hidden on video cards.
+- Pin is hidden on video cards. Edit opens the video editor
+  ([ADR-0024](0024-video-editing.md)).
 
 ## Consequences
 

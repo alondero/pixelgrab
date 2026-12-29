@@ -233,7 +233,7 @@ export function createShelfController(onEdit?: (context: RevisionContext) => voi
       },
       onPin: handleAction("Could not pin the screenshot. Try again.", actions.onPin),
       onOpen: handleAction("Could not open the video. Try again.", actions.onOpen),
-      onEdit: handleAction("Could not open the screenshot. Try again.", actions.onEdit),
+      onEdit: handleAction("Could not open the editor. Try again.", actions.onEdit),
       onDrag: handleAction("Could not share the screenshot. Try Copy instead.", actions.onDrag),
     },
     start,

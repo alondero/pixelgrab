@@ -8,6 +8,7 @@
 //! stays platform-neutral: the same `MonitorLayout` + capture request
 //! produces the same bounds + asset URL through either adapter.
 
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -17,7 +18,8 @@ use pixelgrab_contracts::{
     coordinate::{PhysicalBounds, PhysicalSize},
     drag::{DragRequest, DragResult},
     monitor::{MonitorDescriptor, MonitorLayout},
-    PlatformError, PlatformErrorKind, PlatformResult, RecordingRequest, VIDEO_MIN_DIMENSION,
+    PlatformError, PlatformErrorKind, PlatformResult, RecordingRequest, RecordingResult,
+    VideoRenderRequest, VIDEO_MIN_DIMENSION,
 };
 use pixelgrab_test_support::capture::FramePattern;
 use pixelgrab_test_support::layout::SyntheticMonitorLayout;
@@ -25,7 +27,7 @@ use uuid::Uuid;
 
 use super::contract::{PixelGrabPlatform, RecordingSession};
 use super::drag_synthetic::SyntheticDragSource;
-use super::recording_synthetic::SyntheticRecordingSession;
+use super::recording_synthetic::{render_synthetic_video, SyntheticRecordingSession};
 
 /// The synthetic platform. Holds the test layout, the synthetic capture, and
 /// a path to the isolated filesystem root under which PNGs are written.
@@ -55,6 +57,9 @@ struct SyntheticPlatformState {
     clipboard_images: Mutex<Vec<(Vec<u8>, PhysicalSize)>>,
     /// Files handed to the default application, oldest first.
     opened_files: Mutex<Vec<PathBuf>>,
+    video_renders: Mutex<Vec<VideoRenderRequest>>,
+    video_render_failure: Mutex<Option<PlatformError>>,
+    clipboard_file_failure: Mutex<Option<PlatformError>>,
 }
 
 impl SyntheticPlatform {
@@ -73,6 +78,9 @@ impl SyntheticPlatform {
                 clipboard_files: Mutex::new(Vec::new()),
                 clipboard_images: Mutex::new(Vec::new()),
                 opened_files: Mutex::new(Vec::new()),
+                video_renders: Mutex::new(Vec::new()),
+                video_render_failure: Mutex::new(None),
+                clipboard_file_failure: Mutex::new(None),
             }),
         }
     }
@@ -142,6 +150,18 @@ impl SyntheticPlatform {
     /// Files opened through `open_file`, oldest first.
     pub fn opened_files(&self) -> Vec<PathBuf> {
         self.inner.opened_files.lock().clone()
+    }
+
+    pub fn video_renders(&self) -> Vec<VideoRenderRequest> {
+        self.inner.video_renders.lock().clone()
+    }
+
+    pub fn fail_next_video_render(&self, error: PlatformError) {
+        *self.inner.video_render_failure.lock() = Some(error);
+    }
+
+    pub fn fail_next_file_clipboard(&self, error: PlatformError) {
+        *self.inner.clipboard_file_failure.lock() = Some(error);
     }
 
     /// Borrow the synthetic drag source. Tests use this to install a
@@ -309,6 +329,18 @@ impl PixelGrabPlatform for SyntheticPlatform {
         Ok(Box::new(SyntheticRecordingSession::start(request.clone())?))
     }
 
+    fn render_video(
+        &self,
+        request: &VideoRenderRequest,
+        on_progress: &mut dyn FnMut(u8) -> ControlFlow<()>,
+    ) -> PlatformResult<Option<RecordingResult>> {
+        self.inner.video_renders.lock().push(request.clone());
+        if let Some(error) = self.inner.video_render_failure.lock().take() {
+            return Err(error);
+        }
+        render_synthetic_video(request, on_progress)
+    }
+
     fn write_png(
         &self,
         capture_id: &str,
@@ -400,6 +432,9 @@ impl PixelGrabPlatform for SyntheticPlatform {
     }
 
     fn publish_file_clipboard(&self, path: &Path) -> PlatformResult<()> {
+        if let Some(error) = self.inner.clipboard_file_failure.lock().take() {
+            return Err(error);
+        }
         require_file(path)?;
         self.inner.clipboard_files.lock().push(path.to_path_buf());
         Ok(())

@@ -80,3 +80,17 @@ fn tauri_config_points_overlay_at_overlay_entrypoint() {
         Some("overlay.html")
     );
 }
+
+#[test]
+fn content_policy_lets_the_video_editor_play_cached_recordings() {
+    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let raw = std::fs::read_to_string(manifest_dir.join("tauri.conf.json")).unwrap();
+    let config: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let policy = config["app"]["security"]["csp"].as_str().unwrap();
+    let media = policy
+        .split(';')
+        .map(str::trim)
+        .find(|directive| directive.starts_with("media-src"))
+        .expect("media-src directive");
+    assert!(media.contains("asset:") && media.contains("http://asset.localhost"));
+}

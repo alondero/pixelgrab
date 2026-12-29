@@ -23,6 +23,7 @@ export interface BlurSource {
   /** Image pixels per physical pixel (1 unless the image was downscaled). */
   scaleX: number;
   scaleY: number;
+  frame?: number;
 }
 
 const blurCache = new Map<string, HTMLCanvasElement>();
@@ -37,7 +38,7 @@ function blurredCanvas(
   height: number,
   radius: number,
 ): HTMLCanvasElement | null {
-  const key = `${source.cropX},${source.cropY},${origin.x},${origin.y},${width},${height},${radius}`;
+  const key = `${source.frame ?? "still"},${source.cropX},${source.cropY},${origin.x},${origin.y},${width},${height},${radius}`;
   const cached = blurCache.get(key);
   if (cached) return cached;
   let canvas: HTMLCanvasElement;

@@ -113,7 +113,10 @@
     } else if (event.key === "Delete") {
       event.preventDefault();
       onDismiss(card.shelfId);
-    } else if (event.key === "Enter" || key === "e") {
+    } else if (key === "e") {
+      event.preventDefault();
+      onEdit(card);
+    } else if (event.key === "Enter") {
       event.preventDefault();
       activate();
     }
@@ -254,16 +257,16 @@
       >
         Pin
       </button>
-      <button
-        type="button"
-        class="action"
-        data-testid="shelf-edit"
-        aria-label="Reopen card for editing"
-        onclick={() => onEdit(card)}
-      >
-        Edit
-      </button>
     {/if}
+    <button
+      type="button"
+      class="action"
+      data-testid="shelf-edit"
+      aria-label={isVideo ? "Edit video" : "Reopen card for editing"}
+      onclick={() => onEdit(card)}
+    >
+      Edit
+    </button>
     <button
       type="button"
       class="dismiss"

@@ -222,7 +222,7 @@
     <div class="group color-group" data-testid="color-group" aria-label="Color">
       <span
         class="state-pill"
-        class:sr-only={selectionColor === null}
+        class:sr-only={embedded || selectionColor === null}
         data-testid="color-state"
         data-state={selectionColor === "mixed"
           ? "mixed"
@@ -258,7 +258,7 @@
     <div class="group stroke-group" data-testid="stroke-group" aria-label="Size">
       <span
         class="state-pill"
-        class:sr-only={selectionStroke === null}
+        class:sr-only={embedded || selectionStroke === null}
         data-testid="stroke-state"
         data-state={selectionStroke === "mixed"
           ? "mixed"

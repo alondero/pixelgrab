@@ -26,6 +26,7 @@ pub mod revision;
 pub mod session;
 pub mod shelf_preferences;
 pub mod shelf_queue;
+pub mod video_edit;
 
 pub use annotation::{
     flatten_annotations, paint_annotation, Annotation, AnnotationColor, AnnotationGeometry,
@@ -92,4 +93,8 @@ pub use shelf_queue::{
     CopyShelfCardRequest, CopyShelfCardResponse, OpenShelfMediaRequest, SaveShelfCardAsRequest,
     SaveShelfCardAsResponse, ShelfQueueCard, ShelfQueueSnapshot, ShelfTimerConfig, ShelfTimerState,
     DEFAULT_CARD_LIFETIME_MS, DEFAULT_HOVER_GRACE_MS, MAX_VISIBLE_CARDS,
+};
+pub use video_edit::{
+    ExportVideoIntent, ExportVideoResult, PlannedFrame, TimeSpan, VideoClip, VideoEdit,
+    VideoExportDestination, VideoExportProgress, VideoRenderRequest, VideoRevisionSource,
 };

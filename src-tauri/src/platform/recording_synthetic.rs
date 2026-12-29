@@ -1,11 +1,12 @@
 //! Deterministic synthetic video-recording session used by CI.
 
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 
 use parking_lot::Mutex;
 use pixelgrab_contracts::{
-    PlatformError, PlatformErrorKind, PlatformResult, RecordingRequest, RecordingResult,
-    RecordingState,
+    flatten_annotations, PhysicalSize, PlatformError, PlatformErrorKind, PlatformResult,
+    RecordingRequest, RecordingResult, RecordingState, VideoRenderRequest, HNS_PER_SECOND,
 };
 
 use super::contract::RecordingSession;
@@ -80,14 +81,7 @@ impl RecordingSession for SyntheticRecordingSession {
     fn stop(self: Box<Self>) -> PlatformResult<RecordingResult> {
         *self.state.lock() = RecordingState::Stopped;
 
-        let mut mp4 = Vec::new();
-        mp4.extend_from_slice(&[0, 0, 0, 0x18]);
-        mp4.extend_from_slice(b"ftypisom");
-        mp4.extend_from_slice(&0x200u32.to_be_bytes());
-        mp4.extend_from_slice(b"isomiso2avc1mp41");
-        mp4.extend_from_slice(b"pixelgrab-synthetic-recording\0");
-        mp4.extend_from_slice(&self.request.region.size.width.to_be_bytes());
-        mp4.extend_from_slice(&self.request.region.size.height.to_be_bytes());
+        let mp4 = synthetic_mp4(self.request.region.size);
         std::fs::write(&self.request.output_path, &mp4).map_err(|err| {
             PlatformError::new(
                 PlatformErrorKind::Io,
@@ -96,7 +90,7 @@ impl RecordingSession for SyntheticRecordingSession {
         })?;
 
         let size = self.request.region.size;
-        let png = encode_thumbnail_png(size.width, size.height)?;
+        let png = encode_png(&synthetic_frame(size), size.width, size.height)?;
         let thumbnail_path = self.thumbnail_path();
         std::fs::write(&thumbnail_path, png).map_err(|err| {
             PlatformError::new(
@@ -139,7 +133,72 @@ impl Drop for SyntheticRecordingSession {
     }
 }
 
-fn encode_thumbnail_png(width: u32, height: u32) -> PlatformResult<Vec<u8>> {
+fn synthetic_mp4(size: PhysicalSize) -> Vec<u8> {
+    let mut mp4 = Vec::new();
+    mp4.extend_from_slice(&[0, 0, 0, 0x18]);
+    mp4.extend_from_slice(b"ftypisom");
+    mp4.extend_from_slice(&0x200u32.to_be_bytes());
+    mp4.extend_from_slice(b"isomiso2avc1mp41");
+    mp4.extend_from_slice(b"pixelgrab-synthetic-recording\0");
+    mp4.extend_from_slice(&size.width.to_be_bytes());
+    mp4.extend_from_slice(&size.height.to_be_bytes());
+    mp4
+}
+
+fn synthetic_frame(size: PhysicalSize) -> Vec<u8> {
+    (0..size.height)
+        .flat_map(|y| {
+            (0..size.width).flat_map(move |x| [(x & 0xff) as u8, (y & 0xff) as u8, 96, 255])
+        })
+        .collect()
+}
+
+pub fn render_synthetic_video(
+    request: &VideoRenderRequest,
+    on_progress: &mut dyn FnMut(u8) -> ControlFlow<()>,
+) -> PlatformResult<Option<RecordingResult>> {
+    if !request.source_path.is_file() {
+        return Err(PlatformError::new(
+            PlatformErrorKind::Io,
+            "video_source_missing",
+        ));
+    }
+    let interval = HNS_PER_SECOND / request.frame_rate.max(1) as i64;
+    let mut frame_count = 0u64;
+    let mut source_hns = 0;
+    while !request.is_finished_at(source_hns)
+        && source_hns < request.edit.duration_ms as i64 * 10_000
+    {
+        if on_progress(request.percent_at(source_hns)).is_break() {
+            return Ok(None);
+        }
+        if let Some(plan) = request.plan_frame(source_hns) {
+            if frame_count == 0 {
+                let flat = flatten_annotations(
+                    &synthetic_frame(request.size),
+                    request.size,
+                    &plan.annotations,
+                );
+                let png = encode_png(&flat, request.size.width, request.size.height)?;
+                std::fs::write(&request.thumbnail_path, png)?;
+            }
+            frame_count += 1;
+        }
+        source_hns += interval;
+    }
+    let mut mp4 = synthetic_mp4(request.size);
+    mp4.extend_from_slice(&frame_count.to_be_bytes());
+    std::fs::write(&request.output_path, mp4)?;
+    Ok(Some(RecordingResult {
+        output_path: request.output_path.clone(),
+        thumbnail_path: Some(request.thumbnail_path.clone()),
+        duration_ms: request.edit.kept_duration_ms(),
+        frame_count,
+        size: request.size,
+    }))
+}
+
+fn encode_png(rgba: &[u8], width: u32, height: u32) -> PlatformResult<Vec<u8>> {
     let mut buf = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut buf, width, height);
@@ -151,15 +210,6 @@ fn encode_thumbnail_png(width: u32, height: u32) -> PlatformResult<Vec<u8>> {
                 format!("thumbnail png header: {err}"),
             )
         })?;
-        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
-        for y in 0..height {
-            for x in 0..width {
-                rgba.push((x & 0xff) as u8);
-                rgba.push((y & 0xff) as u8);
-                rgba.push(96);
-                rgba.push(255);
-            }
-        }
         use std::io::Write;
         let mut stream = writer.stream_writer().map_err(|err| {
             PlatformError::new(
@@ -167,7 +217,7 @@ fn encode_thumbnail_png(width: u32, height: u32) -> PlatformResult<Vec<u8>> {
                 format!("thumbnail png stream: {err}"),
             )
         })?;
-        stream.write_all(&rgba).map_err(|err| {
+        stream.write_all(rgba).map_err(|err| {
             PlatformError::new(PlatformErrorKind::Io, format!("thumbnail png write: {err}"))
         })?;
         stream.finish().map_err(|err| {

@@ -366,6 +366,7 @@ fn revision_metadata_dto_round_trips() {
         active_color: AnnotationColor::Green,
         active_stroke: AnnotationStroke::Thick,
         metadata: pixelgrab_contracts::CacheEntryMetadata::default(),
+        video: None,
     };
     let json = serde_json::to_string(&meta).expect("serialize");
     assert!(json.contains("\"schemaVersion\":1"));
@@ -392,6 +393,7 @@ fn revision_context_dto_round_trips() {
         ),
         locks: vec![LockOwner::Shelf, LockOwner::Editor],
         loader_status: RevisionLoaderStatus::Full,
+        video: None,
     };
     let json = serde_json::to_string(&context).expect("serialize");
     assert!(json.contains("\"shelfId\":\"shelf-1\""));
@@ -722,5 +724,66 @@ fn open_shelf_media_request_uses_camel_case_shelf_id() {
     assert_eq!(
         serde_json::to_value(&request).unwrap(),
         serde_json::json!({ "shelfId": "shelf-video" })
+    );
+}
+
+#[test]
+fn video_edit_wire_shapes_match_the_frontend_mirror() {
+    use pixelgrab_contracts::{
+        ExportVideoIntent, ExportVideoResult, RevisionMetadata, VideoClip, VideoEdit,
+        VideoExportDestination, VideoExportProgress,
+    };
+    let mut revision = RevisionMetadata::empty(
+        "shelf".into(),
+        "capture".into(),
+        pixelgrab_contracts::PhysicalBounds::from_xywh(0, 0, 10, 10),
+        pixelgrab_contracts::PhysicalSize::new(10, 10),
+    );
+    let still = serde_json::to_value(&revision).unwrap();
+    assert!(still.get("video").is_none());
+    revision.video = Some(VideoEdit {
+        duration_ms: 3_000,
+        clips: vec![VideoClip {
+            start_ms: 0,
+            end_ms: 3_000,
+            removed: false,
+        }],
+    });
+    let intent = ExportVideoIntent {
+        shelf_id: "shelf".into(),
+        revision,
+        destination: VideoExportDestination::Clipboard,
+    };
+    let json = serde_json::to_value(&intent).unwrap();
+    assert_eq!(json["destination"], "clipboard");
+    assert_eq!(
+        json["revision"]["video"],
+        serde_json::json!({
+            "durationMs": 3_000,
+            "clips": [{ "startMs": 0, "endMs": 3_000, "removed": false }]
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<ExportVideoIntent>(json).unwrap(),
+        intent
+    );
+    assert_eq!(
+        serde_json::to_value(ExportVideoResult::Saved {
+            path: "demo.mp4".into()
+        })
+        .unwrap(),
+        serde_json::json!({ "status": "saved", "path": "demo.mp4" })
+    );
+    assert_eq!(
+        serde_json::to_value(ExportVideoResult::Cancelled).unwrap(),
+        serde_json::json!({ "status": "cancelled" })
+    );
+    assert_eq!(
+        serde_json::to_value(VideoExportProgress {
+            shelf_id: "shelf".into(),
+            percent: 42
+        })
+        .unwrap(),
+        serde_json::json!({ "shelfId": "shelf", "percent": 42 })
     );
 }

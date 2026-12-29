@@ -52,7 +52,8 @@ use pixelgrab_contracts::{
     coordinate::{PhysicalBounds, PhysicalSize},
     monitor::MonitorLayout,
     CacheEntry as PublicCacheEntry, CaptureId, LockOwner, MediaKind, PlatformError,
-    PlatformErrorKind, PlatformResult, RevisionMetadata, ShelfId, REVISION_SCHEMA_VERSION,
+    PlatformErrorKind, PlatformResult, RevisionMetadata, ShelfId, VideoRevisionSource,
+    REVISION_SCHEMA_VERSION,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -71,6 +72,7 @@ pub mod file_names {
     pub const BITMAP_PNG: &str = "bitmap.png";
     /// Finalized MP4 video asset.
     pub const CAPTURE_MP4: &str = "capture.mp4";
+    pub const SOURCE_MP4: &str = "source.mp4";
     /// First-frame PNG thumbnail for a video entry.
     pub const THUMB_PNG: &str = "thumb.png";
     /// Editable metadata, JSON-encoded.
@@ -589,6 +591,23 @@ impl Cache {
     /// copied into the cache entry before the manifest lands, preserving the
     /// same publish-sentinel rule as still-image commits.
     pub fn commit_video(&self, request: CacheVideoCommitRequest) -> PlatformResult<CommitResult> {
+        self.commit_video_inner(request, None)
+    }
+
+    pub fn commit_video_editable(
+        &self,
+        request: CacheVideoCommitRequest,
+        source_path: &Path,
+        revision: RevisionMetadata,
+    ) -> PlatformResult<CommitResult> {
+        self.commit_video_inner(request, Some((source_path, revision)))
+    }
+
+    fn commit_video_inner(
+        &self,
+        request: CacheVideoCommitRequest,
+        source: Option<(&Path, RevisionMetadata)>,
+    ) -> PlatformResult<CommitResult> {
         let root = self.inner.lock().root.clone().ok_or_else(|| {
             PlatformError::new(PlatformErrorKind::Io, "cache root is not configured")
         })?;
@@ -630,6 +649,16 @@ impl Cache {
             write_atomic(&entry_dir.join(file_names::THUMB_PNG), &thumb_bytes)?;
             let metadata_json = serde_json::to_vec_pretty(&request.metadata)?;
             write_atomic(&entry_dir.join(file_names::METADATA_JSON), &metadata_json)?;
+            if let Some((source_path, mut revision)) = source {
+                link_or_copy(source_path, &entry_dir.join(file_names::SOURCE_MP4))?;
+                revision.source_shelf_id = shelf_id.clone();
+                revision.source_capture_id = capture_id.clone();
+                revision.crop = request.bounds;
+                revision.size = request.size;
+                revision.metadata = request.metadata.clone();
+                let revision_json = serde_json::to_vec_pretty(&revision.sanitize())?;
+                write_atomic(&entry_dir.join(file_names::REVISION_JSON), &revision_json)?;
+            }
             Ok(thumb_bytes.len() as u64)
         })();
         let thumb_len = match asset_outcome {
@@ -656,19 +685,11 @@ impl Cache {
             monitor_id: request.monitor_id.clone(),
         };
         let manifest_json = serde_json::to_vec_pretty(&manifest)?;
-        let manifest_bytes =
-            match write_atomic(&entry_dir.join(file_names::MANIFEST_JSON), &manifest_json) {
-                Ok(AtomicWriteOutcome::Written { bytes, .. }) => bytes,
-                Ok(AtomicWriteOutcome::AlreadyDurable { bytes, .. }) => bytes,
-                Err(err) => {
-                    let _ = fs::remove_dir_all(&entry_dir);
-                    return Err(err);
-                }
-            };
-        let mp4_size = file_size(&entry_dir.join(file_names::CAPTURE_MP4))?;
-        let thumb_size = file_size(&entry_dir.join(file_names::THUMB_PNG))?;
-        let metadata_size = file_size(&entry_dir.join(file_names::METADATA_JSON))?;
-        let total_size_bytes = mp4_size + thumb_size + metadata_size + manifest_bytes;
+        if let Err(err) = write_atomic(&entry_dir.join(file_names::MANIFEST_JSON), &manifest_json) {
+            let _ = fs::remove_dir_all(&entry_dir);
+            return Err(err);
+        }
+        let total_size_bytes = entry_assets_size(&entry_dir);
         let entry = PublicCacheEntry {
             capture_id,
             shelf_id: shelf_id.clone(),
@@ -732,10 +753,6 @@ impl Cache {
         let metadata_json = serde_json::to_vec_pretty(&metadata)?;
         write_atomic(&entry_dir.join(file_names::METADATA_JSON), &metadata_json)?;
 
-        let png_size = file_size(&entry_dir.join(file_names::CAPTURE_PNG))?;
-        let metadata_size = file_size(&entry_dir.join(file_names::METADATA_JSON))?;
-        let revision_size = file_size(&entry_dir.join(file_names::REVISION_JSON))?;
-
         let updated_metadata_only = PublicCacheEntry {
             metadata: metadata.clone(),
             last_access_at_ms: now_ms(),
@@ -766,14 +783,8 @@ impl Cache {
             monitor_id: updated_metadata_only.monitor_id.clone(),
         };
         let manifest_json = serde_json::to_vec_pretty(&manifest)?;
-        let manifest_bytes =
-            match write_atomic(&entry_dir.join(file_names::MANIFEST_JSON), &manifest_json)? {
-                AtomicWriteOutcome::Written { bytes, .. } => bytes,
-                AtomicWriteOutcome::AlreadyDurable { bytes, .. } => bytes,
-            };
-        let source_size = file_size(&entry_dir.join(file_names::SOURCE_PNG)).unwrap_or(0);
-        let total_size_bytes =
-            png_size + metadata_size + revision_size + source_size + manifest_bytes;
+        write_atomic(&entry_dir.join(file_names::MANIFEST_JSON), &manifest_json)?;
+        let total_size_bytes = entry_assets_size(&entry_dir);
         let updated = PublicCacheEntry {
             size_bytes: total_size_bytes,
             ..updated_metadata_only.clone()
@@ -843,6 +854,35 @@ impl Cache {
         source
             .is_file()
             .then(|| source.to_string_lossy().to_string())
+    }
+
+    pub fn has_video_source_asset(&self, shelf_id: &str) -> bool {
+        self.entry(shelf_id).is_some_and(|entry| {
+            Path::new(&entry.png_path)
+                .with_file_name(file_names::SOURCE_MP4)
+                .is_file()
+        })
+    }
+
+    pub fn video_revision_source(&self, shelf_id: &str) -> Option<VideoRevisionSource> {
+        let entry = self.entry(shelf_id)?;
+        if entry.media_kind != MediaKind::Video {
+            return None;
+        }
+        let source_path = Path::new(&entry.png_path)
+            .parent()?
+            .join(file_names::SOURCE_MP4);
+        let scene = self.read_revision(shelf_id).and_then(|scene| scene.video);
+        match scene {
+            Some(scene) if source_path.is_file() => Some(VideoRevisionSource {
+                media_path: source_path.to_string_lossy().to_string(),
+                duration_ms: scene.duration_ms,
+            }),
+            _ => Some(VideoRevisionSource {
+                media_path: entry.media_path?,
+                duration_ms: entry.duration_ms?,
+            }),
+        }
     }
 
     /// Write the revision sidecar for the given shelf id. Refuses
@@ -1403,6 +1443,34 @@ fn file_size(path: &Path) -> PlatformResult<u64> {
     })
 }
 
+fn link_or_copy(source: &Path, target: &Path) -> PlatformResult<()> {
+    if fs::hard_link(source, target).is_ok() {
+        return Ok(());
+    }
+    fs::copy(source, target).map(|_| ()).map_err(|err| {
+        PlatformError::from(CacheError::CommitFailed(format!(
+            "copy source video: {}",
+            err.kind()
+        )))
+    })
+}
+
+fn entry_assets_size(entry_dir: &Path) -> u64 {
+    [
+        file_names::CAPTURE_PNG,
+        file_names::SOURCE_PNG,
+        file_names::CAPTURE_MP4,
+        file_names::SOURCE_MP4,
+        file_names::THUMB_PNG,
+        file_names::METADATA_JSON,
+        file_names::REVISION_JSON,
+        file_names::MANIFEST_JSON,
+    ]
+    .iter()
+    .map(|name| file_size(&entry_dir.join(name)).unwrap_or(0))
+    .sum()
+}
+
 /// Load a manifest from `entry_dir` and reconstruct the public
 /// `CacheEntry`. Returns `CacheError::BadRoot` on any read error.
 /// `size_bytes` is recomputed from the on-disk file sizes so the
@@ -1421,12 +1489,7 @@ fn load_manifest(entry_dir: &Path) -> PlatformResult<PublicCacheEntry> {
             manifest_path.display()
         )))
     })?;
-    let png_size = file_size(&entry_dir.join(file_names::CAPTURE_PNG)).unwrap_or(0);
-    let metadata_size = file_size(&entry_dir.join(file_names::METADATA_JSON)).unwrap_or(0);
-    let revision_size = file_size(&entry_dir.join(file_names::REVISION_JSON)).unwrap_or(0);
-    let source_size = file_size(&entry_dir.join(file_names::SOURCE_PNG)).unwrap_or(0);
-    let total_size_bytes =
-        png_size + metadata_size + revision_size + source_size + manifest_bytes.len() as u64;
+    let total_size_bytes = entry_assets_size(entry_dir);
     Ok(PublicCacheEntry {
         capture_id: manifest.capture_id,
         shelf_id: manifest.shelf_id,

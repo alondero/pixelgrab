@@ -4,6 +4,15 @@ import RevisionEditor from "./RevisionEditor.svelte";
 import type { RevisionContext } from "$lib/ipc/types";
 vi.mock("$lib/overlay/KonvaStage.svelte", () => ({ default: () => {} }));
 
+const eventHandlers = vi.hoisted(() => new Map<string, (event: { payload: unknown }) => void>());
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async (name: string, handler: (event: { payload: unknown }) => void) => {
+    eventHandlers.set(name, handler);
+    return () => eventHandlers.delete(name);
+  }),
+}));
+vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (path: string) => `asset:${path}` }));
+
 vi.mock("$lib/ipc/commands", () => ({
   saveCaptureAs: vi
     .fn()
@@ -24,13 +33,24 @@ vi.mock("$lib/ipc/commands", () => ({
       },
     },
   }),
+  exportVideoRevision: vi.fn(),
+  cancelVideoExport: vi.fn().mockResolvedValue({ status: "ok" }),
   cancelRevision: vi.fn().mockResolvedValue({
     status: "ok",
     data: { cancelled: true, reason: "cancelled" },
   }),
 }));
 
-import { updateRevision, commitRevision, cancelRevision, saveCaptureAs } from "$lib/ipc/commands";
+import {
+  updateRevision,
+  commitRevision,
+  cancelRevision,
+  cancelVideoExport,
+  exportVideoRevision,
+  saveCaptureAs,
+} from "$lib/ipc/commands";
+import type { ExportVideoResult, IpcResponse } from "$lib/ipc/types";
+import { stubVideoElement } from "$lib/video/testing";
 import { annotationStore } from "$lib/annotation/store.svelte";
 
 function makeContext(): RevisionContext {
@@ -318,5 +338,122 @@ describe("RevisionEditor", () => {
     await waitFor(() => expect(cancelRevision).toHaveBeenCalledWith({ shelfId: "shelf-1" }));
     expect(commitRevision).not.toHaveBeenCalled();
     await waitFor(() => expect(onClosed).toHaveBeenCalled());
+  });
+});
+
+describe("RevisionEditor for a recording", () => {
+  const clips = [
+    { startMs: 0, endMs: 10_000, removed: false },
+    { startMs: 10_000, endMs: 15_000, removed: true },
+    { startMs: 15_000, endMs: 25_000, removed: false },
+  ];
+
+  function videoContext(): RevisionContext {
+    const context = makeContext();
+    return {
+      ...context,
+      video: { mediaPath: "/cache/shelf-1/capture.mp4", durationMs: 25_000 },
+      revision: { ...context.revision, video: { durationMs: 25_000, clips } },
+    };
+  }
+
+  function pendingExport() {
+    let finish: (result: IpcResponse<ExportVideoResult>) => void = () => {};
+    vi.mocked(exportVideoRevision).mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    return (result: IpcResponse<ExportVideoResult>) => finish(result);
+  }
+
+  function reportProgress(shelfId: string, percent: number) {
+    eventHandlers.get("pixelgrab://video-export-progress")?.({ payload: { shelfId, percent } });
+  }
+
+  beforeEach(() => stubVideoElement());
+
+  it("exports the cuts and closes on the new card", async () => {
+    const onCommitted = vi.fn();
+    const onClosed = vi.fn();
+    vi.mocked(exportVideoRevision).mockResolvedValue({
+      status: "ok",
+      data: {
+        status: "committed",
+        outcome: {
+          captureId: "c2",
+          shelfId: "video-2",
+          pngBytes: 1,
+          sizeBytes: 2,
+          createdAtMs: 3,
+        },
+      },
+    });
+    render(RevisionEditor, { scene: videoContext(), onCommitted, onClosed });
+    expect(screen.getByRole("region", { name: "Video editor" })).toBeInTheDocument();
+    await fireEvent.click(screen.getByTestId("revision-commit"));
+    await waitFor(() => expect(onClosed).toHaveBeenCalled());
+    expect(onCommitted).toHaveBeenCalledWith("video-2");
+    expect(commitRevision).not.toHaveBeenCalled();
+    const [request] = vi.mocked(exportVideoRevision).mock.calls[0];
+    expect(request.destination).toBe("shelf");
+    expect(request.revision.video).toEqual({ durationMs: 25_000, clips });
+  });
+
+  it("shows progress, cancels with Escape and keeps the edit open", async () => {
+    const onClosed = vi.fn();
+    const finish = pendingExport();
+    render(RevisionEditor, { scene: videoContext(), onClosed });
+    await fireEvent.click(screen.getByTestId("revision-commit"));
+    reportProgress("another-shelf", 5);
+    expect(screen.queryByTestId("video-export-dialog")).not.toBeInTheDocument();
+    reportProgress("shelf-1", 42);
+    expect(await screen.findByTestId("video-export-dialog")).toHaveTextContent("42%");
+    expect(screen.getByRole("button", { name: "Cancel export" })).toHaveFocus();
+    await fireEvent.keyDown(window, { key: "Escape" });
+    expect(cancelVideoExport).toHaveBeenCalledTimes(1);
+    expect(cancelRevision).not.toHaveBeenCalled();
+    finish({ status: "ok", data: { status: "cancelled" } });
+    await waitFor(() =>
+      expect(screen.queryByTestId("video-export-dialog")).not.toBeInTheDocument(),
+    );
+    expect(onClosed).not.toHaveBeenCalled();
+  });
+
+  it("saves to a file without closing and reports a failure without its diagnostic", async () => {
+    vi.mocked(exportVideoRevision).mockResolvedValueOnce({
+      status: "ok",
+      data: { status: "saved", path: "demo.mp4" },
+    });
+    render(RevisionEditor, { scene: videoContext() });
+    await fireEvent.click(screen.getByRole("button", { name: /Save as/ }));
+    expect(await screen.findByText("Video saved.")).toBeInTheDocument();
+    expect(saveCaptureAs).not.toHaveBeenCalled();
+    vi.mocked(exportVideoRevision).mockResolvedValueOnce({
+      status: "err",
+      error: { kind: "io", message: "video_decode_failed" },
+    });
+    await fireEvent.click(screen.getByRole("button", { name: /Copy/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not export the video");
+    expect(vi.mocked(exportVideoRevision).mock.calls.map(([call]) => call.destination)).toEqual([
+      "file",
+      "clipboard",
+    ]);
+  });
+
+  it("persists cuts with the scene and leaves an untouched recording alone", async () => {
+    vi.useFakeTimers();
+    try {
+      render(RevisionEditor, { scene: videoContext() });
+      await vi.advanceTimersByTimeAsync(700);
+      expect(updateRevision).not.toHaveBeenCalled();
+      await fireEvent.click(screen.getAllByTestId("clip")[1]);
+      await fireEvent.click(screen.getByRole("button", { name: "Restore section" }));
+      await vi.advanceTimersByTimeAsync(700);
+      const [request] = vi.mocked(updateRevision).mock.calls[0];
+      expect(request.revision.video?.clips.some((clip) => clip.removed)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

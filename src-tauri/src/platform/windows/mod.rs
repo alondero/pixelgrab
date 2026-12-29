@@ -9,6 +9,7 @@ pub mod drag;
 pub mod platform;
 pub mod recording;
 pub mod shell;
+pub mod video_render;
 pub mod work_area;
 
 pub use platform::WindowsPlatform;

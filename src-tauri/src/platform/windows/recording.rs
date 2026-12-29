@@ -75,6 +75,7 @@ use windows::Win32::System::WinRT::Direct3D11::{
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 
 use super::super::contract::RecordingSession;
+use super::super::yuv::bgra_to_i420;
 use super::capture::encode_png;
 
 /// Frame buffers the capture pool keeps in flight.
@@ -155,52 +156,6 @@ fn compute_crop(
 
 /// Smallest recording edge, in pixels.
 const MIN_EDGE: u32 = VIDEO_MIN_DIMENSION;
-
-/// Convert a BGRA8 crop into planar I420 samples (Y plane, then U, then V).
-///
-/// The coefficients are the BT.709 studio-swing digital conversion, so
-/// the encoded stream matches the BT.709 matrix and primaries the
-/// encoder is told about.
-fn bgra_to_i420(src: &[u8], stride: usize, width: u32, height: u32) -> Vec<u8> {
-    let w = width as usize;
-    let h = height as usize;
-    let luma_size = w * h;
-    let chroma_width = w / 2;
-    let chroma_size = chroma_width * (h / 2);
-    let mut out = vec![0u8; luma_size + 2 * chroma_size];
-    for y in 0..h {
-        for x in 0..w {
-            let pixel = &src[y * stride + x * 4..];
-            let (r, g, b) = (pixel[2] as f32, pixel[1] as f32, pixel[0] as f32);
-            let luma = 0.256_788 * r + 0.504_129 * g + 0.097_906 * b + 16.0;
-            out[y * w + x] = luma.round().clamp(0.0, 255.0) as u8;
-        }
-    }
-    for cy in 0..(h / 2) {
-        for cx in 0..chroma_width {
-            let mut r = 0.0f32;
-            let mut g = 0.0f32;
-            let mut b = 0.0f32;
-            for dy in 0..2 {
-                for dx in 0..2 {
-                    let pixel = &src[(cy * 2 + dy) * stride + (cx * 2 + dx) * 4..];
-                    r += pixel[2] as f32;
-                    g += pixel[1] as f32;
-                    b += pixel[0] as f32;
-                }
-            }
-            r /= 4.0;
-            g /= 4.0;
-            b /= 4.0;
-            let cb = -0.148_223 * r - 0.290_993 * g + 0.439_216 * b + 128.0;
-            let cr = 0.439_216 * r - 0.367_788 * g - 0.071_427 * b + 128.0;
-            out[luma_size + cy * chroma_width + cx] = cb.round().clamp(0.0, 255.0) as u8;
-            out[luma_size + chroma_size + cy * chroma_width + cx] =
-                cr.round().clamp(0.0, 255.0) as u8;
-        }
-    }
-    out
-}
 
 /// Convert a BGRA8 crop into RGBA, the layout the PNG encoder expects.
 fn bgra_to_rgba(src: &[u8], stride: usize, width: u32, height: u32) -> Vec<u8> {
@@ -500,7 +455,7 @@ fn now_hns() -> i64 {
 ///
 /// The HRESULT is kept because Media Foundation and WGC messages embed
 /// the container path, which must not cross the IPC boundary.
-fn win_err(context: &str, err: windows::core::Error) -> PlatformError {
+pub(super) fn win_err(context: &str, err: windows::core::Error) -> PlatformError {
     PlatformError::new(
         PlatformErrorKind::CaptureUnavailable,
         format!("{context} (hr=0x{:08x})", err.code().0 as u32),
@@ -508,7 +463,7 @@ fn win_err(context: &str, err: windows::core::Error) -> PlatformError {
 }
 
 /// Undoes the COM apartment initialization of the worker thread.
-struct ApartmentGuard;
+pub(super) struct ApartmentGuard;
 
 impl Drop for ApartmentGuard {
     fn drop(&mut self) {
@@ -519,7 +474,7 @@ impl Drop for ApartmentGuard {
 }
 
 /// Initialize the worker thread's COM apartment.
-fn init_apartment() -> ApartmentGuard {
+pub(super) fn init_apartment() -> ApartmentGuard {
     // SAFETY: the worker thread is fresh, so the multi-threaded
     // apartment is initialized exactly once for it. The matching
     // `CoUninitialize` runs in `ApartmentGuard::drop`.
@@ -530,7 +485,7 @@ fn init_apartment() -> ApartmentGuard {
 }
 
 /// Start Media Foundation for the calling thread's recording.
-fn start_media_foundation() -> PlatformResult<()> {
+pub(super) fn start_media_foundation() -> PlatformResult<()> {
     // SAFETY: `MFStartup` is process wide and reference counted; the
     // matching `MFShutdown` is not required for correctness because the
     // process outlives every recording.
@@ -684,7 +639,12 @@ fn frame_due(last_write_hns: Option<i64>, now_hns: i64, interval_hns: i64) -> bo
 }
 
 /// Write the first recorded frame as the shelf card's PNG thumbnail.
-fn write_thumbnail(path: &Path, rgba: &[u8], width: u32, height: u32) -> PlatformResult<()> {
+pub(super) fn write_thumbnail(
+    path: &Path,
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+) -> PlatformResult<()> {
     let png = encode_png(rgba, PhysicalSize::new(width, height))?;
     std::fs::write(path, png)
         .map_err(|_| PlatformError::new(PlatformErrorKind::Io, "write recording thumbnail failed"))
@@ -881,7 +841,7 @@ fn unmap_staging(context: &ID3D11DeviceContext, texture: &ID3D11Texture2D) {
 }
 
 /// Media Foundation sink writer that encodes I420 frames into H.264/MP4.
-struct VideoEncoder {
+pub(super) struct VideoEncoder {
     writer: IMFSinkWriter,
     stream: u32,
     frame_bytes: u32,
@@ -929,7 +889,12 @@ impl VideoEncoder {
     /// `AddStream` declares the stream's encoded format and
     /// `SetInputMediaType` the format of the samples written to it; the sink
     /// writer inserts the platform H.264 encoder between the two.
-    fn start(path: &Path, frame_rate: u32, width: u32, height: u32) -> PlatformResult<Self> {
+    pub(super) fn start(
+        path: &Path,
+        frame_rate: u32,
+        width: u32,
+        height: u32,
+    ) -> PlatformResult<Self> {
         let wide: Vec<u16> = path
             .as_os_str()
             .encode_wide()
@@ -988,7 +953,7 @@ impl VideoEncoder {
     }
 
     /// Write one I420 frame at the given presentation timestamp.
-    fn write_frame(&self, i420: &[u8], pts_hns: i64) -> PlatformResult<()> {
+    pub(super) fn write_frame(&self, i420: &[u8], pts_hns: i64) -> PlatformResult<()> {
         if i420.len() != self.frame_bytes as usize {
             return Err(PlatformError::new(
                 PlatformErrorKind::Internal,
@@ -1031,7 +996,7 @@ impl VideoEncoder {
     }
 
     /// Finalize the container so the file becomes playable.
-    fn finalize(&self) -> PlatformResult<()> {
+    pub(super) fn finalize(&self) -> PlatformResult<()> {
         // SAFETY: the writer is owned by this encoder and the call only
         // flushes the container it has been filling.
         unsafe { self.writer.Finalize() }.map_err(|err| win_err("finalize mp4 container", err))

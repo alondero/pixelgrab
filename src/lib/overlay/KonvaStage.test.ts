@@ -176,6 +176,7 @@ vi.mock("konva", () => {
 import { render, screen, fireEvent } from "@testing-library/svelte";
 import KonvaStage from "./KonvaStage.svelte";
 import { annotationStore } from "$lib/annotation/store.svelte";
+import { readyPlayback } from "$lib/video/testing";
 
 describe("KonvaStage", () => {
   beforeEach(() => {
@@ -301,6 +302,43 @@ describe("KonvaStage", () => {
       );
     },
   );
+  it("pauses a playing recording and only touches annotations on screen at that time", () => {
+    const duration = 25_000;
+    const { playback } = readyPlayback(duration, () => [
+      { startMs: 0, endMs: duration, removed: false },
+    ]);
+    try {
+      render(KonvaStage, {
+        assetUrl: "",
+        bounds: { origin: { x: 0, y: 0 }, size: { width: 100, height: 100 } },
+        stageWidth: 100,
+        stageHeight: 100,
+        fixedSelection: true,
+        onSelectionChange: vi.fn(),
+        playback,
+      });
+      annotationStore.timeNewAnnotations(() => ({ startMs: 5_000, endMs: 8_000 }));
+      annotationStore.beginDraft("line", { x: 10, y: 50 });
+      annotationStore.updateDraft({ x: 90, y: 50 });
+      annotationStore.commitDraft();
+      annotationStore.setTool("select");
+      Object.assign(pointer, { x: 50, y: 50 });
+      const click = () => {
+        stageEvents.get("mousedown")!({ evt: {} });
+        stageEvents.get("mouseup")!({ evt: {} });
+      };
+      playback.play();
+      click();
+      expect(playback.playing).toBe(false);
+      expect(annotationStore.selection.size).toBe(0);
+      playback.seek(6_000);
+      click();
+      expect(annotationStore.selection.size).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   describe("record mode", () => {
     const bounds = { origin: { x: 0, y: 0 }, size: { width: 100, height: 100 } };
 

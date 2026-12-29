@@ -58,3 +58,4 @@ What other options were considered? Why were they rejected?
 - [ADR-0021](0021-frontend-ui-annotation-preview-and-pin-window.md) — Frontend UI, annotation preview and pin window implementation decisions
 - [ADR-0022](0022-test-and-build-tooling.md) — Test and build tooling implementation decisions
 - [ADR-0023](0023-app-shell-settings-and-cross-platform-theming.md) — App shell, settings presentation and cross-platform theming
+- [ADR-0024](0024-video-editing.md) — Editing recordings: cuts, timed annotations and re-rendered export

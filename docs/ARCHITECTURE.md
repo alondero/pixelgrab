@@ -66,6 +66,7 @@ WebView relaying an event. Settings presentation still uses the UI event bus.
 | `src/lib/ui/theme.css`                   | Cross-platform tokens, row and page primitives.  |
 | `src/lib/shelf/controller.svelte.ts`     | Shared recent-capture subscriptions and actions. |
 | `src/lib/revision/RevisionEditor.svelte` | Immutable-source visual revision editor.         |
+| `src/lib/video/VideoTimeline.svelte`     | Cuts and annotation timing for recordings.       |
 | `src/lib/overlay/OverlayApp.svelte`      | The overlay window.                              |
 | `src/lib/overlay/KonvaStage.svelte`      | The frozen-frame Konva stage.                    |
 | `src/lib/stores/session.svelte.ts`       | The session state rune store.                    |
@@ -99,7 +100,11 @@ WebView relaying an event. Settings presentation still uses the UI event bus.
    A revision commit publishes a new entry without changing the original;
    failure restores a retryable editor session. Missing/unsupported scene or
    source falls back to the flattened image and an empty vector scene.
-8. Capture terminal paths release the session and hide the overlay. Native
+8. Opening a video card uses the same editor with a timeline. Export runs in
+   `VideoExportOrchestrator`, which renders the kept clips from the original
+   footage and publishes a new card, a clipboard file, or a saved file. See
+   [ADR-0024](adr/0024-video-editing.md).
+9. Capture terminal paths release the session and hide the overlay. Native
    companion windows survive close requests; closing an editor cancels its
    session. See [ADR-0012](adr/0012-quick-capture-and-editable-sources.md).
 

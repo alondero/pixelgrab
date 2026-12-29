@@ -8,8 +8,9 @@ use pixelgrab_contracts::{
     coordinate::{PhysicalBounds, PhysicalSize},
     drag::{DragRequest, DragResult},
     monitor::MonitorLayout,
-    PlatformResult, RecordingRequest, RecordingResult, RecordingState,
+    PlatformResult, RecordingRequest, RecordingResult, RecordingState, VideoRenderRequest,
 };
+use std::ops::ControlFlow;
 use std::path::Path;
 
 /// Internal capture error. Maps to `PlatformError` at the IPC boundary.
@@ -140,6 +141,17 @@ pub trait PixelGrabPlatform: std::fmt::Debug + Send + Sync + std::any::Any {
         Err(pixelgrab_contracts::PlatformError::new(
             pixelgrab_contracts::PlatformErrorKind::Unsupported,
             "platform does not expose video recording",
+        ))
+    }
+
+    fn render_video(
+        &self,
+        _request: &VideoRenderRequest,
+        _on_progress: &mut dyn FnMut(u8) -> ControlFlow<()>,
+    ) -> PlatformResult<Option<RecordingResult>> {
+        Err(pixelgrab_contracts::PlatformError::new(
+            pixelgrab_contracts::PlatformErrorKind::Unsupported,
+            "platform does not expose video editing",
         ))
     }
 
