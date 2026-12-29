@@ -9,7 +9,7 @@ use pixelgrab_contracts::{
 };
 use uuid::Uuid;
 
-use crate::cache::{Cache, CacheVideoCommitRequest};
+use crate::cache::{Cache, CacheVideoCommitRequest, VideoFootage};
 use crate::platform::PixelGrabPlatform;
 use crate::session::state::SessionOrchestrator;
 use crate::session::SessionState;
@@ -69,11 +69,11 @@ impl VideoExportOrchestrator {
             .cache
             .entry(&intent.shelf_id)
             .ok_or_else(|| invalid("revision_source_unavailable"))?;
-        let source = self
+        let footage = self
             .cache
-            .video_revision_source(&intent.shelf_id)
+            .video_footage(&intent.shelf_id)?
             .ok_or_else(|| invalid("revision_source_is_not_a_video"))?;
-        let edit = intent.edit_of(source.duration_ms)?;
+        let edit = intent.edit_of(footage.duration_ms)?;
         let staging_dir = self
             .cache
             .cache_root()
@@ -83,7 +83,8 @@ impl VideoExportOrchestrator {
             .join("recordings")
             .join(Uuid::new_v4().to_string());
         let request = VideoRenderRequest {
-            source_path: PathBuf::from(source.media_path),
+            source_path: footage.path,
+            source_matrix: footage.matrix,
             output_path: staging_dir.join("capture.mp4"),
             thumbnail_path: staging_dir.join("thumb.png"),
             size: entry.size,
@@ -180,7 +181,11 @@ impl VideoExportOrchestrator {
                     metadata: intent.revision.metadata.clone(),
                     monitor_id: source_entry.monitor_id.clone(),
                 },
-                &rendered.source_path,
+                &VideoFootage {
+                    path: rendered.source_path.clone(),
+                    duration_ms: rendered.edit.duration_ms,
+                    matrix: rendered.source_matrix,
+                },
                 intent.revision.clone(),
             )?
             .entry;

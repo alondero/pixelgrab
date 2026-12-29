@@ -300,3 +300,70 @@ fn failure_injection_at_write_manifest_reaps_partial() {
     );
     fs::remove_dir_all(&tmp).ok();
 }
+
+fn titled(title: &str) -> CacheEntryMetadata {
+    CacheEntryMetadata {
+        title: title.into(),
+        ..Default::default()
+    }
+}
+
+fn title_after_restart(root: &std::path::Path, shelf_id: &str) -> String {
+    let restarted = Cache::new();
+    restarted
+        .set_cache_root(Some(root.to_path_buf()))
+        .expect("set root");
+    restarted.load_or_recover().expect("recover");
+    restarted
+        .entry(shelf_id)
+        .expect("card survives")
+        .metadata
+        .title
+}
+
+#[test]
+fn metadata_edits_replace_the_stored_values_with_or_without_a_revision() {
+    let root = tempfile::tempdir().expect("root");
+    let cache = Cache::new();
+    cache
+        .set_cache_root(Some(root.path().to_path_buf()))
+        .expect("set root");
+    let entry = cache.commit(test_request(4, 4)).expect("commit").entry;
+    for title in ["first", "second", "second"] {
+        let updated = cache
+            .update_metadata(&entry.shelf_id, titled(title))
+            .expect("update");
+        assert_eq!(updated.metadata.title, title);
+        assert_eq!(title_after_restart(root.path(), &entry.shelf_id), title);
+    }
+    let revision = root.path().join(&entry.capture_id).join("revision.json");
+    let _ = fs::remove_file(revision);
+    cache
+        .update_metadata(&entry.shelf_id, titled("third"))
+        .expect("update without a revision");
+    assert_eq!(title_after_restart(root.path(), &entry.shelf_id), "third");
+}
+
+#[test]
+fn a_failed_metadata_edit_keeps_the_card_and_can_be_retried() {
+    let root = tempfile::tempdir().expect("root");
+    let cache = Cache::new();
+    cache
+        .set_cache_root(Some(root.path().to_path_buf()))
+        .expect("set root");
+    let entry = cache.commit(test_request(4, 4)).expect("commit").entry;
+    let blocker = root
+        .path()
+        .join(&entry.capture_id)
+        .join("manifest.json.tmp");
+    fs::create_dir(&blocker).expect("block the manifest write");
+    assert!(cache
+        .update_metadata(&entry.shelf_id, titled("lost"))
+        .is_err());
+    assert_eq!(cache.entry(&entry.shelf_id).unwrap().metadata.title, "");
+    fs::remove_dir(&blocker).expect("unblock");
+    assert_eq!(title_after_restart(root.path(), &entry.shelf_id), "");
+    cache
+        .update_metadata(&entry.shelf_id, titled("kept"))
+        .expect("retry succeeds");
+}

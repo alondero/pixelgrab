@@ -61,12 +61,14 @@ use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::Media::MediaFoundation::{
     IMFAttributes, IMFByteStream, IMFMediaType, IMFSinkWriter, MFCreateMediaType,
-    MFCreateMemoryBuffer, MFCreateSample, MFCreateSinkWriterFromURL, MFMediaType_Video, MFStartup,
-    MFVideoFormat_H264, MFVideoFormat_I420, MFVideoInterlace_Progressive, MFVideoPrimaries_BT709,
+    MFCreateMemoryBuffer, MFCreateSample, MFCreateSinkWriterFromURL, MFMediaType_Video,
+    MFNominalRange_16_235, MFStartup, MFVideoFormat_H264, MFVideoFormat_I420,
+    MFVideoInterlace_Progressive, MFVideoPrimaries_BT709, MFVideoTransFunc_709,
     MFVideoTransferMatrix_BT709, MFSTARTUP_FULL, MF_MT_ALL_SAMPLES_INDEPENDENT, MF_MT_AVG_BITRATE,
     MF_MT_FIXED_SIZE_SAMPLES, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE,
     MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SAMPLE_SIZE, MF_MT_SUBTYPE,
-    MF_MT_VIDEO_PRIMARIES, MF_MT_YUV_MATRIX, MF_VERSION,
+    MF_MT_TRANSFER_FUNCTION, MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES, MF_MT_YUV_MATRIX,
+    MF_VERSION,
 };
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 use windows::Win32::System::WinRT::Direct3D11::{
@@ -848,6 +850,13 @@ pub(super) struct VideoEncoder {
     frame_interval_hns: i64,
 }
 
+const COLOUR_TAGS: [(windows::core::GUID, u32); 4] = [
+    (MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32),
+    (MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32),
+    (MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32),
+    (MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32),
+];
+
 /// Create a video media type with the attributes shared by the encoded
 /// output stream and the raw input frames.
 ///
@@ -879,6 +888,9 @@ unsafe fn video_media_type(
     media_type
         .SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)
         .map_err(set)?;
+    for (attribute, value) in COLOUR_TAGS {
+        media_type.SetUINT32(&attribute, value).map_err(set)?;
+    }
     Ok(media_type)
 }
 
@@ -928,12 +940,6 @@ impl VideoEncoder {
             input.SetUINT32(&MF_MT_FIXED_SIZE_SAMPLES, 1).map_err(set)?;
             input
                 .SetUINT32(&MF_MT_ALL_SAMPLES_INDEPENDENT, 1)
-                .map_err(set)?;
-            input
-                .SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32)
-                .map_err(set)?;
-            input
-                .SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32)
                 .map_err(set)?;
             writer
                 .SetInputMediaType(stream, &input, None::<&IMFAttributes>)
@@ -1012,6 +1018,9 @@ fn pack_u64(high: u64, low: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::Media::MediaFoundation::{
+        MFCreateSourceReaderFromURL, MF_SOURCE_READER_FIRST_VIDEO_STREAM,
+    };
 
     fn target(left: i32, top: i32, width: u32, height: u32) -> MonitorTarget {
         MonitorTarget {
@@ -1212,6 +1221,20 @@ mod tests {
         assert!(has_box(&mp4, b"moov"), "mp4 has a movie box");
         assert!(has_box(&mp4, b"avc1"), "mp4 video track is H.264");
         assert!(has_box(&mp4, b"mdat"), "mp4 has media data");
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: the path buffer is NUL terminated and outlives the call, and
+        // the returned COM objects are only read.
+        let stored = unsafe {
+            MFCreateSourceReaderFromURL(PCWSTR(wide.as_ptr()), None::<&IMFAttributes>)
+                .expect("mp4 opens")
+                .GetNativeMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, 0)
+                .expect("stored video format")
+        };
+        for (attribute, value) in COLOUR_TAGS {
+            // SAFETY: the media type is live and the call only reads it.
+            let tag = unsafe { stored.GetUINT32(&attribute) };
+            assert_eq!(tag.ok(), Some(value), "colour tag {attribute:?} is stored");
+        }
         let raw_frame_bytes = (width * height * 3 / 2) as usize * frames as usize;
         assert!(
             mp4.len() < raw_frame_bytes / 4,

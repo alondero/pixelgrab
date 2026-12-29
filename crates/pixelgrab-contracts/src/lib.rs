@@ -96,5 +96,6 @@ pub use shelf_queue::{
 };
 pub use video_edit::{
     ExportVideoIntent, ExportVideoResult, PlannedFrame, TimeSpan, VideoClip, VideoEdit,
-    VideoExportDestination, VideoExportProgress, VideoRenderRequest, VideoRevisionSource,
+    VideoExportDestination, VideoExportProgress, VideoMatrix, VideoRenderRequest,
+    VideoRevisionSource,
 };

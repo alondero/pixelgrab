@@ -52,13 +52,13 @@ use pixelgrab_contracts::{
     coordinate::{PhysicalBounds, PhysicalSize},
     monitor::MonitorLayout,
     CacheEntry as PublicCacheEntry, CaptureId, LockOwner, MediaKind, PlatformError,
-    PlatformErrorKind, PlatformResult, RevisionMetadata, ShelfId, VideoRevisionSource,
+    PlatformErrorKind, PlatformResult, RevisionMetadata, ShelfId, VideoMatrix, VideoRevisionSource,
     REVISION_SCHEMA_VERSION,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::atomic::{write_atomic, AtomicWriteOutcome};
+use super::atomic::{replace_atomic, write_atomic, AtomicWriteOutcome};
 use super::locks::{ActiveLockSet, LockGuard};
 
 /// Names of the files inside each cache-entry directory. Centralised so
@@ -103,6 +103,8 @@ struct CacheManifest {
     media_path: Option<String>,
     #[serde(default)]
     duration_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    video_matrices: Option<VideoMatrices>,
     bitmap_path: Option<String>,
     bounds: PhysicalBounds,
     size: PhysicalSize,
@@ -110,6 +112,27 @@ struct CacheManifest {
     created_at_ms: i64,
     last_access_at_ms: i64,
     monitor_id: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VideoMatrices {
+    capture: VideoMatrix,
+    source: VideoMatrix,
+}
+
+impl VideoMatrices {
+    const UNRECORDED: Self = Self {
+        capture: VideoMatrix::Bt601,
+        source: VideoMatrix::Bt601,
+    };
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoFootage {
+    pub path: PathBuf,
+    pub duration_ms: u64,
+    pub matrix: VideoMatrix,
 }
 
 /// Errors the cache store returns. Each variant maps to a
@@ -517,6 +540,7 @@ impl Cache {
             media_kind: MediaKind::Image,
             media_path: None,
             duration_ms: None,
+            video_matrices: None,
             bitmap_path: None,
             bounds: request.bounds,
             size: request.size,
@@ -597,17 +621,20 @@ impl Cache {
     pub fn commit_video_editable(
         &self,
         request: CacheVideoCommitRequest,
-        source_path: &Path,
+        source: &VideoFootage,
         revision: RevisionMetadata,
     ) -> PlatformResult<CommitResult> {
-        self.commit_video_inner(request, Some((source_path, revision)))
+        self.commit_video_inner(request, Some((source, revision)))
     }
 
     fn commit_video_inner(
         &self,
         request: CacheVideoCommitRequest,
-        source: Option<(&Path, RevisionMetadata)>,
+        source: Option<(&VideoFootage, RevisionMetadata)>,
     ) -> PlatformResult<CommitResult> {
+        let source_matrix = source
+            .as_ref()
+            .map_or(VideoMatrix::Bt709, |(footage, _)| footage.matrix);
         let root = self.inner.lock().root.clone().ok_or_else(|| {
             PlatformError::new(PlatformErrorKind::Io, "cache root is not configured")
         })?;
@@ -649,8 +676,8 @@ impl Cache {
             write_atomic(&entry_dir.join(file_names::THUMB_PNG), &thumb_bytes)?;
             let metadata_json = serde_json::to_vec_pretty(&request.metadata)?;
             write_atomic(&entry_dir.join(file_names::METADATA_JSON), &metadata_json)?;
-            if let Some((source_path, mut revision)) = source {
-                link_or_copy(source_path, &entry_dir.join(file_names::SOURCE_MP4))?;
+            if let Some((footage, mut revision)) = source {
+                link_or_copy(&footage.path, &entry_dir.join(file_names::SOURCE_MP4))?;
                 revision.source_shelf_id = shelf_id.clone();
                 revision.source_capture_id = capture_id.clone();
                 revision.crop = request.bounds;
@@ -676,6 +703,10 @@ impl Cache {
             media_kind: MediaKind::Video,
             media_path: Some(file_names::CAPTURE_MP4.to_string()),
             duration_ms: Some(request.duration_ms),
+            video_matrices: Some(VideoMatrices {
+                capture: VideoMatrix::Bt709,
+                source: source_matrix,
+            }),
             bitmap_path: None,
             bounds: request.bounds,
             size: request.size,
@@ -750,8 +781,12 @@ impl Cache {
             })?
             .to_path_buf();
 
+        let video_matrices = match entry.media_kind {
+            MediaKind::Video => read_manifest(&entry_dir)?.video_matrices,
+            MediaKind::Image => None,
+        };
         let metadata_json = serde_json::to_vec_pretty(&metadata)?;
-        write_atomic(&entry_dir.join(file_names::METADATA_JSON), &metadata_json)?;
+        replace_atomic(&entry_dir.join(file_names::METADATA_JSON), &metadata_json)?;
 
         let updated_metadata_only = PublicCacheEntry {
             metadata: metadata.clone(),
@@ -774,6 +809,7 @@ impl Cache {
                     .map(str::to_string)
             }),
             duration_ms: updated_metadata_only.duration_ms,
+            video_matrices,
             bitmap_path: None,
             bounds: updated_metadata_only.bounds,
             size: updated_metadata_only.size,
@@ -783,7 +819,7 @@ impl Cache {
             monitor_id: updated_metadata_only.monitor_id.clone(),
         };
         let manifest_json = serde_json::to_vec_pretty(&manifest)?;
-        write_atomic(&entry_dir.join(file_names::MANIFEST_JSON), &manifest_json)?;
+        replace_atomic(&entry_dir.join(file_names::MANIFEST_JSON), &manifest_json)?;
         let total_size_bytes = entry_assets_size(&entry_dir);
         let updated = PublicCacheEntry {
             size_bytes: total_size_bytes,
@@ -865,6 +901,32 @@ impl Cache {
     }
 
     pub fn video_revision_source(&self, shelf_id: &str) -> Option<VideoRevisionSource> {
+        self.resolve_video_source(shelf_id)
+            .map(|(source, _)| source)
+    }
+
+    pub fn video_footage(&self, shelf_id: &str) -> PlatformResult<Option<VideoFootage>> {
+        let Some((source, is_original)) = self.resolve_video_source(shelf_id) else {
+            return Ok(None);
+        };
+        let path = PathBuf::from(source.media_path);
+        let entry_dir = path.parent().unwrap_or(Path::new(""));
+        let matrices = read_manifest(entry_dir)?
+            .video_matrices
+            .unwrap_or(VideoMatrices::UNRECORDED);
+        let matrix = if is_original {
+            matrices.source
+        } else {
+            matrices.capture
+        };
+        Ok(Some(VideoFootage {
+            path,
+            duration_ms: source.duration_ms,
+            matrix,
+        }))
+    }
+
+    fn resolve_video_source(&self, shelf_id: &str) -> Option<(VideoRevisionSource, bool)> {
         let entry = self.entry(shelf_id)?;
         if entry.media_kind != MediaKind::Video {
             return None;
@@ -874,14 +936,20 @@ impl Cache {
             .join(file_names::SOURCE_MP4);
         let scene = self.read_revision(shelf_id).and_then(|scene| scene.video);
         match scene {
-            Some(scene) if source_path.is_file() => Some(VideoRevisionSource {
-                media_path: source_path.to_string_lossy().to_string(),
-                duration_ms: scene.duration_ms,
-            }),
-            _ => Some(VideoRevisionSource {
-                media_path: entry.media_path?,
-                duration_ms: entry.duration_ms?,
-            }),
+            Some(scene) if source_path.is_file() => Some((
+                VideoRevisionSource {
+                    media_path: source_path.to_string_lossy().to_string(),
+                    duration_ms: scene.duration_ms,
+                },
+                true,
+            )),
+            _ => Some((
+                VideoRevisionSource {
+                    media_path: entry.media_path?,
+                    duration_ms: entry.duration_ms?,
+                },
+                false,
+            )),
         }
     }
 
@@ -1471,11 +1539,7 @@ fn entry_assets_size(entry_dir: &Path) -> u64 {
     .sum()
 }
 
-/// Load a manifest from `entry_dir` and reconstruct the public
-/// `CacheEntry`. Returns `CacheError::BadRoot` on any read error.
-/// `size_bytes` is recomputed from the on-disk file sizes so the
-/// persisted manifest and the in-memory entry cannot drift.
-fn load_manifest(entry_dir: &Path) -> PlatformResult<PublicCacheEntry> {
+fn read_manifest(entry_dir: &Path) -> PlatformResult<CacheManifest> {
     let manifest_path = entry_dir.join(file_names::MANIFEST_JSON);
     let manifest_bytes = fs::read(&manifest_path).map_err(|err| {
         PlatformError::from(CacheError::BadRoot(format!(
@@ -1483,12 +1547,20 @@ fn load_manifest(entry_dir: &Path) -> PlatformResult<PublicCacheEntry> {
             manifest_path.display()
         )))
     })?;
-    let manifest: CacheManifest = serde_json::from_slice(&manifest_bytes).map_err(|err| {
+    serde_json::from_slice(&manifest_bytes).map_err(|err| {
         PlatformError::from(CacheError::BadRoot(format!(
             "parse manifest {}: {err}",
             manifest_path.display()
         )))
-    })?;
+    })
+}
+
+/// Load a manifest from `entry_dir` and reconstruct the public
+/// `CacheEntry`. Returns `CacheError::BadRoot` on any read error.
+/// `size_bytes` is recomputed from the on-disk file sizes so the
+/// persisted manifest and the in-memory entry cannot drift.
+fn load_manifest(entry_dir: &Path) -> PlatformResult<PublicCacheEntry> {
+    let manifest = read_manifest(entry_dir)?;
     let total_size_bytes = entry_assets_size(entry_dir);
     Ok(PublicCacheEntry {
         capture_id: manifest.capture_id,

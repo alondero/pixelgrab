@@ -107,9 +107,17 @@ pub struct VideoRevisionSource {
     pub duration_ms: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoMatrix {
+    Bt601,
+    Bt709,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct VideoRenderRequest {
     pub source_path: PathBuf,
+    pub source_matrix: VideoMatrix,
     pub output_path: PathBuf,
     pub thumbnail_path: PathBuf,
     pub size: PhysicalSize,
@@ -264,6 +272,7 @@ mod tests {
     fn timed_annotations_keep_their_footage_when_earlier_material_is_cut() {
         let request = VideoRenderRequest {
             source_path: PathBuf::new(),
+            source_matrix: VideoMatrix::Bt709,
             output_path: PathBuf::new(),
             thumbnail_path: PathBuf::new(),
             size: PhysicalSize::new(64, 64),
@@ -294,6 +303,7 @@ mod tests {
         edit.clips[2].removed = true;
         let request = VideoRenderRequest {
             source_path: PathBuf::new(),
+            source_matrix: VideoMatrix::Bt709,
             output_path: PathBuf::new(),
             thumbnail_path: PathBuf::new(),
             size: PhysicalSize::new(64, 64),

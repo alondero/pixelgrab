@@ -19,5 +19,6 @@ pub use locks::{ActiveLockSet, CacheResult, CleanupOutcome, DismissOutcome, Lock
 pub use policy::{CachePolicyStore, BACKUP_FILENAME, PERSIST_DEBOUNCE, PRIMARY_FILENAME};
 pub use store::{
     Cache, CacheCommitRequest, CacheError, CacheVideoCommitRequest, CommitResult, CommitStage,
+    VideoFootage,
 };
 pub use sweeper::{CacheSweeper, SweepWorker};
