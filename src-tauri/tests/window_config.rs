@@ -124,3 +124,15 @@ fn main_static_window_is_hidden_at_boot() {
     let main = window_config("main").expect("main window is declared");
     assert_eq!(main["visible"].as_bool(), Some(false));
 }
+
+#[test]
+fn static_windows_are_deferred_until_app_state_is_managed() {
+    for label in ["main", "overlay", "shelf"] {
+        let window = window_config(label).expect("window is declared");
+        assert_eq!(
+            window["create"].as_bool(),
+            Some(false),
+            "{label} must be created by setup after PixelGrabApp is managed so startup IPC cannot race state registration"
+        );
+    }
+}

@@ -7,10 +7,10 @@ mod workflow_tests {
     };
     use pixelgrab_lib::{
         ipc::commands::{
-            active_revision_context, cancel_revision_native, capture_native, commit_capture,
-            commit_revision_native, now_ms, open_revision_context, open_revision_native,
-            pin_action_native, start_region_recording_native, start_shelf_drag_native,
-            update_shelf_preferences_native,
+            active_revision_context, active_revision_for_handle, cancel_revision_native,
+            capture_native, commit_capture, commit_revision_native, now_ms, open_revision_context,
+            open_revision_native, pin_action_native, start_region_recording_native,
+            start_shelf_drag_native, update_shelf_preferences_native,
         },
         recording::hud::RECORDING_NOTICE_EVENT,
         PixelGrabApp,
@@ -457,6 +457,42 @@ mod workflow_tests {
             runtime.handle(),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn active_revision_check_answers_with_no_edit_before_app_state_is_managed() {
+        let (_app, runtime, _root) = fixture();
+        let response = active_revision_for_handle(runtime.handle());
+        assert!(matches!(response, IpcResponse::Ok { data: None }));
+    }
+
+    #[test]
+    fn stale_reopening_session_without_an_editor_lock_returns_to_idle() {
+        let (app, _runtime, _root) = fixture();
+        app.session().request_reopen().unwrap();
+        assert_eq!(app.session().current_state(), SessionState::Reopening);
+        assert!(active_revision_context(&app).unwrap().is_none());
+        assert_eq!(app.session().current_state(), SessionState::Idle);
+    }
+
+    #[test]
+    fn companion_reveal_notifies_the_ui_to_reconcile_an_open_edit() {
+        use tauri::Listener;
+        let (_app, runtime, _root) = fixture();
+        tauri::WebviewWindowBuilder::new(
+            &runtime,
+            "main",
+            tauri::WebviewUrl::App("index.html".into()),
+        )
+        .build()
+        .unwrap();
+        let notifications = Arc::new(std::sync::Mutex::new(0_usize));
+        let sink = notifications.clone();
+        runtime.listen_any("pixelgrab://companion-revealed", move |_event| {
+            *sink.lock().unwrap() += 1;
+        });
+        pixelgrab_lib::companion::reveal(runtime.handle()).unwrap();
+        assert_eq!(*notifications.lock().unwrap(), 1);
     }
 
     #[test]

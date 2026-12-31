@@ -1,7 +1,7 @@
 ﻿<script lang="ts">
   import { onMount } from "svelte";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-  import { getActiveRevision, requestCapture } from "$lib/ipc/commands";
+  import { cancelRevision, getActiveRevision, requestCapture } from "$lib/ipc/commands";
   import type { CaptureMode, RevisionContext, SecondaryLaunchIntent } from "$lib/ipc/types";
   import SettingsPage from "$lib/settings/SettingsPage.svelte";
   import RevisionEditor from "$lib/revision/RevisionEditor.svelte";
@@ -18,6 +18,9 @@
   let revisionCloseRequest = $state(0);
   const preferences = createPreferencesStore();
   const hotkeys = createHotkeyStore();
+  const RESTORE_RETRY_DELAYS_MS = [100, 400];
+  let restoreTimer: ReturnType<typeof setTimeout> | null = null;
+  let restoreGeneration = 0;
 
   async function capture(intent: "region" | "full_screen", mode: CaptureMode = "image") {
     if (capturing || revisionScene) return;
@@ -47,14 +50,48 @@
     view = next;
   }
 
-  async function restoreActiveRevision() {
+  function clearRestoreRetry() {
+    if (restoreTimer) {
+      clearTimeout(restoreTimer);
+      restoreTimer = null;
+    }
+  }
+
+  function scheduleRestoreRetry(attempt: number, generation: number) {
+    const delay = RESTORE_RETRY_DELAYS_MS[attempt];
+    if (delay === undefined || generation !== restoreGeneration) return;
+    restoreTimer = setTimeout(() => {
+      restoreTimer = null;
+      void restoreActiveRevision(attempt + 1);
+    }, delay);
+  }
+
+  async function restoreActiveRevision(attempt = 0) {
+    if (revisionScene) return;
+    const generation = ++restoreGeneration;
+    clearRestoreRetry();
     try {
       const response = await getActiveRevision();
-      if (response.status === "ok" && response.data && !revisionScene) {
-        revisionScene = response.data;
+      if (generation !== restoreGeneration) return;
+      if (response.status === "ok") {
+        if (response.data && !revisionScene) revisionScene = response.data;
+        return;
       }
     } catch {
-      pendingError = "Could not check for an open edit. Please try again.";
+      scheduleRestoreRetry(attempt, generation);
+      return;
+    }
+    scheduleRestoreRetry(attempt, generation);
+  }
+
+  async function dismissActiveRevision(shelfId: string) {
+    try {
+      const response = await cancelRevision({ shelfId });
+      if (response.status === "err") {
+        pendingError = "Could not close the open edit. Please try again.";
+      }
+    } catch {
+      pendingError = "Could not close the open edit. Please try again.";
     }
   }
 
@@ -81,9 +118,13 @@
       listen("pixelgrab://revision-closed", () => {
         revisionScene = null;
       }),
-      listen("pixelgrab://revision-close-requested", () => {
+      listen<string | null>("pixelgrab://revision-close-requested", (event) => {
         if (revisionScene) revisionCloseRequest += 1;
+        else if (event.payload) void dismissActiveRevision(event.payload);
         else void restoreActiveRevision();
+      }),
+      listen("pixelgrab://companion-revealed", () => {
+        if (!revisionScene) void restoreActiveRevision();
       }),
       listen("pixelgrab://show-recent", () => {
         selectView("captures");
@@ -92,6 +133,8 @@
     void Promise.allSettled(subscriptions).then(() => restoreActiveRevision());
     void preferences.refresh();
     return () => {
+      restoreGeneration += 1;
+      clearRestoreRetry();
       for (const subscription of subscriptions) void subscription.then((fn) => fn());
     };
   });

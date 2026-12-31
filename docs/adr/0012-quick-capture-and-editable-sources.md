@@ -51,15 +51,24 @@ corresponding immutable image, so removing annotations could not restore pixels.
    Shelf dismissal cannot release another consumer's Editor guard.
    One editor is open at a time. Every reveal of the companion restores it from
    minimised, because it has no taskbar button and would otherwise stay
-   unreachable. Opening a capture while an editor is open presents that editor
+   unreachable, and notifies the UI so it can reconcile an open edit after a
+   reload. Opening a capture while an editor is open presents that editor
    and delivers its scene again; a different capture is refused with an
    actionable message. A reloaded companion asks the backend for the open
-   scene. Only editor close or commit ends the session: an overlay Escape does
-   not, because the editor still holds its lock.
+   scene, retrying transient startup failures quietly instead of showing an
+   error. The active-revision check answers with no edit before app state is
+   managed, and an unrecoverable active editor session returns to Idle and
+   releases its lock so the next capture or edit is not blocked. Only editor
+   close or commit ends the session: an overlay Escape does not, because the
+   editor still holds its lock.
 7. Main, overlay, and shelf windows are preallocated and survive OS close
-   requests. Closing the companion cancels its open revision and clears the UI;
-   closing is blocked during an in-flight revision commit. Settings
-   cannot unmount an active editor. Each new capture remounts its canvas.
+   requests. They are created only after the application state is managed so a
+   hidden startup webview cannot invoke commands before state exists. Closing
+   the companion cancels its open revision and clears the UI; the close request
+   names the active shelf id so the UI can cancel it in one action even before
+   its scene has loaded. Closing is blocked during an in-flight revision commit.
+   Settings cannot unmount an active editor. Each new capture remounts its
+   canvas.
 8. Card dimensions are WebView logical pixels; placement and native window
    bounds are physical pixels. Placement multiplies by monitor DPI, includes
    the overflow control, and reduces visible cards to fit the work area while
