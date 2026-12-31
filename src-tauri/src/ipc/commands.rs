@@ -571,18 +571,36 @@ fn present_editor<R: Runtime>(
 }
 
 #[tauri::command]
-pub fn get_active_revision(app: AppState<'_>) -> IpcResponse<Option<RevisionContext>> {
-    IpcResponse::from_result(active_revision_context(&app))
+pub fn get_active_revision(handle: AppHandle) -> IpcResponse<Option<RevisionContext>> {
+    active_revision_for_handle(&handle)
+}
+
+pub fn active_revision_for_handle<R: Runtime>(
+    handle: &AppHandle<R>,
+) -> IpcResponse<Option<RevisionContext>> {
+    match handle.try_state::<PixelGrabApp>() {
+        Some(app) => IpcResponse::from_result(active_revision_context(&app)),
+        None => IpcResponse::Ok { data: None },
+    }
 }
 
 pub fn active_revision_context(app: &PixelGrabApp) -> PlatformResult<Option<RevisionContext>> {
     if app.session().current_state() != pixelgrab_contracts::SessionState::Reopening {
         return Ok(None);
     }
-    app.cache()
-        .editing_shelf_id()
-        .map(|shelf_id| load_revision_context(app, &shelf_id))
-        .transpose()
+    let Some(shelf_id) = app.cache().editing_shelf_id() else {
+        let _ = app.session().cancel_session();
+        return Ok(None);
+    };
+    match load_revision_context(app, &shelf_id) {
+        Ok(context) => Ok(Some(context)),
+        Err(err) => {
+            log::warn!("active revision could not be restored: {err}");
+            app.cache().release_editor_lock(&shelf_id);
+            let _ = app.session().cancel_session();
+            Ok(None)
+        }
+    }
 }
 
 /// Acquire the editor session and restore the immutable source and scene.

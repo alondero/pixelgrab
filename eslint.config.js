@@ -17,6 +17,7 @@ export default [
       "src-tauri/gen/**",
       "**/*.cjs",
       ".claude/**",
+      ".opencode/**",
       ".tmp_*/**",
       ".playwright-cli/**",
       "fixtures/local/**",

@@ -74,13 +74,15 @@
   },
   "pnpm": {
     "overrides": {
+      "@isaacs/nonrecursive-glob-match": "1.1.14",
       "cross-spawn": "7.1.2",
+      "js-yaml": "4.3.3",
       "jsdom>parse5": "^8.1.1",
-      "minimatch": "11.0.8",
+      "minimatch": "11.0.31",
       "postcss-selector-parser": "^6.1.6",
       "semver@7": "^7.8.6",
       "source-map-js": "^1.2.2",
-      "ws": "8.23.0"
+      "ws": "8.23.4"
     }
   }
 }

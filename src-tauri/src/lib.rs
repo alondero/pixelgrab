@@ -31,7 +31,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use parking_lot::Mutex;
-use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent, Wry};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewWindowBuilder, WindowEvent, Wry};
 
 use crate::cache::policy::CachePolicyStore;
 use crate::cache::sweeper::{CacheSweeper, SweepWorker};
@@ -433,6 +433,13 @@ pub fn run() {
             });
             app.manage(app_state);
 
+            let window_configs = app.config().app.windows.clone();
+            for window_config in &window_configs {
+                if !window_config.create {
+                    WebviewWindowBuilder::from_config(app.handle(), window_config)?.build()?;
+                }
+            }
+
             let tray_state = tray::install_with_bindings(app.handle(), &loaded_bindings)?;
             app.manage(tray_state);
             tray::refresh_tray(
@@ -575,8 +582,15 @@ fn handle_run_event(app: &AppHandle<tauri::Wry>, event: RunEvent) {
                     match main_window_close_action(state.session().current_state()) {
                         MainWindowCloseAction::Ignore => return,
                         MainWindowCloseAction::PreserveRevision => {
-                            let _ = app.emit("pixelgrab://revision-close-requested", ());
-                            return;
+                            if let Some(shelf_id) = state.cache().editing_shelf_id() {
+                                if let Err(err) =
+                                    app.emit("pixelgrab://revision-close-requested", shelf_id)
+                                {
+                                    log::warn!("revision close request delivery failed: {err}");
+                                }
+                                return;
+                            }
+                            let _ = state.session().cancel_session();
                         }
                         MainWindowCloseAction::Hide => {}
                     }

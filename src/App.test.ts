@@ -47,13 +47,20 @@ vi.mock("@tauri-apps/api/event", () => ({
 vi.mock("$lib/overlay/KonvaStage.svelte", () => ({ default: () => {} }));
 
 import App from "./App.svelte";
-import type { RevisionMetadata } from "$lib/ipc/types";
+import type { IpcResponse, RevisionContext, RevisionMetadata } from "$lib/ipc/types";
 import { __resetMock } from "$lib/ipc/shell.svelte";
 
 describe("App", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     eventHandlers.clear();
     __resetMock();
+    const commands = await import("$lib/ipc/commands");
+    vi.mocked(commands.getActiveRevision)
+      .mockReset()
+      .mockResolvedValue({ status: "ok", data: null });
+    vi.mocked(commands.cancelRevision)
+      .mockReset()
+      .mockResolvedValue({ status: "ok", data: { cancelled: true, reason: "cancelled" } });
   });
 
   it("shows recent screenshots as the primary surface", () => {
@@ -156,7 +163,7 @@ describe("App", () => {
     await screen.findByTestId("revision-editor");
     await fireEvent.click(screen.getByTestId("color-green"));
 
-    eventHandlers.get("pixelgrab://revision-close-requested")!({ payload: null });
+    eventHandlers.get("pixelgrab://revision-close-requested")!({ payload: "shelf-1" });
 
     await waitFor(() => expect(commands.updateRevision).toHaveBeenCalledTimes(1));
     expect(vi.mocked(commands.updateRevision).mock.calls[0][0].revision.activeColor).toBe("green");
@@ -194,6 +201,173 @@ describe("App", () => {
     });
     render(App);
     expect(await screen.findByTestId("revision-editor")).toBeInTheDocument();
+  });
+
+  it("retries a failed startup edit check without showing an error and restores the editor", async () => {
+    const commands = await import("$lib/ipc/commands");
+    const revision: RevisionMetadata = {
+      schemaVersion: 1,
+      sourceShelfId: "shelf-1",
+      sourceCaptureId: "capture-1",
+      crop: { origin: { x: 0, y: 0 }, size: { width: 100, height: 80 } },
+      size: { width: 100, height: 80 },
+      annotations: [],
+      badgeCounter: 1,
+      activeTool: "arrow",
+      activeColor: "red",
+      activeStroke: "medium",
+      metadata: { title: "", note: "", tags: [] },
+    };
+    vi.mocked(commands.getActiveRevision)
+      .mockRejectedValueOnce(new Error("backend state is not ready"))
+      .mockResolvedValueOnce({
+        status: "ok",
+        data: {
+          shelfId: "shelf-1",
+          captureId: "capture-1",
+          pngPath: "/cache/shelf-1/capture.png",
+          locks: ["editor"],
+          loaderStatus: "full",
+          revision,
+        },
+      });
+    render(App);
+    expect(await screen.findByTestId("revision-editor")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("does not leave an error banner when every startup edit check attempt fails", async () => {
+    const commands = await import("$lib/ipc/commands");
+    vi.mocked(commands.getActiveRevision).mockRejectedValue(
+      new Error("backend state is not ready"),
+    );
+    render(App);
+    await waitFor(() =>
+      expect(vi.mocked(commands.getActiveRevision).mock.calls.length).toBeGreaterThan(1),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("reconciles an open edit when the companion window is revealed", async () => {
+    const commands = await import("$lib/ipc/commands");
+    vi.mocked(commands.getActiveRevision).mockResolvedValueOnce({ status: "ok", data: null });
+    render(App);
+    await waitFor(() => expect(commands.getActiveRevision).toHaveBeenCalledTimes(1));
+    vi.mocked(commands.getActiveRevision).mockResolvedValueOnce({
+      status: "ok",
+      data: {
+        shelfId: "shelf-1",
+        captureId: "capture-1",
+        pngPath: "/cache/shelf-1/capture.png",
+        locks: ["editor"],
+        loaderStatus: "full",
+        revision: {
+          schemaVersion: 1,
+          sourceShelfId: "shelf-1",
+          sourceCaptureId: "capture-1",
+          crop: { origin: { x: 0, y: 0 }, size: { width: 100, height: 80 } },
+          size: { width: 100, height: 80 },
+          annotations: [],
+          badgeCounter: 1,
+          activeTool: "arrow",
+          activeColor: "red",
+          activeStroke: "medium",
+          metadata: { title: "", note: "", tags: [] },
+        },
+      },
+    });
+    eventHandlers.get("pixelgrab://companion-revealed")!({ payload: null });
+    expect(await screen.findByTestId("revision-editor")).toBeInTheDocument();
+  });
+
+  it("cancels the backend edit immediately when closing before its scene was loaded", async () => {
+    const commands = await import("$lib/ipc/commands");
+    vi.mocked(commands.cancelRevision).mockClear();
+    render(App);
+    eventHandlers.get("pixelgrab://revision-close-requested")!({ payload: "shelf-1" });
+    await waitFor(() =>
+      expect(commands.cancelRevision).toHaveBeenCalledWith({ shelfId: "shelf-1" }),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("revision-editor")).not.toBeInTheDocument();
+  });
+
+  it("ignores a late edit check response after closing the backend edit", async () => {
+    const commands = await import("$lib/ipc/commands");
+    let resolveRevision!: (response: IpcResponse<RevisionContext | null>) => void;
+    const pendingRevision = new Promise<IpcResponse<RevisionContext | null>>((resolve) => {
+      resolveRevision = resolve;
+    });
+    vi.mocked(commands.getActiveRevision).mockReturnValueOnce(pendingRevision);
+    render(App);
+    await waitFor(() => expect(commands.getActiveRevision).toHaveBeenCalledTimes(1));
+    eventHandlers.get("pixelgrab://revision-close-requested")!({ payload: "shelf-1" });
+    await waitFor(() =>
+      expect(commands.cancelRevision).toHaveBeenCalledWith({ shelfId: "shelf-1" }),
+    );
+    resolveRevision({
+      status: "ok",
+      data: {
+        shelfId: "shelf-1",
+        captureId: "capture-1",
+        pngPath: "/cache/shelf-1/capture.png",
+        locks: ["editor"],
+        loaderStatus: "full",
+        revision: {
+          schemaVersion: 1,
+          sourceShelfId: "shelf-1",
+          sourceCaptureId: "capture-1",
+          crop: { origin: { x: 0, y: 0 }, size: { width: 100, height: 80 } },
+          size: { width: 100, height: 80 },
+          annotations: [],
+          badgeCounter: 1,
+          activeTool: "arrow",
+          activeColor: "red",
+          activeStroke: "medium",
+          metadata: { title: "", note: "", tags: [] },
+        },
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByTestId("revision-editor")).not.toBeInTheDocument();
+  });
+
+  it("cancels a scheduled edit check retry after closing the backend edit", async () => {
+    const commands = await import("$lib/ipc/commands");
+    vi.mocked(commands.getActiveRevision)
+      .mockRejectedValueOnce(new Error("backend state is not ready"))
+      .mockResolvedValueOnce({
+        status: "ok",
+        data: {
+          shelfId: "shelf-1",
+          captureId: "capture-1",
+          pngPath: "/cache/shelf-1/capture.png",
+          locks: ["editor"],
+          loaderStatus: "full",
+          revision: {
+            schemaVersion: 1,
+            sourceShelfId: "shelf-1",
+            sourceCaptureId: "capture-1",
+            crop: { origin: { x: 0, y: 0 }, size: { width: 100, height: 80 } },
+            size: { width: 100, height: 80 },
+            annotations: [],
+            badgeCounter: 1,
+            activeTool: "arrow",
+            activeColor: "red",
+            activeStroke: "medium",
+            metadata: { title: "", note: "", tags: [] },
+          },
+        },
+      });
+    render(App);
+    await waitFor(() => expect(commands.getActiveRevision).toHaveBeenCalledTimes(1));
+    eventHandlers.get("pixelgrab://revision-close-requested")!({ payload: "shelf-1" });
+    await waitFor(() =>
+      expect(commands.cancelRevision).toHaveBeenCalledWith({ shelfId: "shelf-1" }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(commands.getActiveRevision).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("revision-editor")).not.toBeInTheDocument();
   });
 
   it("every button has either visible text or an aria-label", () => {
