@@ -47,7 +47,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 vi.mock("$lib/overlay/KonvaStage.svelte", () => ({ default: () => {} }));
 
 import App from "./App.svelte";
-import type { RevisionMetadata } from "$lib/ipc/types";
+import type { IpcResponse, RevisionContext, RevisionMetadata } from "$lib/ipc/types";
 import { __resetMock } from "$lib/ipc/shell.svelte";
 
 describe("App", () => {
@@ -289,6 +289,84 @@ describe("App", () => {
       expect(commands.cancelRevision).toHaveBeenCalledWith({ shelfId: "shelf-1" }),
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("revision-editor")).not.toBeInTheDocument();
+  });
+
+  it("ignores a late edit check response after closing the backend edit", async () => {
+    const commands = await import("$lib/ipc/commands");
+    let resolveRevision!: (response: IpcResponse<RevisionContext | null>) => void;
+    const pendingRevision = new Promise<IpcResponse<RevisionContext | null>>((resolve) => {
+      resolveRevision = resolve;
+    });
+    vi.mocked(commands.getActiveRevision).mockReturnValueOnce(pendingRevision);
+    render(App);
+    await waitFor(() => expect(commands.getActiveRevision).toHaveBeenCalledTimes(1));
+    eventHandlers.get("pixelgrab://revision-close-requested")!({ payload: "shelf-1" });
+    await waitFor(() =>
+      expect(commands.cancelRevision).toHaveBeenCalledWith({ shelfId: "shelf-1" }),
+    );
+    resolveRevision({
+      status: "ok",
+      data: {
+        shelfId: "shelf-1",
+        captureId: "capture-1",
+        pngPath: "/cache/shelf-1/capture.png",
+        locks: ["editor"],
+        loaderStatus: "full",
+        revision: {
+          schemaVersion: 1,
+          sourceShelfId: "shelf-1",
+          sourceCaptureId: "capture-1",
+          crop: { origin: { x: 0, y: 0 }, size: { width: 100, height: 80 } },
+          size: { width: 100, height: 80 },
+          annotations: [],
+          badgeCounter: 1,
+          activeTool: "arrow",
+          activeColor: "red",
+          activeStroke: "medium",
+          metadata: { title: "", note: "", tags: [] },
+        },
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByTestId("revision-editor")).not.toBeInTheDocument();
+  });
+
+  it("cancels a scheduled edit check retry after closing the backend edit", async () => {
+    const commands = await import("$lib/ipc/commands");
+    vi.mocked(commands.getActiveRevision)
+      .mockRejectedValueOnce(new Error("backend state is not ready"))
+      .mockResolvedValueOnce({
+        status: "ok",
+        data: {
+          shelfId: "shelf-1",
+          captureId: "capture-1",
+          pngPath: "/cache/shelf-1/capture.png",
+          locks: ["editor"],
+          loaderStatus: "full",
+          revision: {
+            schemaVersion: 1,
+            sourceShelfId: "shelf-1",
+            sourceCaptureId: "capture-1",
+            crop: { origin: { x: 0, y: 0 }, size: { width: 100, height: 80 } },
+            size: { width: 100, height: 80 },
+            annotations: [],
+            badgeCounter: 1,
+            activeTool: "arrow",
+            activeColor: "red",
+            activeStroke: "medium",
+            metadata: { title: "", note: "", tags: [] },
+          },
+        },
+      });
+    render(App);
+    await waitFor(() => expect(commands.getActiveRevision).toHaveBeenCalledTimes(1));
+    eventHandlers.get("pixelgrab://revision-close-requested")!({ payload: "shelf-1" });
+    await waitFor(() =>
+      expect(commands.cancelRevision).toHaveBeenCalledWith({ shelfId: "shelf-1" }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(commands.getActiveRevision).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("revision-editor")).not.toBeInTheDocument();
   });
 

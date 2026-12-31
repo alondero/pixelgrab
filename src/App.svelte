@@ -85,6 +85,8 @@
   }
 
   async function dismissActiveRevision(shelfId: string) {
+    restoreGeneration += 1;
+    clearRestoreRetry();
     try {
       const response = await cancelRevision({ shelfId });
       if (response.status === "err") {
